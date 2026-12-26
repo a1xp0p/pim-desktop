@@ -23,11 +23,7 @@ function ordered(parent=null,depth=0){
 }
 const catName=id=>cats.find(c=>c.id===id)?.name||'Все категории';
 function late(t){return t.state<5 && t.due && t.due<date()}
-const columns=[
- ['number','№'],['name','Задача'],['state','Статус'],['due','Срок'],
- ['assignee','Исполнитель'],['cat','Категория'],['priority','Приоритет'],
- ['created','Создана'],['modified','Изменена']
-];
+const columnLayout=setupColumns(()=>list(true),message=>status(message,true));
 let sortKey='due', direction=1, draggingId='';
 const collator=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
 function sortValue(t){
@@ -47,13 +43,17 @@ function redrawFilters(){
 }
 function row(t){
  const day=!t.due?'—':t.due===date()?'Сегодня':t.due===date(1)?'Завтра':t.due===date(-1)?'Вчера':t.due.split('-').reverse().join('.');
- return `<tr tabindex="0" draggable="${!t.trash}" data-task="${t.id}" class="${selected===t?'selected':''}">
- <td>${t.number}</td><td class="taskName">${t.star?'★ ':''}${esc(t.name)}</td>
- <td><span class="tag t${[2,1,0,2,1,3,3][t.state]}">${states[t.state]}</span></td>
- <td class="${late(t)?'late':''}" title="${esc(t.due)}">${day}</td>
- <td>${esc(personName(t.assignee))}</td><td>${esc(catName(t.cat))}</td>
- <td class="${t.priority===2?'strong':''}">${levels[t.priority]}</td>
- <td>${stamp(t.created)}</td><td>${stamp(t.modified)}</td></tr>`;
+ const cells={
+  number:esc(t.number),name:(t.star?'★ ':'')+esc(t.name),
+  state:`<span class="tag t${[2,1,0,2,1,3,3][t.state]}">${states[t.state]}</span>`,
+  due:day,assignee:esc(personName(t.assignee)),cat:esc(catName(t.cat)),
+  priority:levels[t.priority],created:stamp(t.created),modified:stamp(t.modified)
+ };
+ const html=columnLayout.visible.map(c=>{
+  const style=c.key==='due'&&late(t)?'late':c.key==='priority'&&t.priority===2?'strong':'';
+  return `<td data-col="${c.key}" class="${style}">${cells[c.key]}</td>`;
+ }).join('');
+ return `<tr tabindex="0" draggable="${!t.trash}" data-task="${t.id}" class="${selected===t?'selected':''}">${html}</tr>`;
 }
 function list(keep=false){
  const q=$('query').value.trim().toLowerCase();
@@ -72,7 +72,7 @@ function list(keep=false){
  $('bin').classList.toggle('active',!q&&view==='trash');
  const old=selected;
  if(!keep&&!rows.includes(selected))selected=rows[0]||null;
- $('columns').innerHTML=columns.map(([key,name])=>`<th scope="col" aria-sort="${key===sortKey?(direction===1?'ascending':'descending'):'none'}"><button data-sort="${key}">${name}${key===sortKey?(direction===1?' ↑':' ↓'):''}</button></th>`).join('');
+ columnLayout.render(sortKey,direction);
  $('rows').innerHTML=rows.map(row).join('');
  $('empty').hidden=rows.length>0;
  $('empty').textContent=tasks.length?'Нет подходящих задач. Измените отбор.':'Введите название новой задачи выше и нажмите Enter.';
@@ -339,6 +339,7 @@ $('cancel').onclick=()=>$('categories').close();
 $('query').oninput=async()=>{if(ready&&await flush())list()};
 $('retry').onclick=async()=>{if(await flush())list()};
 document.addEventListener('keydown',e=>{
+ if($('columnDialog').open)return;
  if(e.code==='Escape'&&dirty&&!writing&&!$('categories').open){
   clearTimeout(timer);
   invoke('load').then(p=>{tasks=p.tasks;selected=tasks.find(t=>t.id===selected?.id);dirty=false;list();status('Несохранённые изменения отменены')});
@@ -361,6 +362,7 @@ async function start(){
    if(await flush())await win.destroy();
   });
   const profile=await invoke('load');
+  columnLayout.load(profile.self_test);
   tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
   list();
   ready=true;
@@ -470,6 +472,7 @@ async function smoke(){
  check(sortKey==='number'&&direction===1,'ascending');
  await $('columns').onclick(event(document.querySelector('[data-sort=number]')));
  check(direction===-1,'descending');
+ columnLayout.test(check);
  check(saved.state===2&&!saved.trash&&saved.star&&saved.description==='Проверка'&&saved.history.length===5,'restore');
 }
 start();
