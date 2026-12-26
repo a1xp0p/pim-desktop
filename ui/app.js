@@ -13,6 +13,7 @@ function date(n=0){
 let tasks=[],cats=[],tree=[],people=[],view=null,persons=false,selected=null;
 const notes=noteWorkspace();
 const agenda=agendaWorkspace();
+const assistant=aiWorkspace();
 let ready=false,dirty=false,timer,writing=null;
 function status(text,error=false){
  $('notice').textContent=text;
@@ -366,6 +367,7 @@ async function start(){
   await win.onCloseRequested(async e=>{
    e.preventDefault();
    // Не прерываем копирование посередине файла при закрытии окна.
+   if(!await assistant.finish())return;
    if(notes.busy()){status('Дождитесь окончания копирования файлов');return}
    if($('quick').inert||$('catForm').inert)return;
    if(await agenda.finish()&&await flush()&&await notes.finish())await win.destroy();
@@ -380,7 +382,7 @@ async function start(){
   document.querySelector('main').inert=false;
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
   if(profile.self_test){
-   try {await smoke();await notes.test();await agenda.test();await invoke('finish_test',{message:'OK'})}
+   try {await smoke();await notes.test();await agenda.test();await assistant.test();await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }

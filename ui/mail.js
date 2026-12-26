@@ -234,7 +234,10 @@ function mailWorkspace(ui){
    }
   });
  }
- return {init(state){data=state||{accounts:[],contacts:[],messages:[],rules:[]};box=data.accounts[0]?.id||''},render,finish,commit,busy:()=>busy,create:()=>operate(()=>create()),
+ return {
+  materials:()=>data.messages.filter(m=>m.remote&&m.folder!=='trash').map(m=>({id:m.id,kind:'mail',title:m.subject,text:'От: '+m.from+'\n'+Array.from(m.body.slice(0,24000)).slice(0,12000).join(''),revision:0})),
+  currentId:()=>selectedId,accept(m){data.messages.unshift(m)},
+  init(state){data=state||{accounts:[],contacts:[],messages:[],rules:[]};box=data.accounts[0]?.id||''},render,finish,commit,busy:()=>busy,create:()=>operate(()=>create()),
   matches:q=>matches(q).map(m=>[m.id,subject(m)]),search:()=>{if(query()&&account())list();else render()},
   async test(){
    if(account()&&data.messages[0]?.subject!=='Проверка <b>')throw Error('draft restart');

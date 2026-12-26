@@ -3,15 +3,15 @@ use tauri::ipc::{InvokeBody, Request, Response};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(super) struct Note {
-    id: Uuid,
-    schema: u8,
-    revision: u32,
-    created: i64,
-    modified: i64,
-    title: String,
+    pub(super) id: Uuid,
+    pub(super) schema: u8,
+    pub(super) revision: u32,
+    pub(super) created: i64,
+    pub(super) modified: i64,
+    pub(super) title: String,
     pub(super) cat: Uuid,
-    body: Vec<Part>,
-    trash: bool,
+    pub(super) body: Vec<Part>,
+    pub(super) trash: bool,
 }
 
 // Store only structured rich text. No raw HTML, filesystem paths or network URLs.
@@ -24,12 +24,12 @@ pub(super) enum Part {
 }
 #[derive(Deserialize)]
 pub(super) struct Edit {
-    id: Option<Uuid>,
-    revision: u32,
-    title: String,
-    cat: Uuid,
-    body: Vec<Part>,
-    trash: bool,
+    pub(super) id: Option<Uuid>,
+    pub(super) revision: u32,
+    pub(super) title: String,
+    pub(super) cat: Uuid,
+    pub(super) body: Vec<Part>,
+    pub(super) trash: bool,
 }
 fn validate(parts: &[Part], depth: u8) -> Result<()> {
     if depth > 32 {
@@ -94,7 +94,7 @@ impl Profile {
     fn image_path(&self, id: Uuid) -> PathBuf {
         self.path.join("images").join(format!("{id}.png"))
     }
-    fn save_note(&mut self, edit: Edit) -> Result<Note> {
+    pub(super) fn save_note(&mut self, edit: Edit) -> Result<Note> {
         let title = edit.title.trim().to_string();
         if title.is_empty() || title.chars().count() > 200 {
             return Err("Укажите название до 200 символов".into());

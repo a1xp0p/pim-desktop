@@ -1,6 +1,6 @@
 function panelLayout(workspace,left,toggle,data=false){
  let size={};
- const key=workspace.id==='agenda'?'pim.agendaPanels':data?'pim.dataPanels':'pim.taskPanels';
+ const key=workspace.id==='aiWorkspace'?'pim.aiPanels':workspace.id==='agenda'?'pim.agendaPanels':data?'pim.dataPanels':'pim.taskPanels';
  try{size=JSON.parse(localStorage.getItem(key))||{}}catch{}
  const save=()=>{try{localStorage.setItem(key,JSON.stringify(size))}catch{}};
  const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
@@ -39,7 +39,7 @@ function panelLayout(workspace,left,toggle,data=false){
   left.hidden=bars[0].hidden=!!size.closed;
   toggle.setAttribute('aria-expanded',String(!size.closed));
   toggle.title=size.closed?'Развернуть панель статусов':'Свернуть панель статусов';
-  if(workspace.id==='agenda')toggle.title=toggle.title.replace('статусов','навигации');
+  if(['agenda','aiWorkspace'].includes(workspace.id))toggle.title=toggle.title.replace('статусов','навигации');
   else if(data)toggle.title=toggle.title.replace('статусов','категорий');
   toggle.setAttribute('aria-label',toggle.title);
   toggle.textContent=size.closed?'»':'«';

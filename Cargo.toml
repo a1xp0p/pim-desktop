@@ -1,6 +1,6 @@
 [package]
 name = "pim"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 publish = false
 
@@ -9,6 +9,8 @@ time = "0.3"
 tauri-build = "2"
 
 [dependencies]
+futures-util = "0.3"
+reqwest = {version="0.13", default-features=false, features=["native-tls","json"]}
 imap = "2.4"
 native-tls = "0.2"
 lettre = "0.11"

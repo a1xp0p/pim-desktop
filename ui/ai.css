@@ -1,0 +1,55 @@
+/* Помощник открывается поверх текущей карточки и сохраняет её место в списке. */
+header #aiNav{margin-left:0;padding:6px 12px;font-size:16px}
+#aiPanel{width:97vw;height:95vh;max-width:none;max-height:none;padding:0;overflow:hidden}
+#aiWorkspace{height:100%;font-size:14px}
+#aiWorkspace aside{padding:18px 16px;min-width:0;overflow-wrap:anywhere}
+#aiWorkspace button,#aiModal button{padding:8px 11px;font-size:14px}
+#aiWorkspace .outline{border:1px solid var(--line);justify-content:center}
+#aiWorkspace small,#aiModal small{display:block;color:var(--dim);font-size:12px}
+#aiWorkspace h2{margin-bottom:12px}
+#aiWorkspace .head{flex-wrap:nowrap}
+#aiWorkspace #aiModel{order:0;flex:1}
+#aiLeft{display:flex;flex-direction:column}
+#aiLeft input,#aiSearch,#aiModal input:not([type=checkbox]){background:white;border:1px solid var(--line);border-radius:7px;width:100%;padding:8px 10px;margin:6px 0}
+#aiHistory{flex:1;overflow:auto;min-height:110px;margin:6px 0}
+#aiHistory button,#aiList button{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#aiLinks{padding-top:10px;border-top:1px solid var(--line)}
+#aiRight .head{justify-content:space-between}
+#aiRight .head h2{margin:0}
+#aiRight #aiClose{width:auto;margin:0;font:24px/1 Georgia}
+#aiSelected{margin-bottom:10px}
+#aiSelected button{color:#215e58;background:#e6f1ec}
+#aiList{max-height:24vh;overflow:auto;scrollbar-width:thin}
+#aiList button{font-size:13px;border-bottom:1px solid #ebeae5}
+#aiMode,.aiCheck{display:flex;align-items:flex-start;gap:7px}
+#aiMode input,.aiCheck input{margin-top:5px}
+#aiMode{margin:16px 0 5px}
+#aiModal{width:min(560px,92vw);max-height:90vh;overflow-wrap:anywhere}
+#aiModal .aiCheck{border-bottom:1px solid var(--line);padding:4px 0;margin:0}
+.aiButtons{display:flex;justify-content:flex-end;gap:10px}
+#aiWorkspace section{padding:18px 22px}
+#aiConversation{flex:1;overflow:auto;padding-right:6px;min-height:0;scrollbar-width:thin;display:flex;flex-direction:column}
+#aiConversation article{max-width:96%;margin:12px 0;overflow-wrap:anywhere}
+#aiConversation article>div,.aiPlain,.aiChange div,.aiChange del{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#aiConversation article b{display:block;color:#567583;margin-bottom:6px;font-size:13px}
+#aiConversation .aiUser{align-self:flex-end;background:#f6f1e7;border-radius:12px 12px 2px 12px;padding:12px 16px;max-width:88%}
+#aiConversation .aiUser b{color:#8e6636}
+#aiConversation .aiAnswer{padding:0 6px;font-size:15px;line-height:1.6}
+#aiConversation .aiLog{border-left:2px solid #549588;padding:3px 8px;margin:2px 0}
+#aiConversation .aiLog button{display:inline;padding:2px 6px;color:#226c62}
+.aiWelcome{margin:auto;text-align:center;padding:12px 0}
+.aiWelcome>div{color:var(--gold);font-size:52px}
+.aiWelcome p{color:var(--dim);margin-bottom:24px}
+.aiWelcome button{margin:8px auto;border:1px solid var(--line)}
+#aiInfo{font-size:13px;padding:7px 0}
+#aiComposer{border:1px solid #c5c6bf;border-radius:12px;padding:9px 12px;background:white}
+#aiComposer:focus-within{border-color:#ad854c}
+#aiComposer textarea{border:0;outline:0;max-height:30vh;min-height:54px;padding:5px}
+#aiComposer>div{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
+#aiSend:disabled{opacity:.55}
+.aiChange{padding:10px 0}
+.aiChange div{background:#e5f1ed;padding:8px;margin-top:4px}
+.aiChange del{display:block;color:#995449;background:#faf0ec;padding:8px}
+@media(max-width:1100px){header #query{min-width:105px}#aiWorkspace section{padding:14px 10px}#aiWorkspace .head{gap:4px}}
+#aiStop{position:absolute;z-index:5;bottom:22px;left:50%;transform:translateX(-50%);background:#193548;color:white;box-shadow:0 2px 12px #142f405c}
+#aiWorkspace[inert]{opacity:.75}

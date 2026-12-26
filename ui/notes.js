@@ -371,5 +371,9 @@ function noteWorkspace(){
   await switchTo(false);
   $('query').value='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
  }
- return {switchTo,init,active,finish,render,trash,search,searchLinks,key,open,test,refresh,busy:files.busy};
+ return {
+  materials:()=>data.filter(n=>!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
+  currentId:()=>current?.id,
+  accept(n){update(n);if(active()){folder=n.cat;deleted=false;kind='all';$('query').value='';render()}},
+  switchTo,init,active,finish,render,trash,search,searchLinks,key,open,test,refresh,busy:files.busy};
 }

@@ -8,6 +8,7 @@ use std::{
 };
 use tauri::{Manager, State};
 use uuid::Uuid;
+mod ai;
 mod files;
 mod mail;
 mod notes;
@@ -503,6 +504,7 @@ fn main() {
                 p
             });
             app.manage(Mutex::new(profile));
+            app.manage(ai::Session::default());
             let win = app.get_webview_window("main").unwrap();
             win.set_title(&format!(
                 "PIM {}  ·  {}",
@@ -517,6 +519,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load,
             write_task,
+            ai::ai_load,
+            ai::ai_save,
+            ai::ai_profile,
+            ai::ai_tools,
+            ai::ai_ask,
+            ai::ai_cancel,
+            ai::ai_decide,
             mail::alarm_attention,
             mail::agenda_load,
             mail::agenda_save,
