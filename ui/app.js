@@ -23,31 +23,47 @@ function ordered(parent=null,depth=0){
 }
 const catName=id=>cats.find(c=>c.id===id)?.name||'Все категории';
 function late(t){return t.state<5 && t.due && t.due<date()}
+const columns=[
+ ['number','№'],['name','Задача'],['state','Статус'],['due','Срок'],
+ ['assignee','Исполнитель'],['cat','Категория'],['priority','Приоритет'],
+ ['created','Создана'],['modified','Изменена']
+];
+let sortKey='due', direction=1, draggingId='';
+const collator=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
+function sortValue(t){
+ if(sortKey==='assignee')return personName(t.assignee);
+ if(sortKey==='cat')return catName(t.cat);
+ return t[sortKey];
+}
 function compare(a,b){
- switch($('sort').selectedIndex){
- case 0:return (a.due||'z').localeCompare(b.due||'z')||b.priority-a.priority||b.number-a.number;
- case 1:return b.priority-a.priority||b.number-a.number;
- case 3:return b.modified-a.modified||b.number-a.number;
- case 4:return b.created-a.created||b.number-a.number;
- default:return b.number-a.number;
- }
+ const x=sortValue(a),y=sortValue(b);
+ if(sortKey==='due'&&(!x||!y)&&x!==y)return x?-1:1;
+ return direction*(typeof x==='number'?x-y:collator.compare(x,y))||b.number-a.number;
+}
+function redrawFilters(){
+ const a=$('assigneeFilter'),c=$('categoryFilter'),prevA=a.value,prevC=c.value;
+ a.innerHTML='<option value="">Все исполнители</option>'+personOptions(prevA);
+ c.innerHTML='<option value="">Все категории</option>'+catOptions(prevC);
 }
 function row(t){
- const day=!t.due?'Без срока':t.due===date()?'Сегодня':t.due===date(1)?'Завтра':t.due===date(-1)?'Вчера':t.due.split('-').reverse().join('.');
- return `<button data-task="${t.id}" class="item ${selected===t?'selected':''}">
- <div><b>${t.star?'★ ':''}${esc(t.name)}</b>
- <div class="sub">${esc(personName(t.assignee))} · ${esc(catName(t.cat))} · № ${t.number}
- ${t.priority===2?'<strong class="strong"> ↑ Высокий</strong>':''}</div></div>
- <span class="tag t${[2,1,0,2,1,3,3][t.state]}">${states[t.state]}</span>
- <time class="${late(t)?'late':''}">${day}</time></button>`;
+ const day=!t.due?'—':t.due===date()?'Сегодня':t.due===date(1)?'Завтра':t.due===date(-1)?'Вчера':t.due.split('-').reverse().join('.');
+ return `<tr tabindex="0" draggable="${!t.trash}" data-task="${t.id}" class="${selected===t?'selected':''}">
+ <td>${t.number}</td><td class="taskName">${t.star?'★ ':''}${esc(t.name)}</td>
+ <td><span class="tag t${[2,1,0,2,1,3,3][t.state]}">${states[t.state]}</span></td>
+ <td class="${late(t)?'late':''}" title="${esc(t.due)}">${day}</td>
+ <td>${esc(personName(t.assignee))}</td><td>${esc(catName(t.cat))}</td>
+ <td class="${t.priority===2?'strong':''}">${levels[t.priority]}</td>
+ <td>${stamp(t.created)}</td><td>${stamp(t.modified)}</td></tr>`;
 }
 function list(keep=false){
  const q=$('query').value.trim().toLowerCase();
- const all=tasks.filter(t=>!t.trash);
+ const by=$('assigneeFilter').value,cat=$('categoryFilter').value;
  const matches=s=>s.toLowerCase().includes(q);
- const rows=(q?all.filter(t=>matches([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],
-  catName(t.cat),personName(t.assignee)].join(' '))):view==='trash'?tasks.filter(t=>t.trash):
-  all.filter(t=>view===null||t.state===view)).sort(compare);
+ const visible=tasks.filter(t=>(!by||t.assignee===by)&&(!cat||inside(t.cat,cat))&&
+ (!q||matches([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],catName(t.cat),personName(t.assignee)].join(' '))));
+ const all=visible.filter(t=>!t.trash);
+ const rows=(!q&&view==='trash'?visible.filter(t=>t.trash):all.filter(t=>q||view===null||t.state===view)).sort(compare);
+ $('resetFilters').disabled=!by&&!cat;
  $('matches').innerHTML=q?[...people,...cats].filter(o=>matches(o.name)).map(o=>{
   const person=people.includes(o);
   return `<button data-kind="${person?'person':'cat'}" data-id="${o.id}">${person?'Исполнитель':'Категория'} · ${esc(o.name)}</button>`;
@@ -56,9 +72,60 @@ function list(keep=false){
  $('bin').classList.toggle('active',!q&&view==='trash');
  const old=selected;
  if(!keep&&!rows.includes(selected))selected=rows[0]||null;
- $('items').innerHTML=rows.map(row).join('')||`<div class="empty"><h2>${tasks.length?'Нет подходящих задач':'Первая задача'}</h2>${tasks.length?'Измените фильтры или добавьте задачу.':'Введите название выше и нажмите Enter. Категорию можно выбрать позже.'}</div>`;
+ $('columns').innerHTML=columns.map(([key,name])=>`<th scope="col" aria-sort="${key===sortKey?(direction===1?'ascending':'descending'):'none'}"><button data-sort="${key}">${name}${key===sortKey?(direction===1?' ↑':' ↓'):''}</button></th>`).join('');
+ $('rows').innerHTML=rows.map(row).join('');
+ $('empty').hidden=rows.length>0;
+ $('empty').textContent=tasks.length?'Нет подходящих задач. Измените отбор.':'Введите название новой задачи выше и нажмите Enter.';
  if(!keep||old!==selected)card();
 }
+$('columns').onclick=async e=>{
+ const key=e.target.closest('button')?.dataset.sort;
+ if(!key||!await flush())return;
+ direction=key===sortKey?-direction:1;
+ sortKey=key;list();$('items').scrollTop=0;
+};
+$('assigneeFilter').onchange=$('categoryFilter').onchange=async()=>{
+ if(await flush()){list();$('items').scrollTop=0}
+};
+$('resetFilters').onclick=async()=>{
+ if(!await flush())return;
+ $('assigneeFilter').value=$('categoryFilter').value='';list();
+};
+function clearDrag(){
+ draggingId='';
+ document.querySelectorAll('.drop-target,.dragged').forEach(el=>el.classList.remove('drop-target','dragged'));
+}
+$('rows').ondragstart=e=>{
+ const tr=e.target.closest('tr[data-task]');
+ if(!tr||!tr.draggable){e.preventDefault();return}
+ draggingId=tr.dataset.task;
+ e.dataTransfer.effectAllowed='move';
+ e.dataTransfer.setData('text/plain',draggingId);
+ tr.classList.add('dragged');
+};
+document.addEventListener('dragend',clearDrag);
+$('filters').ondragover=e=>{
+ const target=e.target.closest('[data-view]');
+ if(!draggingId||!target)return;
+ e.preventDefault();e.dataTransfer.dropEffect='move';
+ for(const b of $('filters').children)b.classList.toggle('drop-target',b===target);
+};
+$('filters').ondragleave=e=>{
+ if(!$('filters').contains(e.relatedTarget))$('filters').querySelector('.drop-target')?.classList.remove('drop-target');
+};
+$('filters').ondrop=async e=>{
+ const b=e.target.closest('[data-view]');
+ if(!draggingId||!b)return;
+ e.preventDefault();
+ const task=tasks.find(t=>t.id===draggingId&&!t.trash),next=Number(b.dataset.view);
+ clearDrag();
+ if(!task||task.state===next||!await flush())return;
+ selected=task;card();
+ change('state',next);
+ if(await flush()){
+  list();status('Задача № '+task.number+' → '+states[next]);
+ }else card();
+};
 function options(values,value){
  return values.map((v,i)=>`<option value="${i}" ${i===value?'selected':''}>${esc(v)}</option>`).join('');
 }
@@ -114,7 +181,7 @@ async function flush(){
   }else Object.assign(t,saved);
   status(dirty?'Сохранение…':'Сохранено на этом компьютере');
   if($('events'))$('events').innerHTML=history(t);
-  list(true);
+  if(!draggingId)list(true);
   return true;
  }).catch(e=>{dirty=true;status(String(e),true);return false}).finally(()=>writing=null);
  if(!await writing)return false;
@@ -153,10 +220,13 @@ $('detail').onclick=async e=>{
  list();
 };
 $('items').onclick=async e=>{
- const id=e.target.closest('button')?.dataset.task;
+ const id=e.target.closest('tr[data-task]')?.dataset.task;
  if(!id||!await flush())return;
  selected=tasks.find(t=>t.id===id);
  list();
+};
+$('rows').onkeydown=e=>{
+ if(e.key==='Enter'||e.key===' '){e.preventDefault();e.target.click()}
 };
 $('quick').onsubmit=async e=>{
  e.preventDefault();
@@ -165,10 +235,11 @@ $('quick').onsubmit=async e=>{
  const form=$('quick');
  if(form.inert)return;
  form.inert=true;
- const fields={name,assignee:people[0].id,cat:cats[0].id,
+ const fields={name,assignee:people[0].id,cat:$('categoryFilter').value||cats[0].id,
  state:0,priority:1,due:'',description:'',result:'',wait:'',star:false,trash:false};
  try{
   selected=await invoke('write_task',{id:null,revision:0,fields});
+  if($('assigneeFilter').value!==selected.assignee)$('assigneeFilter').value='';
   tasks.push(selected);view=view===null?null:0;$('query').value='';$('titleInput').value='';
   list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});
   status('Создана задача № '+selected.number);
@@ -188,7 +259,11 @@ $('filters').onclick=e=>{
 $('bin').onclick=()=>filter('trash');
 async function directory(mode,id=''){
  if(!ready||!await flush())return;
+ $('settingsMenu').hidePopover();
  persons=mode;
+ $('treePanel').hidden=persons;
+ $('choiceLabel').hidden=!persons;
+ if(!persons)$('tree').innerHTML=branch(null);
  $('dirTitle').textContent=persons?'Исполнители':'Категории';
  $('catChoice').innerHTML='<option value="">＋ '+(persons?'Новый исполнитель':'Новая категория')+'</option>'+
  (persons?personOptions(id):catOptions(id));
@@ -201,12 +276,43 @@ $('matches').onclick=e=>{
  const b=e.target.closest('button');
  if(b)directory(b.dataset.kind==='person',b.dataset.id);
 };
+function branch(parent){
+ return cats.filter(c=>c.parent===parent).map(c=>{
+  const children=branch(c.id);
+  const title=`<button type="button" data-cat="${c.id}">${esc(c.name)}</button>`;
+  return children?`<details open><summary>${title}</summary><div>${children}</div></details>`:`<div class="leaf">${title}</div>`;
+ }).join('');
+}
+$('settings').onclick=()=>{
+ const pos=$('settings').getBoundingClientRect();
+ $('settingsMenu').style.left=Math.min(pos.left,innerWidth-230)+'px';
+};
+$('tree').onclick=e=>{
+ const id=e.target.closest('[data-cat]')?.dataset.cat;
+ if(!id)return;
+ e.preventDefault();$('catChoice').value=id;fillCategory();
+};
+$('newCat').onclick=()=>{
+ const current=$('catChoice').value;
+ $('catChoice').value='';fillCategory();
+ if([...$('parent').options].some(o=>o.value===current))$('parent').value=current;
+ $('catName').focus();
+};
 function fillCategory(){
  const c=(persons?people:cats).find(x=>x.id===$('catChoice').value);
  $('catName').value=c?.name||'';
+ for(const b of $('tree').querySelectorAll('button'))b.classList.toggle('active',c?.id===b.dataset.cat);
  $('catName').disabled=persons&&c===people[0];
  $('catForm').querySelector('.primary').disabled=$('catName').disabled;
  $('parent').innerHTML='<option value="">Верхний уровень</option>'+catOptions(c?.parent,c?.id);
+ if(!persons){
+  const depth=tree.find(x=>x.id===c?.id)?.depth??0;
+  const height=c?Math.max(...tree.filter(x=>inside(x.id,c.id)).map(x=>x.depth-depth)):0;
+  for(const opt of [...$('parent').options]){
+   const p=tree.find(x=>x.id===opt.value);
+   if(p&&p.depth+height>=4)opt.remove();
+  }
+ }
  $('parent').disabled=persons||c===cats[0];
  $('remove').hidden=!c||c===(persons?people[0]:cats[0]);
  $('catError').textContent='';
@@ -221,7 +327,7 @@ async function category(remove){
    cats=await invoke('category',{...args,parent:$('parent').value||null});
    tree=ordered();
   }
-  $('categories').close();
+  redrawFilters();$('categories').close();
   list();status('Справочник сохранён');
  }catch(e){$('catError').textContent=String(e)}
  finally{$('catForm').inert=false}
@@ -230,7 +336,7 @@ $('catChoice').onchange=fillCategory;
 $('catForm').onsubmit=e=>{e.preventDefault();category(false)};
 $('remove').onclick=()=>category(true);
 $('cancel').onclick=()=>$('categories').close();
-$('query').oninput=$('sort').onchange=async()=>{if(ready&&await flush())list()};
+$('query').oninput=async()=>{if(ready&&await flush())list()};
 $('retry').onclick=async()=>{if(await flush())list()};
 document.addEventListener('keydown',e=>{
  if(e.code==='Escape'&&dirty&&!writing&&!$('categories').open){
@@ -255,7 +361,7 @@ async function start(){
    if(await flush())await win.destroy();
   });
   const profile=await invoke('load');
-  tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();
+  tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
   list();
   ready=true;
   document.querySelector('main').inert=false;
@@ -324,8 +430,46 @@ async function smoke(){
  change('assignee',personId);check(await flush(),'assign');
  $('query').value='Test '+id;list();
  check($('items').querySelector('[data-task]')&&$('matches').children.length===1,'person search');
+ $('query').value='';redrawFilters();
+ $('assigneeFilter').value=personId;
+ $('categoryFilter').value=cats[0].id;
+ list();
+ check($('rows').children.length===1&&selected.id===id,'combined filters');
+ $('assigneeFilter').value=people[0].id;list();
+ check(!$('rows').querySelector('[data-task="'+id+'"]'),'exclude other assignees');
+ await $('resetFilters').onclick();
+ selected=tasks.find(t=>t.id===id);card();
+ await directory(false);
+ check(!$('treePanel').hidden&&$('tree').querySelector('[data-cat]'),'category tree');
+ $('categories').close();
+ const original=cats;
+ try{
+  cats=[...original,{id:'branch',parent:cats[0].id,name:'branch'},{id:'child',parent:'branch',name:'child'}];
+  tree=ordered();redrawFilters();
+  selected.cat='child';
+  $('categoryFilter').value='branch';list();
+  check($('rows').children.length===1&&selected.id===id,'subcategories');
+ }finally{
+  tasks.find(t=>t.id===id).cat=original[0].id;
+  cats=original;tree=ordered();redrawFilters();list();
+ }
  change('assignee',people[0].id);check(await flush(),'unassign');
  people=await invoke('person',{id:personId,name:'',remove:true});
+ redrawFilters();$('query').value='';view=null;list();
+ const tr=$('rows').querySelector('[data-task="'+id+'"]');
+ const transfer=new DataTransfer();
+ const drag=target=>({target,dataTransfer:transfer,preventDefault(){}});
+ $('rows').ondragstart(drag(tr));
+ const target=$('filters').children[3];
+ $('filters').ondragover(drag(target));
+ check(target.classList.contains('drop-target'),'drag target');
+ await $('filters').ondrop(drag(target));
+ check((await invoke('load')).tasks.find(t=>t.id===id).state===3,'drop');
+ change('state',2);await flush();
+ await $('columns').onclick(event(document.querySelector('[data-sort=number]')));
+ check(sortKey==='number'&&direction===1,'ascending');
+ await $('columns').onclick(event(document.querySelector('[data-sort=number]')));
+ check(direction===-1,'descending');
  check(saved.state===2&&!saved.trash&&saved.star&&saved.description==='Проверка'&&saved.history.length===5,'restore');
 }
 start();

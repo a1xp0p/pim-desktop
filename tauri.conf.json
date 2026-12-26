@@ -4,7 +4,7 @@
  "build": {"frontendDist":"ui"},
  "app": {
    "withGlobalTauri":true,
-   "windows":[{"title":"PIM","width":1360,"height":840,"minWidth":980,"minHeight":620,"visible":false}],
+   "windows":[{"title":"PIM","width":1360,"height":840,"minWidth":980,"minHeight":620,"visible":false,"dragDropEnabled":false}],
    "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'","capabilities":[{"identifier":"main","windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten","core:window:allow-destroy"]}]}
  },
  "bundle":{"active":false,"icon":["icons/icon.ico"]}

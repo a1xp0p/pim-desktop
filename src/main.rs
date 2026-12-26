@@ -136,7 +136,7 @@ fn read<T: DeserializeOwned>(path: &Path, recovered: &mut Vec<String>) -> Result
     recovered.push(file);
     Ok(item)
 }
-fn validate_categories(cats: &[Category]) -> Result<()> {
+fn validate_categories(cats: &[Category], moved: Option<Uuid>) -> Result<()> {
     if cats
         .first()
         .is_none_or(|c| !c.id.is_nil() || c.parent.is_some())
@@ -159,6 +159,12 @@ fn validate_categories(cats: &[Category]) -> Result<()> {
                 .find(|x| x.id == p)
                 .ok_or("Сначала перенесите вложенные категории")?
                 .parent;
+        }
+        // Existing deep branches from 0.1.2 remain readable. Enforce the limit on the entire moved subtree.
+        if seen.len() > 5 && moved.is_some_and(|id| seen.contains(&id)) {
+            return Err(
+                "Категория вместе с подкатегориями должна помещаться в пять уровней".into(),
+            );
         }
     }
     Ok(())
@@ -196,7 +202,7 @@ impl Profile {
             )?;
         }
         let categories: Vec<Category> = read(&index, &mut recovered)?;
-        validate_categories(&categories)?;
+        validate_categories(&categories, None)?;
         let file = path.join("people.json");
         let people: Vec<Person> = if file.try_exists().map_err(io)? {
             read(&file, &mut recovered)?
@@ -407,7 +413,7 @@ impl Profile {
                 cats.push(c)
             }
         }
-        validate_categories(&cats)?;
+        validate_categories(&cats, Some(key))?;
         save(&self.path.join("categories.json"), &cats)?;
         self.categories = cats.clone();
         Ok(cats)

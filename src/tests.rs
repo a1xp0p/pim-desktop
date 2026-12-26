@@ -200,3 +200,27 @@ fn people_and_assignments() {
     p.upsert(Some(t.id), 1, sample()).unwrap();
     assert_eq!(p.person(Some(id), "".into(), true).unwrap().len(), 1);
 }
+#[test]
+fn category_depth_limit_covers_descendants() {
+    let dir = Temp::new();
+    let mut p = dir.open();
+    let mut path = vec![];
+    for i in 1..=5 {
+        let item = p
+            .edit_category(None, format!("Уровень {i}"), path.last().copied(), false)
+            .unwrap();
+        path.push(item.last().unwrap().id);
+    }
+    assert!(
+        p.edit_category(None, "Шестой".into(), Some(path[4]), false)
+            .is_err()
+    );
+    assert!(
+        p.edit_category(Some(path[0]), "Ветка".into(), Some(Uuid::nil()), false)
+            .is_err()
+    );
+    drop(p);
+    let p = dir.open();
+    assert_eq!(p.categories.len(), 6);
+    assert_eq!(p.categories[1].parent, None);
+}

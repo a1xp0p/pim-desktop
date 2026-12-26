@@ -78,3 +78,42 @@ section{container-type:inline-size}
 #context,.sub{overflow-wrap:anywhere}
 #left{padding-inline:12px}
 #filters button{white-space:nowrap}
+#settingsMenu{position:fixed;inset:56px auto auto 50%;margin:0;width:212px;background:white;color:#193548;padding:6px;border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 28px #142f4025}
+#settingsMenu button{width:100%}
+#tree{max-height:28vh;overflow:auto;border-block:1px solid var(--line);padding:6px 0;margin-top:8px}
+#tree summary{cursor:pointer}
+#tree details>div,#tree .leaf{padding-left:17px}
+#tree button{display:inline-block;padding:5px 8px;max-width:90%;overflow-wrap:anywhere}
+#treePanel>.row button{flex:0 0 auto}
+section{display:flex;flex-direction:column;min-width:0;padding:20px 14px;overflow:hidden}
+section>.head{flex-wrap:wrap}
+.head select{width:auto;min-width:0;flex:1;font-size:14px}
+#resetFilters{padding:5px 8px;font-size:19px}
+#resetFilters:disabled{opacity:.35;cursor:default}
+#items{overflow:auto;min-height:0;scrollbar-width:thin;padding-bottom:5px}
+#matches{overflow:auto;max-height:22%}
+#items table{width:100%;border-spacing:0;font-size:13px;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:#f6f5f0;z-index:1;border-block:1px solid var(--line)}
+th button{padding:10px 7px;font-size:12px;width:100%;white-space:nowrap;font-weight:600}
+th[aria-sort]:not([aria-sort=none]) button{color:var(--gold)}
+td{padding:13px 7px;border-bottom:1px solid #ebeae5;max-width:170px;overflow-wrap:anywhere}
+td:first-child{color:var(--dim)}
+td:nth-child(4),td:nth-child(n+7){white-space:nowrap}
+td.taskName{min-width:146px;font-weight:500;font-size:14px}
+tbody tr{cursor:pointer;user-select:none}
+tbody tr[draggable=true]{cursor:grab}
+tbody tr:hover{background:#f9f8f3}
+tbody tr.selected{background:#fcf7ed}
+tbody tr.selected td:first-child{box-shadow:inset 3px 0 #ba8e4a}
+tbody tr.dragged{opacity:.5}
+#filters button.drop-target{background:#1a4354;color:white;outline:2px solid #ba8e4a}
+#filters button.drop-target span{color:white}
+@container(max-width:520px){.head select{flex-basis:40%}#add{margin-right:40%}}
+td:nth-child(5),td:nth-child(6){min-width:105px}
+#items th:nth-child(2),#items td.taskName{position:sticky;left:0}
+#items th:nth-child(2){z-index:2}
+tbody tr{background:white}
+#items td.taskName{background:inherit}
+#items td:nth-child(4){min-width:82px}
+#tree summary button{vertical-align:middle}
+@container(max-width:520px){#add{margin-right:0}.head select{flex-basis:calc(50% - 26px);order:3}#resetFilters{margin-left:auto}.head:after{content:'';flex-basis:100%;order:2;height:0}}
