@@ -1,17 +1,16 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__.core.invoke;
-const states = ['Новая','В работе','Ожидает','Выполнена','Отменена'];
+const states = ['Новая','Неразобрано','В работе','Поручено','На контроле','Завершено','Отменено'];
 const levels = ['Низкий','Обычный','Высокий'];
-const scopes = ['Рабочее','Личное'];
-const views = ['Активные','Избранные','Просроченные','Без срока',...states,'Корзина'];
+const personName=id=>people.find(p=>p.id===id)?.name||'Я';
 const esc = x => String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const stamp = x => new Date(x*1000).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
 function date(n=0){
  const d=new Date(); d.setDate(d.getDate()+n);
  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 }
-let tasks=[],cats=[],tree=[],group='',view=0,selected=null;
+let tasks=[],cats=[],tree=[],people=[],view=null,persons=false,selected=null;
 let ready=false,dirty=false,timer,writing=null;
 function status(text,error=false){
  $('notice').textContent=text;
@@ -23,25 +22,7 @@ function ordered(parent=null,depth=0){
  return cats.filter(c=>c.parent===parent).flatMap(c=>[{...c,depth},...ordered(c.id,depth+1)]);
 }
 const catName=id=>cats.find(c=>c.id===id)?.name||'Все категории';
-function inside(id,root){
- while(id){
-  if(id===root)return true;
-  id=cats.find(c=>c.id===id)?.parent;
- }
- return !root;
-}
-function late(t){return t.state<3 && t.due && t.due<date()}
-function match(t,v){
- if(v===9)return t.trash;
- if(t.trash)return false;
- switch(v){
-  case 0:return t.state<3;
-  case 1:return t.star;
-  case 2:return late(t);
-  case 3:return t.state<3&&!t.due;
-  default:return t.state===v-4;
- }
-}
+function late(t){return t.state<5 && t.due && t.due<date()}
 function compare(a,b){
  switch($('sort').selectedIndex){
  case 0:return (a.due||'z').localeCompare(b.due||'z')||b.priority-a.priority||b.number-a.number;
@@ -55,25 +36,24 @@ function row(t){
  const day=!t.due?'Без срока':t.due===date()?'Сегодня':t.due===date(1)?'Завтра':t.due===date(-1)?'Вчера':t.due.split('-').reverse().join('.');
  return `<button data-task="${t.id}" class="item ${selected===t?'selected':''}">
  <div><b>${t.star?'★ ':''}${esc(t.name)}</b>
- <div class="sub"><i class="dot ${t.scope?'home':''}"></i>${scopes[t.scope]} · ${esc(catName(t.cat))} · № ${t.number}
+ <div class="sub">${esc(personName(t.assignee))} · ${esc(catName(t.cat))} · № ${t.number}
  ${t.priority===2?'<strong class="strong"> ↑ Высокий</strong>':''}</div></div>
- <span class="tag t${[2,0,1,3,3][t.state]}">${states[t.state]}</span>
+ <span class="tag t${[2,1,0,2,1,3,3][t.state]}">${states[t.state]}</span>
  <time class="${late(t)?'late':''}">${day}</time></button>`;
 }
 function list(keep=false){
  const q=$('query').value.trim().toLowerCase();
- const all=tasks.filter(t=>(!$('area').selectedIndex||t.scope===$('area').selectedIndex-1)&&
- [t.number,t.name,t.description,t.result,t.wait,catName(t.cat)].join(' ').toLowerCase().includes(q));
- const filtered=all.filter(t=>inside(t.cat,group));
- const rows=filtered.filter(t=>match(t,view)).sort(compare);
- const button=(s,on,n,attr,pad=0)=>`<button ${attr} class="${on?'active':''}" style="padding-left:${12+pad*12}px">${esc(s)}<span>${n}</span></button>`;
- $('filters').innerHTML=views.map((s,i)=>button(s,i===view,filtered.filter(t=>match(t,i)).length,'data-view="'+i+'"')).join('')+
- '<hr><button class="outline" id="manage">Категории <span>Изменить</span></button>'+
- [{id:'',name:'Все категории',depth:0},...tree].map(c=>button(c.name,c.id===group,
- all.filter(t=>match(t,view)&&inside(t.cat,c.id)).length,'data-group="'+c.id+'"',c.depth)).join('');
- $('context').textContent=$('area').value+'　/　'+catName(group);
- $('heading').textContent=views[view]+' · '+rows.length;
- $('quickArea').hidden=!!$('area').selectedIndex;
+ const all=tasks.filter(t=>!t.trash);
+ const matches=s=>s.toLowerCase().includes(q);
+ const rows=(q?all.filter(t=>matches([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],
+  catName(t.cat),personName(t.assignee)].join(' '))):view==='trash'?tasks.filter(t=>t.trash):
+  all.filter(t=>view===null||t.state===view)).sort(compare);
+ $('matches').innerHTML=q?[...people,...cats].filter(o=>matches(o.name)).map(o=>{
+  const person=people.includes(o);
+  return `<button data-kind="${person?'person':'cat'}" data-id="${o.id}">${person?'Исполнитель':'Категория'} · ${esc(o.name)}</button>`;
+ }).join(''):'';
+ $('filters').innerHTML=states.map((s,i)=>`<button class="${!q&&view===i?'active':''}" data-view="${i}">${s}<span>${all.filter(t=>t.state===i).length}</span></button>`).join('');
+ $('bin').classList.toggle('active',!q&&view==='trash');
  const old=selected;
  if(!keep&&!rows.includes(selected))selected=rows[0]||null;
  $('items').innerHTML=rows.map(row).join('')||`<div class="empty"><h2>${tasks.length?'Нет подходящих задач':'Первая задача'}</h2>${tasks.length?'Измените фильтры или добавьте задачу.':'Введите название выше и нажмите Enter. Категорию можно выбрать позже.'}</div>`;
@@ -81,6 +61,16 @@ function list(keep=false){
 }
 function options(values,value){
  return values.map((v,i)=>`<option value="${i}" ${i===value?'selected':''}>${esc(v)}</option>`).join('');
+}
+function inside(id,root){
+ while(id){
+  if(id===root)return true;
+  id=cats.find(c=>c.id===id)?.parent;
+ }
+ return false;
+}
+function personOptions(value){
+ return people.map(p=>`<option value="${p.id}" ${value===p.id?'selected':''}>${esc(p.name)}</option>`).join('');
 }
 function catOptions(value,exclude){
  return tree.filter(c=>!exclude||!inside(c.id,exclude)).map(c=>
@@ -100,12 +90,12 @@ function card(){
  box.innerHTML=`<div class="row"><div class="cap">Задача № ${t.number}</div>
  ${t.trash?'':'<button class="fav" data-action="star" title="Избранное">'+(t.star?'★ В избранном':'☆ В избранное')+'</button>'}</div>`+
  (t.trash?`<h2>${esc(t.name)}</h2><p>${states[t.state]}</p><button class="primary" data-action="trash">Восстановить</button>`:
- field('name','Название')+`<div class="row">${field('scope','Область',scopes)}
+ field('name','Название')+`<div class="row"><label>Исполнитель<select data-key="assignee">${personOptions(t.assignee)}</select></label>
  <label>Категория<select data-key="cat">${catOptions(t.cat)}</select></label></div>
  <div class="row">${field('state','Статус',states)}${field('priority','Приоритет',levels)}</div>
  <label>Крайний срок<input type="date" min="0001-01-01" max="9999-12-31" data-key="due" value="${esc(t.due)}"></label>`+
- field('description','Описание')+(t.state===2?field('wait','Чего ждём'):'')+field('result',t.state===4?'Причина отмены':'Результат')+
- `<button class="primary" data-action="close">${t.state<3?'Завершить':'Вернуть в работу'}</button>
+ field('description','Описание')+(t.state===4?field('wait','Чего ждём'):'')+field('result',t.state===6?'Причина отмены':'Результат')+
+ `<button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button>
  <button data-action="trash">В корзину</button>`)+
  `<details><summary>История изменений</summary><div id="events">${history(t)}</div></details>`;
 }
@@ -146,17 +136,20 @@ $('detail').onchange=async e=>{
  const el=e.target,k=el.dataset.key;
  if(!k||el.tagName==='TEXTAREA')return;
  if(!el.validity.valid){el.reportValidity();return}
- change(k,['cat','due'].includes(k)?el.value:Number(el.value));
- if(await flush())list();
+ change(k,['cat','due','assignee'].includes(k)?el.value:Number(el.value));
+ if(await flush()){
+  if(k==='state'&&typeof view==='number')view=selected.state;
+  list();
+ }
 };
 $('detail').onclick=async e=>{
  const action=e.target.closest('button')?.dataset.action;
  if(!action||!await flush()||!selected)return;
  const t=selected;
- if(action==='close')change('state',t.state<3?3:1);
+ if(action==='close')change('state',t.state<5?5:2);
  else change(action,!t[action]);
  if(!await flush())return;
- if(action==='trash'&&!t.trash)view=t.state+4;
+ if(action==='trash'&&!t.trash)view=t.state;
  list();
 };
 $('items').onclick=async e=>{
@@ -172,45 +165,64 @@ $('quick').onsubmit=async e=>{
  const form=$('quick');
  if(form.inert)return;
  form.inert=true;
- const fields={name,scope:($('area').selectedIndex||$('quickArea').selectedIndex+1)-1,cat:group||cats[0].id,
+ const fields={name,assignee:people[0].id,cat:cats[0].id,
  state:0,priority:1,due:'',description:'',result:'',wait:'',star:false,trash:false};
  try{
   selected=await invoke('write_task',{id:null,revision:0,fields});
-  tasks.push(selected);view=0;$('query').value='';$('titleInput').value='';
+  tasks.push(selected);view=view===null?null:0;$('query').value='';$('titleInput').value='';
   list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});
   status('Создана задача № '+selected.number);
  }catch(e){status(String(e),true)}
  finally{form.inert=false;$('titleInput').focus()}
 };
-$('filters').onclick=async e=>{
- const b=e.target.closest('button');
- if(!b||!await flush())return;
- if(b.id==='manage'){
-  $('catChoice').innerHTML='<option value="">＋ Новая категория</option>'+catOptions(group);
-  fillCategory();$('categories').showModal();return;
- }
- if('view' in b.dataset)view=Number(b.dataset.view);
- if('group' in b.dataset)group=b.dataset.group;
+async function filter(next){
+ if(!await flush())return;
+ view=view===next?null:next;
+ $('query').value='';
  list();
+}
+$('filters').onclick=e=>{
+ const b=e.target.closest('button');
+ if(b)return filter(Number(b.dataset.view));
+};
+$('bin').onclick=()=>filter('trash');
+async function directory(mode,id=''){
+ if(!ready||!await flush())return;
+ persons=mode;
+ $('dirTitle').textContent=persons?'Исполнители':'Категории';
+ $('catChoice').innerHTML='<option value="">＋ '+(persons?'Новый исполнитель':'Новая категория')+'</option>'+
+ (persons?personOptions(id):catOptions(id));
+ $('parentLabel').hidden=persons;
+ fillCategory();$('categories').showModal();
+}
+$('people').onclick=()=>directory(true);
+$('manage').onclick=()=>directory(false);
+$('matches').onclick=e=>{
+ const b=e.target.closest('button');
+ if(b)directory(b.dataset.kind==='person',b.dataset.id);
 };
 function fillCategory(){
- const c=cats.find(x=>x.id===$('catChoice').value);
+ const c=(persons?people:cats).find(x=>x.id===$('catChoice').value);
  $('catName').value=c?.name||'';
- $('parent').innerHTML='<option value="">Верхний уровень</option>'+catOptions(c?c.parent:group,c?.id);
- $('parent').disabled=c===cats[0];
- $('remove').hidden=!c||c===cats[0];
+ $('catName').disabled=persons&&c===people[0];
+ $('catForm').querySelector('.primary').disabled=$('catName').disabled;
+ $('parent').innerHTML='<option value="">Верхний уровень</option>'+catOptions(c?.parent,c?.id);
+ $('parent').disabled=persons||c===cats[0];
+ $('remove').hidden=!c||c===(persons?people[0]:cats[0]);
  $('catError').textContent='';
 }
 async function category(remove){
  const id=$('catChoice').value||null;
  try{
   $('catForm').inert=true;
-  cats=await invoke('category',{id,name:$('catName').value.trim(),parent:$('parent').value||null,remove});
-  tree=ordered();
-  if(remove&&group===id)group='';
-  if(!id)group=cats.at(-1).id;
+  const args={id,name:$('catName').value.trim(),remove};
+  if(persons)people=await invoke('person',args);
+  else{
+   cats=await invoke('category',{...args,parent:$('parent').value||null});
+   tree=ordered();
+  }
   $('categories').close();
-  list();status('Категории сохранены');
+  list();status('Справочник сохранён');
  }catch(e){$('catError').textContent=String(e)}
  finally{$('catForm').inert=false}
 }
@@ -218,7 +230,7 @@ $('catChoice').onchange=fillCategory;
 $('catForm').onsubmit=e=>{e.preventDefault();category(false)};
 $('remove').onclick=()=>category(true);
 $('cancel').onclick=()=>$('categories').close();
-$('query').oninput=$('sort').onchange=$('area').onchange=async()=>{if(await flush())list()};
+$('query').oninput=$('sort').onchange=async()=>{if(ready&&await flush())list()};
 $('retry').onclick=async()=>{if(await flush())list()};
 document.addEventListener('keydown',e=>{
  if(e.code==='Escape'&&dirty&&!writing&&!$('categories').open){
@@ -243,7 +255,7 @@ async function start(){
    if(await flush())await win.destroy();
   });
   const profile=await invoke('load');
-  tasks=profile.tasks;cats=profile.categories;tree=ordered();
+  tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();
   list();
   ready=true;
   document.querySelector('main').inert=false;
@@ -267,27 +279,53 @@ async function smoke(){
  const event=target=>({target,preventDefault(){}});
  const action=k=>$('detail').onclick(event(document.querySelector('[data-action="'+k+'"]')));
  if(tasks.length){
-  check(tasks.every(t=>t.state===1&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
+  check(tasks.every(t=>t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
  }
  $('titleInput').value='Tauri <test>';
- $('quickArea').selectedIndex=1;
+
  await $('quick').onsubmit(event($('quick')));
- check(selected?.scope===1&&$('items').innerText.includes('<test>'),'create');
+ check(selected?.assignee===people[0].id&&$('items').innerText.includes('<test>'),'create');
  const id=selected.id;
  const description=document.querySelector('[data-key=description]');
  description.value='Проверка';
  $('detail').oninput(event(description));
  await action('star');
  await action('close');
- view=7;list();
+ view=5;list();
  selected=tasks.find(t=>t.id===id);list();
  check(selected?.closed,'close');
  await action('trash');
- view=9;list();
+ view='trash';list();
  check(selected?.deleted,'delete');
  await action('trash');
  await action('close');
  const saved=(await invoke('load')).tasks.find(t=>t.id===id);
- check(saved.state===1&&!saved.trash&&saved.star&&saved.description==='Проверка'&&saved.history.length===5,'restore');
+ check($('filters').children.length===7,'status filters');
+ $('query').value='Проверка';list();
+ check($('items').querySelector('[data-task]'),'global search');
+ $('query').value='';view=null;list();
+ const toggle=$('collapse'),before=$('left').hidden;
+ toggle.click();check($('left').hidden!==before,'collapse');toggle.click();
+ const handle=document.querySelectorAll('.split')[1];
+ const previous=localStorage.getItem('pim.taskPanels');
+ const width=handle.width;
+ handle.onkeydown({key:width===handle.maximum?'ArrowRight':'ArrowLeft',preventDefault(){}});
+ check(handle.width!==width,'resize');
+ handle.ondblclick();
+ check(handle.width>=handle.minimum&&handle.width<=handle.maximum,'reset width');
+ if(previous===null)localStorage.removeItem('pim.taskPanels');
+ else localStorage.setItem('pim.taskPanels',previous);
+ await directory(true);
+ $('catChoice').value='';fillCategory();
+ $('catName').value='Test '+id;await category(false);
+ const personId=people.at(-1).id;
+ check(personId!==people[0].id,'new person');
+ selected=tasks.find(t=>t.id===id);
+ change('assignee',personId);check(await flush(),'assign');
+ $('query').value='Test '+id;list();
+ check($('items').querySelector('[data-task]')&&$('matches').children.length===1,'person search');
+ change('assignee',people[0].id);check(await flush(),'unassign');
+ people=await invoke('person',{id:personId,name:'',remove:true});
+ check(saved.state===2&&!saved.trash&&saved.star&&saved.description==='Проверка'&&saved.history.length===5,'restore');
 }
 start();

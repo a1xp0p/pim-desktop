@@ -37,12 +37,12 @@ fn history_and_restore() {
     let dir = Temp::new();
     let mut p = dir.open();
     let mut t = p.upsert(None, 0, sample()).unwrap();
-    for (state, trash) in [(2, false), (3, false), (3, true), (3, false), (1, false)] {
+    for (state, trash) in [(2, false), (5, false), (5, true), (5, false), (1, false)] {
         let mut f = t.fields;
         f.state = state;
         f.trash = trash;
         t = p.upsert(Some(t.id), t.revision, f).unwrap();
-        assert_eq!(t.closed.is_some(), state >= 3);
+        assert_eq!(t.closed.is_some(), state >= 5);
         assert_eq!(t.deleted.is_some(), trash)
     }
     assert_eq!(t.history.len(), 6)
@@ -150,4 +150,53 @@ fn failed_write_keeps_previous() {
     assert_eq!(p.tasks[0].revision, 1);
     drop(p);
     assert_eq!(dir.open().tasks[0].revision, 1);
+}
+#[test]
+fn legacy_statuses() {
+    let dir = Temp::new();
+    let mut p = dir.open();
+    for state in 0..5 {
+        let t = p.upsert(None, 0, Fields { state, ..sample() }).unwrap();
+        let mut old = serde_json::to_value(&t).unwrap();
+        old["schema"] = 1.into();
+        old["scope"] = 1.into();
+        old.as_object_mut().unwrap().remove("assignee");
+        save(&p.task_path(t.id), &old).unwrap();
+    }
+    drop(p);
+    let p = dir.open();
+    for t in p.tasks {
+        assert_eq!(t.fields.state, [0, 2, 4, 5, 6][t.number as usize - 1]);
+        assert_eq!(t.history[0].state, t.fields.state);
+        assert!(t.fields.assignee.is_nil());
+        assert!(serde_json::to_value(&t).unwrap().get("scope").is_none());
+    }
+}
+#[test]
+fn people_and_assignments() {
+    let dir = Temp::new();
+    let mut p = dir.open();
+    let id = p.person(None, "Алексей".into(), false).unwrap()[1].id;
+    assert!(p.person(None, "алексей".into(), false).is_err());
+    assert!(p.person(Some(Uuid::nil()), "".into(), true).is_err());
+    let t = p
+        .upsert(
+            None,
+            0,
+            Fields {
+                assignee: id,
+                state: 3,
+                ..sample()
+            },
+        )
+        .unwrap();
+    assert!(t.closed.is_none());
+    assert!(p.person(Some(id), "".into(), true).is_err());
+    p.person(Some(id), "Александр".into(), false).unwrap();
+    drop(p);
+    let mut p = dir.open();
+    assert_eq!(p.people[1].name, "Александр");
+    assert_eq!(p.tasks[0].fields.assignee, id);
+    p.upsert(Some(t.id), 1, sample()).unwrap();
+    assert_eq!(p.person(Some(id), "".into(), true).unwrap().len(), 1);
 }

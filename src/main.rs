@@ -22,7 +22,8 @@ struct Change {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Fields {
     name: String,
-    scope: u8,
+    #[serde(default)]
+    assignee: Uuid,
     cat: Uuid,
     state: u8,
     priority: u8,
@@ -53,10 +54,37 @@ struct Category {
     name: String,
     parent: Option<Uuid>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Person {
+    id: Uuid,
+    name: String,
+}
+
+impl Task {
+    // Read v1 without rewriting the original file until the next edit.
+    fn upgrade(&mut self) -> Result<()> {
+        if self.schema == 1 {
+            let convert = |state: u8| {
+                [0, 2, 4, 5, 6]
+                    .get(state as usize)
+                    .copied()
+                    .ok_or("Недопустимый статус задачи")
+            };
+            self.fields.state = convert(self.fields.state)?;
+            for event in &mut self.history {
+                event.state = convert(event.state)?;
+            }
+            self.fields.assignee = Uuid::nil();
+            self.schema = 2;
+        }
+        Ok(())
+    }
+}
 #[derive(Serialize)]
 struct Profile {
     self_test: bool,
     tasks: Vec<Task>,
+    people: Vec<Person>,
     categories: Vec<Category>,
     recovered: Vec<String>,
     #[serde(skip)]
@@ -169,7 +197,23 @@ impl Profile {
         }
         let categories: Vec<Category> = read(&index, &mut recovered)?;
         validate_categories(&categories)?;
+        let file = path.join("people.json");
+        let people: Vec<Person> = if file.try_exists().map_err(io)? {
+            read(&file, &mut recovered)?
+        } else {
+            vec![Person {
+                id: Uuid::nil(),
+                name: "Я".into(),
+            }]
+        };
+        if people
+            .first()
+            .is_none_or(|p| !p.id.is_nil() || p.name != "Я")
+        {
+            return Err("Проверьте справочник исполнителей".into());
+        }
         let mut profile = Self {
+            people,
             self_test: false,
             path,
             tasks: vec![],
@@ -182,10 +226,11 @@ impl Profile {
             if !path.extension().is_some_and(|s| s == "json") {
                 continue;
             }
-            let task: Task = read(&path, &mut profile.recovered)?;
-            if task.schema != 1
+            let mut task: Task = read(&path, &mut profile.recovered)?;
+            task.upgrade()?;
+            if task.schema != 2
                 || profile.task_path(task.id) != path
-                || task.history.iter().any(|e| e.state > 4)
+                || task.history.iter().any(|e| e.state > 6)
             {
                 return Err(format!(
                     "Неверная версия или идентификатор задачи № {}",
@@ -204,8 +249,8 @@ impl Profile {
         if f.name.trim().is_empty() || f.name.chars().count() > 200 {
             return Err("Укажите название до 200 символов".into());
         }
-        if f.state > 4
-            || f.scope > 1
+        if f.state > 6
+            || !self.people.iter().any(|p| p.id == f.assignee)
             || f.priority > 2
             || !self.categories.iter().any(|c| c.id == f.cat)
         {
@@ -246,7 +291,7 @@ impl Profile {
             Task {
                 id: Uuid::new_v4(),
                 number,
-                schema: 1,
+                schema: 2,
                 revision: 0,
                 created: at,
                 modified: at,
@@ -266,7 +311,7 @@ impl Profile {
                 trash: fields.trash,
             });
         }
-        task.closed = if fields.state >= 3 {
+        task.closed = if fields.state >= 5 {
             Some(task.closed.unwrap_or(at))
         } else {
             None
@@ -286,6 +331,44 @@ impl Profile {
             self.tasks.push(task.clone())
         }
         Ok(task)
+    }
+    fn person(&mut self, id: Option<Uuid>, name: String, remove: bool) -> Result<Vec<Person>> {
+        let mut people = self.people.clone();
+        let name = name.trim().to_owned();
+        if id == Some(Uuid::nil()) {
+            return Err("Исполнитель «Я» системный".into());
+        }
+        if remove {
+            let id = id.ok_or("Выберите исполнителя")?;
+            if self.tasks.iter().any(|t| t.fields.assignee == id) {
+                return Err("У исполнителя есть задачи, в том числе в корзине".into());
+            }
+            people.retain(|p| p.id != id);
+        } else {
+            if name.is_empty()
+                || name.chars().count() > 80
+                || people
+                    .iter()
+                    .any(|p| Some(p.id) != id && p.name.to_lowercase() == name.to_lowercase())
+            {
+                return Err("Введите уникальное имя длиной до 80 символов".into());
+            }
+            if let Some(id) = id {
+                people
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .ok_or("Исполнитель не найден")?
+                    .name = name;
+            } else {
+                people.push(Person {
+                    id: Uuid::new_v4(),
+                    name,
+                });
+            }
+        }
+        save(&self.path.join("people.json"), &people)?;
+        self.people = people.clone();
+        Ok(people)
     }
     fn edit_category(
         &mut self,
@@ -351,6 +434,15 @@ fn write_task(
     using(store, |p| p.upsert(id, revision, fields))
 }
 #[tauri::command]
+fn person(
+    store: State<Store>,
+    id: Option<Uuid>,
+    name: String,
+    remove: bool,
+) -> Result<Vec<Person>> {
+    using(store, |p| p.person(id, name, remove))
+}
+#[tauri::command]
 fn category(
     store: State<Store>,
     id: Option<Uuid>,
@@ -399,6 +491,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load,
             write_task,
+            person,
             category,
             finish_test
         ])

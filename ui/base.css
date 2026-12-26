@@ -52,6 +52,29 @@ dialog button{justify-content:center}
 .empty{margin:60px auto;text-align:center;max-width:340px;color:var(--dim)}
 .empty h2{color:#193548}
 #items .item{border-radius:0}
-#quickArea{width:105px}
-#quick #titleInput{flex:2}
-@media(max-width:1190px){header small{display:none}#quick{flex-wrap:wrap}#quick #titleInput{flex-basis:100%}#quick button{margin-left:auto}.head{flex-wrap:wrap}}
+header{gap:16px}
+header #query{margin:0 0 0 auto;min-width:155px;max-width:380px;color:#193548;padding:7px 12px}
+#filters button{padding-block:11px}
+#sort{margin-left:auto}
+#collapse{font-size:22px;line-height:1;padding:8px;color:#466076}
+.head{justify-content:flex-start;gap:8px;margin-bottom:12px}
+footer button{padding:4px 8px;white-space:nowrap}
+#matches{display:flex;flex-wrap:wrap;margin-bottom:6px;gap:5px}
+#matches:empty{display:none}
+#matches button{font-size:13px;background:var(--soft);overflow-wrap:anywhere}
+main{position:relative}
+main.dragging{user-select:none;cursor:col-resize}
+.split{position:absolute;top:0;bottom:0;width:10px;cursor:col-resize;touch-action:none;transform:translateX(-50%);z-index:1}
+.split::after{content:'';position:absolute;left:4px;top:44%;height:12%;width:3px;background:#d2cabe;border-radius:4px}
+.split:is(:hover,:focus-visible,.moving)::after{top:0;height:100%;background:#c49956}
+@media(max-width:1180px){header{gap:9px;padding-inline:12px}nav button{padding-inline:7px;font-size:14px}section{padding-inline:15px}}
+@media(max-width:1020px){header .brand svg{display:none}}
+section{container-type:inline-size}
+@container(max-width:440px){
+ .head{flex-wrap:wrap}
+ .item{flex-wrap:wrap}
+ .item div{flex-basis:100%}
+}
+#context,.sub{overflow-wrap:anywhere}
+#left{padding-inline:12px}
+#filters button{white-space:nowrap}

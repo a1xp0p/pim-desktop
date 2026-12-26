@@ -1,0 +1,54 @@
+(()=>{
+ const workspace=document.querySelector('main'),left=document.getElementById('left'),toggle=document.getElementById('collapse');
+ let size={};
+ const key='pim.taskPanels';
+ try{size=JSON.parse(localStorage.getItem(key))||{}}catch{}
+ const save=()=>{try{localStorage.setItem(key,JSON.stringify(size))}catch{}};
+ const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
+ const bars=['left','right'].map((side,i)=>{
+  const el=document.createElement('div');
+  el.className='split';el.tabIndex=0;
+  el.setAttribute('role','separator');
+  el.setAttribute('aria-orientation','vertical');
+  el.setAttribute('aria-label',i?'Правая панель':'Левая панель');
+  el.title='Перетащите границу · Двойной щелчок сбрасывает ширину';
+  let origin;
+  function adjust(n){
+   size[side]=clamp(n,el.minimum,el.maximum);
+   layout();
+  }
+  el.onpointerdown=e=>{
+   if(e.button!==0)return;
+   el.setPointerCapture(e.pointerId);
+   origin={x:e.clientX,width:el.width};
+   workspace.classList.add('dragging');el.classList.add('moving');
+  };
+  el.onpointermove=e=>{if(origin)adjust(origin.width+(e.clientX-origin.x)*(i?-1:1))};
+  el.onlostpointercapture=()=>{origin=null;workspace.classList.remove('dragging');el.classList.remove('moving');save()};
+  el.ondblclick=()=>{delete size[side];layout();save()};
+  el.onkeydown=e=>{
+   if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+   e.preventDefault();adjust(el.width+(e.key==='ArrowRight'?10:-10)*(i?-1:1));save();
+  };
+  workspace.append(el);return el;
+ });
+ function layout(){
+  const width=workspace.clientWidth,available=width-344;
+  const l=size.closed?0:clamp(size.left??width*.18,188,available-284);
+  const r=clamp(size.right??width*.30,284,available-l);
+  left.hidden=bars[0].hidden=!!size.closed;
+  toggle.setAttribute('aria-expanded',String(!size.closed));
+  toggle.title=size.closed?'Развернуть панель статусов':'Свернуть панель статусов';
+  toggle.setAttribute('aria-label',toggle.title);
+  toggle.textContent=size.closed?'»':'«';
+  workspace.style.gridTemplateColumns=(l?l+'px ':'')+'minmax(0,1fr) '+r+'px';
+  bars.forEach((bar,i)=>{
+   bar.style.left=(i?width-r:l)+'px';
+   bar.width=i?r:l;bar.minimum=i?284:188;bar.maximum=available-(i?l:r);
+   for(const [k,v] of Object.entries({now:bar.width,min:bar.minimum,max:bar.maximum}))bar.setAttribute('aria-value'+k,Math.round(v));
+  });
+ }
+ toggle.onclick=()=>{size.closed=!size.closed;layout();save()};
+ window.addEventListener('resize',layout);
+ layout();
+})();
