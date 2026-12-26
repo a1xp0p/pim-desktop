@@ -12,6 +12,7 @@ function date(n=0){
 }
 let tasks=[],cats=[],tree=[],people=[],view=null,persons=false,selected=null;
 const notes=noteWorkspace();
+const agenda=agendaWorkspace();
 let ready=false,dirty=false,timer,writing=null;
 function status(text,error=false){
  $('notice').textContent=text;
@@ -69,7 +70,7 @@ function list(keep=false){
   const person=people.includes(o);
   return `<button data-kind="${person?'person':'cat'}" data-id="${o.id}">${person?'Исполнитель':'Категория'} · ${esc(o.name)}</button>`;
  }).join(''):'';
- if(q)notes.searchLinks(q);
+ if(q){notes.searchLinks(q);agenda.links(q)}
  $('filters').innerHTML=states.map((s,i)=>`<button class="${!q&&view===i?'active':''}" data-view="${i}">${s}<span>${all.filter(t=>t.state===i).length}</span></button>`).join('');
  $('bin').classList.toggle('active',!q&&view==='trash');
  const old=selected;
@@ -276,6 +277,7 @@ $('people').onclick=()=>directory(true);
 $('manage').onclick=()=>directory(false);
 $('matches').onclick=e=>{
  const b=e.target.closest('button');
+ if(b?.dataset.jump)return agenda.open(b.dataset.jump,b.dataset.id);
  if(b?.dataset.note)return notes.open(b.dataset.note);
  if(b)directory(b.dataset.kind==='person',b.dataset.id);
 };
@@ -339,10 +341,11 @@ $('catChoice').onchange=fillCategory;
 $('catForm').onsubmit=e=>{e.preventDefault();category(false)};
 $('remove').onclick=()=>category(true);
 $('cancel').onclick=()=>$('categories').close();
-$('query').oninput=async()=>{if(!ready)return;if(notes.active())return notes.search();if(await flush())list()};
+$('query').oninput=async()=>{if(!ready)return;if(agenda.active())return agenda.search();if(notes.active())return notes.search();if(await flush())list()};
 $('retry').onclick=async()=>{if(await flush())list()};
 document.addEventListener('keydown',e=>{
  if(document.querySelector('dialog[open]'))return;
+ if(agenda.active())return agenda.key(e);
  if(notes.active())return notes.key(e);
  if(e.code==='Escape'&&dirty&&!writing&&!$('categories').open){
   clearTimeout(timer);
@@ -365,18 +368,19 @@ async function start(){
    // Не прерываем копирование посередине файла при закрытии окна.
    if(notes.busy()){status('Дождитесь окончания копирования файлов');return}
    if($('quick').inert||$('catForm').inert)return;
-   if(await flush()&&await notes.finish())await win.destroy();
+   if(await agenda.finish()&&await flush()&&await notes.finish())await win.destroy();
   });
   const profile=await invoke('load');
   columnLayout.load(profile.self_test);
   await notes.init(profile);
   tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
+  await agenda.init(profile.self_test);
   list();
   ready=true;
   document.querySelector('main').inert=false;
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
   if(profile.self_test){
-   try {await smoke();await notes.test();await invoke('finish_test',{message:'OK'})}
+   try {await smoke();await notes.test();await agenda.test();await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }

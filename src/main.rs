@@ -9,6 +9,7 @@ use std::{
 use tauri::{Manager, State};
 use uuid::Uuid;
 mod files;
+mod mail;
 mod notes;
 use notes::Note;
 type Result<T> = std::result::Result<T, String>;
@@ -401,6 +402,7 @@ impl Profile {
         let key = id.unwrap_or_else(Uuid::new_v4);
         let name = name.trim().to_string();
         if remove {
+            mail::check_category(self, key)?;
             if self.notes.iter().any(|note| note.cat == key) {
                 return Err("Категория используется заметками, включая удалённые".into());
             }
@@ -515,6 +517,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load,
             write_task,
+            mail::alarm_attention,
+            mail::agenda_load,
+            mail::agenda_save,
+            mail::mail_secret,
+            mail::mail_part,
+            mail::get_part,
+            mail::receive_mail,
+            mail::send_mail,
             files::file_list,
             files::begin_upload,
             files::append_chunk,

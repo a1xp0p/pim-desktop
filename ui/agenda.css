@@ -1,0 +1,69 @@
+/* Общие панели почты и календаря. Ширину можно менять разделителями. */
+#agenda aside{min-width:0;padding:22px 16px;overflow-wrap:anywhere}
+#agenda section{padding:15px 14px}
+#agenda h2{margin:6px 0 16px;overflow-wrap:anywhere}
+#agenda .head{flex-wrap:nowrap}
+#agendaTop,.switches,.directoryRow,.mailActions,.listTitle{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#agendaTop{flex:1}
+#agenda button{font-size:14px;padding:8px 10px;overflow-wrap:anywhere}
+#agendaFold{align-self:flex-start;border:1px solid var(--line)}
+#agendaTop button{white-space:nowrap}
+#agendaTop .switches{margin:auto;gap:0;border:1px solid var(--line);border-radius:8px}
+#agendaBody{overflow:auto;min-height:0;flex:1;display:flex;flex-direction:column;scrollbar-width:thin}
+#agendaBody>*{flex-shrink:0}
+#agenda .outline,#agendaDialog .outline,#alarm .outline{border:1px solid var(--line);justify-content:center}
+#agendaDialog{width:min(485px,96vw)}
+#agendaDialog input,#agenda input:not([type=checkbox]){background:white;border:1px solid var(--line);border-radius:6px;width:100%;padding:8px;margin:4px 0}
+#agendaDialog label,#agendaDialog select{min-width:0}
+#agendaDialog .row{align-items:flex-end}
+#agendaDialog form>.row:last-child{justify-content:flex-end}
+#agendaDialog #agendaError:empty{display:none}
+#agendaLeft label{display:flex;align-items:center;font-size:15px;gap:9px;color:inherit}
+#agendaLeft input[type=checkbox]{accent-color:#287969;width:16px;height:16px}
+#agendaLeft button span{margin-left:auto}
+#agenda .cap{margin-bottom:6px}
+#agenda .sub,#agenda small{color:var(--dim);font-size:13px}
+#agenda hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+#agenda .late{color:#aa4135}
+#agenda .vacant{margin:auto;text-align:center;padding:25px 0;color:var(--dim)}
+#agenda .vacant button{margin:20px auto}
+.envelope{font-size:56px;color:var(--gold)}
+.letterText{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;user-select:text}
+#agenda .mailActions button{width:auto}
+#agenda .mailRow{display:block;width:100%;padding:14px;border-bottom:1px solid var(--line);border-radius:0}
+.mailRow>*{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-weight:400}
+.mailRow.unread b,.mailRow.unread div{font-weight:650}
+.mailRow.unread b:before{content:'';display:inline-block;background:#267a71;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.mailRow time{float:right;margin-left:12px}
+.mailRow b{font-size:16px;margin:4px 0}
+#agenda .mailRow.active{box-shadow:inset 3px 0 #b3884d}
+#agenda .directoryRow{padding:9px 0;border-bottom:1px solid var(--line)}
+.directoryRow button:first-child{flex:1}
+#agenda .listTitle span{margin:0 0 8px 4px;color:var(--dim)}
+/* Календарные числа и неделя всегда начинаются с понедельника. */
+#agenda h2:first-letter{text-transform:uppercase}
+.miniCal,.calGrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}
+.miniCal{margin:12px -6px}
+#agenda .miniCal button,#agenda .calCell>button:first-child{padding:3px 0;justify-content:center;font-size:13px}
+#agenda .muted{color:#9ba6ac}
+#agenda .today{color:white;background:#26796f;border-radius:15px}
+#agenda .miniCal .active{box-shadow:inset 0 0 0 1px #b3884d}
+#agenda .calGrid{flex:1;grid-template-rows:28px repeat(6,minmax(72px,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.calGrid strong{font-size:12px;font-weight:500;line-height:28px;color:var(--dim);background:#f6f5f0}
+.calCell,.calGrid strong,.hourGrid>*{border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.calCell{padding:3px;cursor:pointer;overflow:auto;scrollbar-width:thin}
+.calCell:nth-child(7n),.calCell:nth-child(7n-1){background:#faf9f5}
+#agenda .calCell.picked{background:#fcf6ea;box-shadow:inset 0 0 0 1px #cbac7a}
+#agenda .calCell>button:first-child{width:26px;margin-left:auto}
+#agenda .calTile{display:block;width:100%;margin:3px 0;background:#e4f2ee;color:#165c55;border-radius:4px;border-left:3px solid #38877d;padding:5px 8px;line-height:1.4}
+#agenda .deadline{background:#f8eddc;color:#80541f;border-color:#bc8b47}
+#agendaBody .calTile{font-size:12px;padding:3px 4px}
+#agendaBody .calCell .calTile{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#agenda .calTile:hover,#agenda .calTile.chosen{box-shadow:inset 0 0 0 1px currentColor}
+#agendaRight .calTile{margin:6px 0}
+#agenda #hours{flex:1;overflow:auto}
+.hourGrid{display:grid;grid-template-columns:52px repeat(var(--days),minmax(76px,1fr));border:1px solid var(--line)}
+.hourGrid>button,.hourGrid>b{position:sticky;top:0;background:#faf9f5;justify-content:center}
+.hourGrid div,.hourGrid small{min-height:50px;padding:3px}
+.hourGrid div:hover,.calCell:hover{background:#f4f8f6;cursor:pointer}
+@container(max-width:580px){#agendaTop button{padding:7px 5px;font-size:13px}#agendaTop .switches{order:3;margin:0}#agendaTop .primary{margin-left:auto}}

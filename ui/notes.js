@@ -302,7 +302,7 @@ function noteWorkspace(){
  };
  $('editCats').onclick=()=>directory(false);
  async function switchTo(on){
-  if(!ready||!await flush()||!await finish())return false;
+  if(!ready||!await flush()||!await finish()||!await agenda.leave())return false;
   $('query').value='';
   $('tasksView').hidden=on;$('dataView').hidden=!on;
   $('tasksNav').classList.toggle('active',!on);$('dataNav').classList.toggle('active',on);
@@ -371,5 +371,5 @@ function noteWorkspace(){
   await switchTo(false);
   $('query').value='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
  }
- return {init,active,finish,render,trash,search,searchLinks,key,open,test,refresh,busy:files.busy};
+ return {switchTo,init,active,finish,render,trash,search,searchLinks,key,open,test,refresh,busy:files.busy};
 }
