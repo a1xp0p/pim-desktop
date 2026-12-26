@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><title>PIM · Задачи · эскиз 0.1.1</title>
+<link rel="stylesheet" href="base.css">
+<style>
+main{grid-template-columns:clamp(225px,19vw,300px) minmax(0,1fr) clamp(315px,28vw,460px)}
+aside#left button, #filters button{padding-block:6px}select,textarea{width:100%;border:1px solid var(--line);border-radius:7px;background:white;color:#193548;padding:8px;font:inherit}
+textarea{resize:vertical}label{margin:8px 0;font-size:13px;color:var(--dim)}label>*{display:block;color:#193548;margin:4px 0;font-size:15px}
+.row>*{flex:1;min-width:0}form.row{margin-bottom:20px}form input{margin:0}form button{flex:none!important}
+#sort{width:auto;font-size:14px}.item{font-size:15px}.item b{font-weight:550;overflow-wrap:anywhere}
+.late{color:#ab4436}.strong{color:#93540e}.dot{display:inline-block;width:8px;height:8px;border-radius:100%;margin-right:6px;background:#417e86}.home{background:#bb8847}
+#detail button{font-size:14px;justify-content:center;margin-top:8px}#query{margin:14px 0}
+a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
+@media(max-width:1100px){.item{flex-wrap:wrap}.item div{flex-basis:100%}}
+</style>
+<header><div class="brand">◇ PIM</div><nav><button class="active">Задачи</button><button disabled>Календарь</button><button disabled>Почта</button><button disabled>Коммуникации</button><button disabled>Данные</button><button disabled>Настройки</button></nav><small>●　Эскиз 0.1.1</small></header>
+<main><aside><div class="cap">Область</div><select id="area" aria-label="Область"><option>Все</option><option>Рабочее</option><option>Личное</option></select>
+<input type="search" placeholder="Поиск по задачам" id="query"><div id="filters"></div></aside>
+<section><div class="cap" id="context"></div><div class="head"><h1 id="heading"></h1><select id="sort" aria-label="Сортировка"><option>По сроку</option><option>По приоритету</option><option>По номеру</option></select></div>
+<form id="quick" class="row"><input id="titleInput" required maxlength="200" placeholder="Название новой задачи"><button class="primary">＋ Добавить</button></form>
+<div id="items"></div></section><aside id="detail"></aside></main>
+<footer>Демонстрация · изменения до перезагрузки <a class="end" href="pim.html">Общий эскиз PIM →</a></footer>
+<script>
+const $=id=>document.getElementById(id)
+const states=['Новая','В работе','Ожидает','Выполнена','Отменена']
+const groups=['Разобрать','Инфраструктура','Покупки','Дом','Здоровье']
+const levels=['Низкий','Обычный','Высокий']
+const scopes=['Рабочее','Личное']
+const views=['Активные','Просроченные','Без срока',...states,'Корзина']
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+function date(n){let d=new Date();d.setDate(d.getDate()+n);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+let data=[],id=126,view=0,group=-1
+function add(name,scope,cat,state,priority,day,description='',wait=''){
+ data.push({id:126+data.length,name,scope,cat,state,priority,due:day==null?'':date(day),description,wait,result:'',trash:false})
+}
+add('Проверить восстановление копии',0,1,1,2,0,'Развернуть копию на тестовом стенде и сверить список папок с журналом.')
+add('Уточнить стоимость ремонта',1,3,2,1,-1,'','Жду смету от мастера')
+add('Заказать диски для архива',0,2,0,1,1)
+add('Записаться в бассейн',1,4,0,0,null)
+add('Проверить доступ к архиву',0,1,1,1,2)
+add('Купить настольную лампу',1,2,0,1,null)
+add('Обновить инструкцию',0,1,3,1,-2)
+function base(t){return (!$('area').selectedIndex||t.scope===$('area').selectedIndex-1)&&[t.id,t.name,t.description,t.result,t.wait,groups[t.cat]].join(' ').toLowerCase().includes($('query').value.trim().toLowerCase())}
+function late(t){return t.state<3&&t.due&&t.due<date(0)}
+function match(t,v){return v===8?t.trash:!t.trash&&(v===0?t.state<3:v===1?late(t):v===2?t.state<3&&!t.due:t.state===v-3)}
+function filter(v,g){view=v;group=g;render()}
+function pick(n){id=n;render()}
+function options(a,v){return a.map((s,i)=>'<option '+(i===v?'selected':'')+'>'+s+'</option>').join('')}
+function render(keep=false){
+ let all=data.filter(base),category=t=>group<0||t.cat===group
+ const button=(s,on,n,v,g)=>'<button class="'+(on?'active':'')+'" onclick="filter('+v+','+g+')">'+s+'<span>'+n+'</span></button>'
+ $('filters').innerHTML=views.map((s,i)=>button(s,i===view,all.filter(t=>category(t)&&match(t,i)).length,i,group)).join('')+'<hr><div class="cap">Категория</div>'+['Все категории',...groups].map((s,i)=>button(s,i===group+1,all.filter(t=>match(t,view)&&(i===0||t.cat===i-1)).length,view,i-1)).join('')
+ let rows=all.filter(t=>category(t)&&match(t,view))
+ rows.sort((a,b)=>[$('sort').selectedIndex===0? (a.due||'z').localeCompare(b.due||'z'):0,b.priority-a.priority,b.id-a.id][$('sort').selectedIndex]||b.id-a.id)
+ $('context').textContent=$('area').value+'　/　'+(groups[group]||'Все категории')
+ $('heading').textContent=views[view]+' · '+rows.length
+ let t=rows.find(x=>x.id===id)||rows[0];id=t?.id
+ $('items').innerHTML=rows.map(x=>'<button class="item '+(id===x.id?'selected':'')+'" onclick="pick('+x.id+')"><div><b>'+esc(x.name)+'</b><div class="sub"><i class="dot '+(x.scope?'home':'')+'"></i>'+scopes[x.scope]+' · '+groups[x.cat]+' · № '+x.id+(x.priority===2?' <strong class="strong"> ↑ Высокий</strong>':'')+'</div></div><span class="tag t'+[2,0,1,3,3][x.state]+'">'+states[x.state]+'</span><time class="'+(late(x)?'late':'')+'">'+(!x.due?'Без срока':x.due===date(0)?'Сегодня':x.due===date(1)?'Завтра':x.due===date(-1)?'Вчера':x.due.split('-').reverse().join('.'))+'</time></button>').join('')||'Нет задач по выбранным условиям'
+ if(keep===true&&t)return
+ $('detail').innerHTML='<div class="cap">Карточка'+(t?'　 /　 № '+id:'')+'</div>'
+ if(!t)return
+ const field=(k,s,values)=>'<label>'+s+(values?'<select onchange="edit(\''+k+'\',this.selectedIndex)">'+options(values,t[k])+'</select>':'<textarea rows="'+(k==='description'?3:2)+'" onchange="edit(\''+k+'\',this.value)">'+esc(t[k])+'</textarea>')+'</label>'
+ $('detail').innerHTML+=t.trash?'<h2>'+esc(t.name)+'</h2><button class="primary" onclick="edit(\'trash\',false)">Восстановить</button>':
+ field('name','Название')+'<div class="row">'+field('scope','Область',scopes)+field('cat','Категория',groups)+'</div><div class="row">'+field('state','Статус',states)+field('priority','Приоритет',levels)+'</div><label>Крайний срок<input type="date" value="'+t.due+'" onchange="edit(\'due\',this.value)"></label>'+field('description','Описание')+(t.state===2?field('wait','Чего ждём'):'')+field('result','Результат')+'<button class="primary" onclick="edit(\'state\','+(t.state<3?3:1)+')">'+(t.state<3?'Завершить':'Вернуть в работу')+'</button><button onclick="edit(\'trash\',true)">В корзину</button>'
+}
+function edit(k,v){let t=data.find(x=>x.id===id);if(k!=='name'||v.trim())t[k]=v;if(k==='trash'&&!v)view=t.state+3;render(['name','description','result','wait'].includes(k))}
+$('quick').onsubmit=e=>{e.preventDefault();let s=$('titleInput').value.trim();if(!s)return;let a=$('area').selectedIndex||$('quickArea').selectedIndex+1;add(s,a-1,Math.max(0,group),0,1,null);$('titleInput').value='';$('query').value='';view=0;pick(data.at(-1).id)}
+$('titleInput').insertAdjacentHTML('afterend','<select id="quickArea" aria-label="Область новой задачи" style="max-width:118px">'+options(scopes,0)+'</select>')
+$('area').onchange=()=>{$('quickArea').hidden=!!$('area').selectedIndex;render()}
+$('query').oninput=$('sort').onchange=render
+render()
+</script></html>
