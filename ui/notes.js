@@ -1,0 +1,347 @@
+'use strict';
+function noteWorkspace(){
+ let data=[],folder='',current=null,deleted=false,reverse=false,testing=false,collapsed=new Set();
+ let editing=false,changed=false,timer,writing=null,session=0;
+ const pictureIds=new Map(),urls=new Set(),pending=new Set();
+ const active=()=>!$('dataView').hidden;
+ const body=$('textEditor');
+ const foldKey=()=>testing?'pim.testFolders':'pim.dataFolders';
+ const tags=new Set('div p br h2 h3 b i u em strong s strike pre code ul ol li blockquote mark'.split(' '));
+ const icons=[
+ 'M5 3h14v14l-4 4H5z M9 8h6 M9 12h5 M14 21v-5h5',
+ 'M2 5h8l2 3h10v12H2z',
+ 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'
+ ];
+ const icon=i=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[i]}"/></svg>`;
+ const titleOf=id=>id?catName(id):'Все данные';
+ const path=id=>{
+  const parts=[];
+  while(id){parts.unshift(catName(id));id=cats.find(c=>c.id===id)?.parent}
+  return parts.join(' / ');
+ };
+ const plain=parts=>parts.map(p=>typeof p==='string'?p:p.image?'':plain(p.children)+(p.tag==='br'||['p','div','li'].includes(p.tag)?' ':'')).join('');
+ function matches(n,q){return [n.title,plain(n.body),path(n.cat)].join(' ').toLowerCase().includes(q)}
+ function searchLinks(q){
+  for(const n of data.filter(n=>!n.trash&&matches(n,q))){
+   const b=document.createElement('button');b.dataset.note=n.id;b.textContent='Заметка · '+n.title;$('matches').append(b);
+  }
+ }
+ function init(profile){
+  data=profile.notes;testing=profile.self_test;
+  try{collapsed=new Set(JSON.parse(localStorage.getItem(foldKey()))||[])}catch{}
+ }
+ function folders(){
+  const used=data.filter(n=>!n.trash);
+  function node(c){
+   const id=c?.id||'',children=cats.filter(k=>k.parent===(id||null)),closed=collapsed.has(id);
+   const count=id?used.filter(n=>inside(n.cat,id)).length:used.length;
+   const toggle=children.length&&id?`<button class="twisty" data-fold="${id}" aria-label="Раскрыть или свернуть" aria-expanded="${!closed}">${closed?'›':'⌄'}</button>`:id?'<i></i>':'';
+   return `<div class="folderRow ${id===folder&&!deleted?'active':''}" style="padding-left:${Math.max(0,(tree.find(t=>t.id===id)?.depth||0))*12}px">${toggle}<button data-dir="${id}">${icon(id?1:2)}<b>${esc(titleOf(id))}</b><span>${count}</span></button></div>`+(closed?'':children.map(node).join(''));
+  }
+  $('noteTree').innerHTML=node(null);
+ }
+ function showList(keep=false){
+  const q=$('query').value.trim().toLowerCase();
+  const branch=n=>!folder||($('includeChildren').checked?inside(n.cat,folder):n.cat===folder);
+  const items=data.filter(n=>q?!n.trash&&matches(n,q):deleted?n.trash:!n.trash&&branch(n))
+   .sort((a,b)=>(b.modified-a.modified||b.created-a.created||a.title.localeCompare(b.title,'ru'))*(reverse?-1:1));
+  if(!keep&&!items.includes(current))current=items[0]||null;
+  const parent=cats.find(c=>c.id===folder)?.parent;
+  $('notePath').textContent='Данные'+(!q&&!deleted&&parent?' / '+path(parent):'');
+  $('noteHeading').textContent=q?'Результаты':deleted?'Удалённые':titleOf(folder);
+  $('includeChildren').disabled=!!q||deleted||!folder;
+  $('bin').classList.toggle('active',deleted&&!q);
+  $('noteCount').textContent='Заметки · '+items.length;
+  $('noteList').innerHTML=items.map(n=>`<button class="item ${n===current?'selected':''}" data-id="${n.id}"><span class="noteIcon">${icon(0)}</span><div><b>${esc(n.title)}</b><div class="sub">${esc(catName(n.cat))}</div></div><time>${stamp(n.modified)}</time></button>`).join('')||
+   `<div class="empty">${q?'Ничего не найдено':deleted?'Здесь нет удалённых заметок':'В этой категории пока нет заметок'}</div>`;
+  if(q){
+   const linked=tasks.filter(t=>!t.trash&&[t.number,t.name,t.description,t.result,t.wait,personName(t.assignee),catName(t.cat)].join(' ').toLowerCase().includes(q));
+   if(linked.length)$('noteList').insertAdjacentHTML('beforeend','<h3>Задачи</h3>'+linked.map(t=>`<button class="item" data-related="${t.id}">№ ${t.number} · ${esc(t.name)}</button>`).join(''));
+  }
+ }
+ function releaseImages(){session++;for(const url of urls)URL.revokeObjectURL(url);urls.clear();pictureIds.clear()}
+ function attach(img,blob){
+  const url=URL.createObjectURL(blob);urls.add(url);
+  img.src=url;img.alt='Снимок экрана';img.draggable=false;
+ }
+ async function image(img,id,token){
+  try{
+   const bytes=await invoke('load_image',{id});
+   if(token===session)attach(img,new Blob([bytes],{type:'image/png'}));
+  }catch{img.alt='Снимок недоступен';img.classList.add('missing')}
+ }
+ function paint(container,parts){
+  for(const part of parts){
+   if(typeof part==='string'){container.append(document.createTextNode(part));continue}
+   if(part.image){
+    const img=document.createElement('img');img.dataset.image=part.image;
+    container.append(img);image(img,part.image,session);
+   }else if(tags.has(part.tag)){
+    const el=document.createElement(part.tag);paint(el,part.children);container.append(el);
+   }
+  }
+ }
+ function encode(root){
+  const result=[];
+  for(const n of root.childNodes){
+   if(n.nodeType===3){result.push(n.data);continue}
+   if(n.nodeType!==1)continue;
+   const tag=n.localName;
+   if(tag==='img'){
+    const id=n.dataset.image||pictureIds.get(n.src);if(id)result.push({image:id});
+    continue;
+   }
+   const children=encode(n);
+   if(tags.has(tag))result.push({tag,children});
+   else if(tag==='span'&&n.style.backgroundColor)result.push({tag:'mark',children});
+   else result.push(...children);
+  }
+  return result;
+ }
+ function read(){
+  releaseImages();const n=current,r=$('reader');
+  $('composer').hidden=true;r.hidden=false;$('noteRight').scrollTop=0;
+  if(!n){r.innerHTML='<div class="cap">Содержание</div><h2>Заметки</h2><p class="sub">Выберите заметку или создайте новую. В редактор можно вставить снимок экрана с помощью Ctrl+V.</p>';return}
+  r.innerHTML=`<div class="row noteBar"><div class="cap">Заметка</div><button class="outline" id="editNote">${n.trash?'Восстановить':'Изменить'}</button></div>
+  <h2>${esc(n.title)}</h2><small>${stamp(n.modified)} · ${esc(catName(n.cat))}</small>
+  <div class="noteTabs"><button class="active" id="contentTab">Содержание</button><button id="infoTab">Свойства</button></div>
+  <article class="rich" id="noteContent"></article><div id="noteInfo" hidden><label>Категория</label>${esc(path(n.cat))}<label>Создана</label>${stamp(n.created)}<label>Изменена</label>${stamp(n.modified)}</div>
+  ${n.trash?'':'<hr><button id="trashNote">В удалённые</button>'}`;
+  paint($('noteContent'),n.body);
+  const info=on=>{
+   $('noteInfo').hidden=!on;$('noteContent').hidden=on;
+   $('contentTab').classList.toggle('active',!on);$('infoTab').classList.toggle('active',on);
+  };
+  $('infoTab').onclick=()=>info(true);$('contentTab').onclick=()=>info(false);
+  $('editNote').onclick=()=>n.trash?move(n,false):edit(n);
+  if(!n.trash)$('trashNote').onclick=()=>move(n,true);
+ }
+ function render(){if(!active()||editing)return;folders();showList();read();notesLayout()}
+ function update(saved){
+  const index=data.findIndex(x=>x.id===saved.id);
+  if(index<0)data.unshift(saved);else data[index]=saved;
+  current=saved;
+ }
+ async function move(n,trash){
+  try{
+   const saved=await invoke('write_note',{edit:{...n,trash}});
+   update(saved);
+   if(!trash){deleted=false;folder=n.cat}
+   $('query').value='';render();status(trash?'Заметка перемещена в удалённые':'Заметка восстановлена');
+  }catch(e){status(String(e),true)}
+ }
+ function expand(on){
+  $('dataView').classList.toggle('expanded',on);
+  $('expandEditor').textContent=on?'Свернуть':'Развернуть';
+ }
+ function edit(n){
+  releaseImages();editing=true;current=n;changed=false;
+  $('reader').hidden=true;$('composer').hidden=false;
+  $('noteTitle').value=n?.title||'';
+  $('noteCategory').innerHTML=catOptions(n?.cat||folder||cats[0].id);
+  body.replaceChildren();if(n)paint(body,n.body);
+  $('undoNote').disabled=true;
+  $('saveInfo').textContent='Ctrl+V · вставить снимок';
+  $('noteRight').scrollTop=0;
+  if(n)body.focus();else $('noteTitle').focus();
+ }
+ function mark(){
+  changed=true;$('undoNote').disabled=false;clearTimeout(timer);$('saveInfo').textContent='Изменено';
+  timer=setTimeout(saveNote,800);
+ }
+ async function saveNote(){
+  clearTimeout(timer);
+  if(writing&&!(await writing))return false;
+  if(!editing)return true;
+  while(pending.size)await Promise.all([...pending]);
+  if(writing&&!(await writing))return false;
+  if(!changed)return true;
+  const parts=encode(body),title=$('noteTitle').value.trim()||Array.from(plain(parts).trim()).slice(0,70).join('')||(body.querySelector('img')?'Снимок экрана':'Без названия');
+  if(!parts.length&&!$('noteTitle').value.trim()&&!current){changed=false;return true}
+  const draft={id:current?.id||null,revision:current?.revision||0,title,cat:$('noteCategory').value,body:parts,trash:false};
+  changed=false;$('undoNote').disabled=true;
+  writing=invoke('write_note',{edit:draft}).then(n=>{
+   update(n);folders();showList(true);
+   $('saveInfo').textContent=changed?'Изменено':'Сохранено';status('Заметка сохранена');
+   return true;
+  }).catch(e=>{changed=true;$('undoNote').disabled=false;$('saveInfo').textContent='Ошибка сохранения';status(String(e),true);return false}).finally(()=>writing=null);
+  if(!await writing)return false;
+  return !changed||saveNote();
+ }
+ async function finish(){
+  if(!editing)return true;
+  if(!await saveNote())return false;
+  editing=false;expand(false);
+  if(current&&!$('query').value&&folder&&!(inside(current.cat,folder)&&$('includeChildren').checked))folder=current.cat;
+  render();return true;
+ }
+ function preview(img){
+  if(!img.src)return;
+  $('imagePreview').querySelector('img').src=img.src;
+  $('imagePreview').showModal();
+ }
+ async function storePicture(file,img){
+  try{
+   let png=file;
+   if(file.type!=='image/png'){
+    const bitmap=await createImageBitmap(file);
+    const canvas=document.createElement('canvas');
+    canvas.width=bitmap.width;canvas.height=bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
+    png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+   }
+   const id=await invoke('store_image',new Uint8Array(await png.arrayBuffer()));
+   img.dataset.image=id;
+   pictureIds.set(img.src,id);
+   mark();
+  }catch(e){img.remove();status('Снимок не вставлен. '+String(e),true)}
+ }
+ function pastePicture(file){
+  const token=crypto.randomUUID();
+  const url=URL.createObjectURL(file);urls.add(url);
+  document.execCommand('insertHTML',false,`<img id="p-${token}" draggable="false" alt="Снимок экрана" src="${url}"><br>`);
+  const img=$('p-'+token);
+  if(!img){status('Установите курсор внутри заметки и повторите вставку',true);return}
+  const job=storePicture(file,img);
+  pending.add(job);job.finally(()=>pending.delete(job));
+ }
+ body.onpaste=e=>{
+  e.preventDefault();
+  const images=Array.from(e.clipboardData.files).filter(f=>/^image\/(png|jpeg|webp|bmp)$/.test(f.type));
+  if(images.length){for(const file of images)pastePicture(file);return}
+  const text=e.clipboardData.getData('text/plain');
+  if(text)document.execCommand('insertText',false,text);
+ };
+ $('noteTitle').onpaste=e=>{
+  if(![...e.clipboardData.files].some(f=>f.type.startsWith('image/')))return;
+  body.focus();
+  const range=document.createRange();range.selectNodeContents(body);range.collapse(false);
+  const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);
+  body.onpaste(e);
+ };
+ $('noteTitle').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();body.focus()}};
+ body.ondrop=e=>e.preventDefault();
+ const tools=[
+  ['bold','<b>Ж</b>','Полужирный · Ctrl+B'],['italic','<i>К</i>','Курсив · Ctrl+I'],
+  ['underline','<u>Ч</u>','Подчёркнутый · Ctrl+U'],['strikeThrough','<s>А</s>','Зачёркнутый'],
+  ['h2','H2','Заголовок'],['h3','H3','Подзаголовок'],['p','¶','Обычный абзац'],
+  ['insertUnorderedList','• ≡','Маркированный список'],['insertOrderedList','1.','Нумерованный список'],
+  ['blockquote','❞','Цитата'],['pre','&lt;/&gt;','Фрагмент кода'],['removeFormat','Т×','Очистить оформление'],
+  ['undo','↶','Отменить'],['redo','↷','Повторить']
+ ];
+ $('format').innerHTML=tools.map(([cmd,html,label])=>`<button title="${label}" aria-label="${label}" data-command="${cmd}">${html}</button>`).join('');
+ $('format').onmousedown=e=>e.preventDefault();
+ $('format').onclick=e=>{
+  const cmd=e.target.closest('button')?.dataset.command;
+  if(!cmd)return;
+  body.focus();
+  if(['p','h2','h3','blockquote','pre'].includes(cmd))document.execCommand('formatBlock',false,cmd);
+  else document.execCommand(cmd,false,null);
+  mark();
+ };
+ body.oninput=$('noteTitle').oninput=$('noteCategory').onchange=mark;
+ $('expandEditor').onclick=()=>expand(!$('dataView').classList.contains('expanded'));
+ $('doneNote').onclick=finish;
+ $('undoNote').onclick=async()=>{
+  if(writing||pending.size)return;
+  clearTimeout(timer);changed=false;editing=false;expand(false);render();
+ };
+ $('noteRight').onclick=e=>{if(e.target.tagName==='IMG'&&!editing)preview(e.target)};
+ $('noteTree').onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.fold){
+   const id=b.dataset.fold;
+   if(collapsed.has(id))collapsed.delete(id);else collapsed.add(id);
+   try{localStorage.setItem(foldKey(),JSON.stringify([...collapsed]))}catch{}
+   folders();return;
+  }
+  if(!await finish())return;
+  folder=b.dataset.dir;deleted=false;$('query').value='';render();
+ };
+ $('noteList').onclick=async e=>{
+  const b=e.target.closest('button');
+  if(!b||!await finish())return;
+  if(b.dataset.related){
+   await switchTo(false);view=null;$('assigneeFilter').value=$('categoryFilter').value='';
+   selected=tasks.find(t=>t.id===b.dataset.related);list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});return;
+  }
+  current=data.find(n=>n.id===b.dataset.id);render();
+ };
+ $('noteSort').onclick=()=>{reverse=!reverse;$('noteSort').textContent='Изменено '+(reverse?'↑':'↓');showList(true)};
+ $('includeChildren').onchange=async()=>{if(await finish())render()};
+ $('newNote').onclick=async()=>{
+  if(!await finish())return;
+  deleted=false;$('query').value='';render();edit(null);showList(true);
+ };
+ $('editCats').onclick=()=>directory(false);
+ async function switchTo(on){
+  if(!ready||!await flush()||!await finish())return false;
+  $('query').value='';
+  $('tasksView').hidden=on;$('dataView').hidden=!on;
+  $('tasksNav').classList.toggle('active',!on);$('dataNav').classList.toggle('active',on);
+  $('bin').title=on?'Восстановление заметок':'Восстановление задач';
+  if(on){render();status('Локальные заметки')}
+  else{releaseImages();tasksLayout();list();status('Локальные задачи')}
+  return true;
+ }
+ $('tasksNav').onclick=()=>switchTo(false);
+ $('dataNav').onclick=()=>switchTo(true);
+ async function open(id){
+  if(!await switchTo(true))return;
+  current=data.find(n=>n.id===id);folder=current.cat;deleted=false;render();
+ }
+ async function trash(){
+  if(!await finish())return;
+  deleted=!deleted;$('query').value='';render();
+ }
+ function key(e){
+  if(!e.ctrlKey)return;
+  if(['KeyN','KeyF','KeyS'].includes(e.code)){
+   e.preventDefault();
+   if(e.code==='KeyS')saveNote();
+   if(e.code==='KeyN')$('newNote').click();
+   if(e.code==='KeyF')$('query').focus();
+  }
+ }
+ async function search(){if(await finish())render()}
+
+ async function test(){
+  function check(v,label){if(!v)throw Error('Notes: '+label+' '+$('notice').textContent)}
+  await switchTo(true);
+  if(data.length){
+   const old=data.find(n=>n.title==='Проверка снимка'&&!n.trash);
+   check(old,'restart');
+   current=old;render();
+   const photo=$('noteContent').querySelector('img');
+   for(let i=0;i<100&&!photo?.src;i++)await new Promise(r=>setTimeout(r,20));
+   check(photo?.src,'load PNG');await photo.decode();
+   check(photo.naturalWidth===160&&$('noteContent').querySelector('b,strong'),'format after restart');
+  }
+  edit(null);
+  $('noteTitle').value='Проверка снимка';
+  body.focus();
+  const range=document.createRange();range.selectNodeContents(body);
+  const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);
+  document.execCommand('bold');document.execCommand('insertText',false,'Инструкция');
+  check(body.querySelector('b,strong'),'bold');
+  const canvas=document.createElement('canvas');canvas.width=160;canvas.height=90;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#193548';ctx.fillRect(0,0,160,90);
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve));
+  const transfer=new DataTransfer();
+  transfer.items.add(new File([blob],'test.png',{type:'image/png'}));
+  body.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
+  check(body.querySelector('img'),'paste');
+  $('noteTitle').focus();
+  $('noteTitle').dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
+  check(body.querySelectorAll('img').length===2,'paste from title');
+  check(await finish(),'save');
+  check($('noteContent').querySelectorAll('img').length===2,'stored images');
+  const note=current;
+  await move(note,true);check(!data.some(n=>n.id===note.id&&!n.trash),'trash');
+  await move(data.find(n=>n.id===note.id),false);
+  check(current.id===note.id&&!current.trash,'restore');
+  await switchTo(false);
+  $('query').value='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
+ }
+ return {init,active,finish,render,trash,search,searchLinks,key,open,test};
+}

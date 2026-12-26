@@ -1,7 +1,6 @@
-(()=>{
- const workspace=document.querySelector('main'),left=document.getElementById('left'),toggle=document.getElementById('collapse');
+function panelLayout(workspace,left,toggle,data=false){
  let size={};
- const key='pim.taskPanels';
+ const key=data?'pim.dataPanels':'pim.taskPanels';
  try{size=JSON.parse(localStorage.getItem(key))||{}}catch{}
  const save=()=>{try{localStorage.setItem(key,JSON.stringify(size))}catch{}};
  const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
@@ -33,12 +32,14 @@
   workspace.append(el);return el;
  });
  function layout(){
+  if(workspace.hidden)return;
   const width=workspace.clientWidth,available=width-344;
-  const l=size.closed?0:clamp(size.left??width*.18,188,available-284);
-  const r=clamp(size.right??width*.30,284,available-l);
+  const l=size.closed?0:clamp(size.left??width*(data?.20:.18),188,available-284);
+  const r=clamp(size.right??width*(data?.34:.30),284,available-l);
   left.hidden=bars[0].hidden=!!size.closed;
   toggle.setAttribute('aria-expanded',String(!size.closed));
   toggle.title=size.closed?'Развернуть панель статусов':'Свернуть панель статусов';
+  if(data)toggle.title=toggle.title.replace('статусов','категорий');
   toggle.setAttribute('aria-label',toggle.title);
   toggle.textContent=size.closed?'»':'«';
   workspace.style.gridTemplateColumns=(l?l+'px ':'')+'minmax(0,1fr) '+r+'px';
@@ -51,4 +52,7 @@
  toggle.onclick=()=>{size.closed=!size.closed;layout();save()};
  window.addEventListener('resize',layout);
  layout();
-})();
+ return layout;
+}
+const tasksLayout=panelLayout(document.getElementById('tasksView'),document.getElementById('left'),document.getElementById('collapse'));
+const notesLayout=panelLayout(document.getElementById('dataView'),document.getElementById('noteLeft'),document.getElementById('noteCollapse'),true);

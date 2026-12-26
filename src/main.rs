@@ -8,6 +8,8 @@ use std::{
 };
 use tauri::{Manager, State};
 use uuid::Uuid;
+mod notes;
+use notes::Note;
 type Result<T> = std::result::Result<T, String>;
 fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
@@ -84,6 +86,7 @@ impl Task {
 struct Profile {
     self_test: bool,
     tasks: Vec<Task>,
+    notes: Vec<Note>,
     people: Vec<Person>,
     categories: Vec<Category>,
     recovered: Vec<String>,
@@ -223,6 +226,7 @@ impl Profile {
             self_test: false,
             path,
             tasks: vec![],
+            notes: vec![],
             categories,
             recovered,
             _lock: lock,
@@ -246,6 +250,7 @@ impl Profile {
             profile.validate(&task.fields)?;
             profile.tasks.push(task)
         }
+        profile.load_notes()?;
         Ok(profile)
     }
     fn task_path(&self, id: Uuid) -> PathBuf {
@@ -387,6 +392,9 @@ impl Profile {
         let key = id.unwrap_or_else(Uuid::new_v4);
         let name = name.trim().to_string();
         if remove {
+            if self.notes.iter().any(|note| note.cat == key) {
+                return Err("Категория используется заметками, включая удалённые".into());
+            }
             if key.is_nil() || self.tasks.iter().any(|t| t.fields.cat == key) {
                 return Err(
                     "Категория системная или используется задачами, в том числе в корзине".into(),
@@ -497,6 +505,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load,
             write_task,
+            notes::write_note,
+            notes::store_image,
+            notes::load_image,
             person,
             category,
             finish_test

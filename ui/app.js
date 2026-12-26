@@ -11,6 +11,7 @@ function date(n=0){
  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 }
 let tasks=[],cats=[],tree=[],people=[],view=null,persons=false,selected=null;
+const notes=noteWorkspace();
 let ready=false,dirty=false,timer,writing=null;
 function status(text,error=false){
  $('notice').textContent=text;
@@ -68,6 +69,7 @@ function list(keep=false){
   const person=people.includes(o);
   return `<button data-kind="${person?'person':'cat'}" data-id="${o.id}">${person?'Исполнитель':'Категория'} · ${esc(o.name)}</button>`;
  }).join(''):'';
+ if(q)notes.searchLinks(q);
  $('filters').innerHTML=states.map((s,i)=>`<button class="${!q&&view===i?'active':''}" data-view="${i}">${s}<span>${all.filter(t=>t.state===i).length}</span></button>`).join('');
  $('bin').classList.toggle('active',!q&&view==='trash');
  const old=selected;
@@ -256,9 +258,9 @@ $('filters').onclick=e=>{
  const b=e.target.closest('button');
  if(b)return filter(Number(b.dataset.view));
 };
-$('bin').onclick=()=>filter('trash');
+$('bin').onclick=()=>notes.active()?notes.trash():filter('trash');
 async function directory(mode,id=''){
- if(!ready||!await flush())return;
+ if(!ready||!await flush()||!await notes.finish())return;
  $('settingsMenu').hidePopover();
  persons=mode;
  $('treePanel').hidden=persons;
@@ -274,6 +276,7 @@ $('people').onclick=()=>directory(true);
 $('manage').onclick=()=>directory(false);
 $('matches').onclick=e=>{
  const b=e.target.closest('button');
+ if(b?.dataset.note)return notes.open(b.dataset.note);
  if(b)directory(b.dataset.kind==='person',b.dataset.id);
 };
 function branch(parent){
@@ -328,7 +331,7 @@ async function category(remove){
    tree=ordered();
   }
   redrawFilters();$('categories').close();
-  list();status('Справочник сохранён');
+  list();if(notes.active())notes.render();status('Справочник сохранён');
  }catch(e){$('catError').textContent=String(e)}
  finally{$('catForm').inert=false}
 }
@@ -336,10 +339,11 @@ $('catChoice').onchange=fillCategory;
 $('catForm').onsubmit=e=>{e.preventDefault();category(false)};
 $('remove').onclick=()=>category(true);
 $('cancel').onclick=()=>$('categories').close();
-$('query').oninput=async()=>{if(ready&&await flush())list()};
+$('query').oninput=async()=>{if(!ready)return;if(notes.active())return notes.search();if(await flush())list()};
 $('retry').onclick=async()=>{if(await flush())list()};
 document.addEventListener('keydown',e=>{
- if($('columnDialog').open)return;
+ if($('columnDialog').open||$('categories').open||$('imagePreview').open)return;
+ if(notes.active())return notes.key(e);
  if(e.code==='Escape'&&dirty&&!writing&&!$('categories').open){
   clearTimeout(timer);
   invoke('load').then(p=>{tasks=p.tasks;selected=tasks.find(t=>t.id===selected?.id);dirty=false;list();status('Несохранённые изменения отменены')});
@@ -359,17 +363,18 @@ async function start(){
   await win.onCloseRequested(async e=>{
    e.preventDefault();
    if($('quick').inert||$('catForm').inert)return;
-   if(await flush())await win.destroy();
+   if(await flush()&&await notes.finish())await win.destroy();
   });
   const profile=await invoke('load');
   columnLayout.load(profile.self_test);
+  notes.init(profile);
   tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
   list();
   ready=true;
   document.querySelector('main').inert=false;
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
   if(profile.self_test){
-   try {await smoke();await invoke('finish_test',{message:'OK'})}
+   try {await smoke();await notes.test();await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }
