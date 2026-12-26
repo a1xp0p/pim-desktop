@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><title>PIM · Данные · Эскиз</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#193548;background:#fcfbf7;font:15px/1.5 "Segoe UI",sans-serif;--line:#dedbd1;--gold:#92662f;--soft:#f5ecdb;--dim:#60717a}
+header,nav,footer,.row,button,.brand,.head{display:flex;align-items:center;gap:10px}
+header{height:60px;background:#142f40;color:white;padding:0 20px;gap:3vw}
+.brand{font:29px Georgia;letter-spacing:1px}.brand svg{width:34px;height:36px;color:#edcc92}
+nav{height:100%;gap:0}button,input{font:inherit;color:inherit;border:0;background:transparent}button{cursor:pointer;padding:9px 12px;border-radius:7px;text-align:left;font-weight:500}button:hover,button.active{background:var(--soft);color:#835823}nav button{height:100%;border-radius:0;padding:0 1.1vw;color:#dce7ea}nav button:hover,nav button.active{background:#234454;color:#ffdda5;box-shadow:inset 0 -3px #dbb573}
+svg{width:18px;height:18px;flex:none}header small{margin-left:auto;color:#c1d9d5;white-space:nowrap}
+main{display:grid;grid-template-columns:clamp(222px,20vw,310px) minmax(0,1fr) clamp(260px,23vw,355px);height:calc(100vh - 93px)}
+aside,section{padding:26px 20px;overflow:auto}section{background:white;border-inline:1px solid var(--line);padding:26px 2.4vw}aside button{width:100%;margin-bottom:3px}aside button span,time,.end{margin-left:auto;font-size:13px;color:var(--dim)}
+h1,h2,h3{font:normal 30px/1.24 Georgia;margin:0 0 16px}h2{font-size:24px}h3{font-size:20px;margin-top:22px}
+.cap{font-size:11px;letter-spacing:1.6px;font-weight:650;text-transform:uppercase;color:var(--gold);margin-bottom:10px}
+small,.sub,footer,time{color:var(--dim);font-size:13px}hr{border:none;border-top:1px solid var(--line);margin:23px 0}
+input{width:100%;background:white;border:1px solid var(--line);padding:9px 12px;border-radius:7px;margin-bottom:16px}
+.head{justify-content:space-between;margin-bottom:24px}.head h1{margin:0}
+.primary,button.primary{background:#1a4354;color:white;justify-content:center}button.primary:hover{background:#2b5869}
+.outline{border:1px solid var(--line);justify-content:center;background:white}
+.tag{display:inline-block;background:#e4f1ed;color:#286555;font:600 12px "Segoe UI";padding:4px 9px;border-radius:5px;white-space:nowrap}
+.t1{color:#945e30;background:#fbefda}.t2{color:#486484;background:#e8eff9}.t3{color:#667278;background:#edf0f1}
+.item{width:100%;padding:16px 12px;border-top:1px solid #ebeae5;border-radius:0;gap:13px}
+.item.selected{background:#fcf7ed;box-shadow:inset 3px 0 #ba8e4a;color:#193548}
+.item div{flex:1}.sub{margin-top:4px;font-weight:400}.item time{min-width:49px;text-align:right}
+.avatar{display:grid;place-items:center;background:#e4ecee;color:#28576c;width:36px;height:36px;border-radius:50%;font-weight:600}
+dl{display:grid;grid-template-columns:auto 1fr;gap:12px;font-size:14px}dt{color:var(--dim)}dd{margin:0;text-align:right}
+article{max-width:760px;margin:12px auto;font-size:16px;line-height:1.65}article p{margin:16px 0}
+footer{border-top:1px solid var(--line);height:33px;padding:0 20px;font-size:12px}
+header{gap:16px}
+header #query{margin:0 0 0 auto;min-width:155px;max-width:380px;color:#193548;padding:7px 12px}
+main{position:relative}
+main.dragging{user-select:none;cursor:col-resize}
+.split{position:absolute;top:0;bottom:0;width:10px;cursor:col-resize;touch-action:none;transform:translateX(-50%);z-index:1}
+.split::after{content:'';position:absolute;left:4px;top:44%;height:12%;width:3px;background:#d2cabe;border-radius:4px}
+.split:is(:hover,:focus-visible,.moving)::after{top:0;height:100%;background:#c49956}
+[hidden]{display:none!important}
+nav :disabled{opacity:.72;pointer-events:none}
+header #query{max-width:330px}
+#left{padding:24px 12px}
+#left .cap,#left h2{padding-left:12px}
+#left button{font-size:14px;padding:8px;gap:7px;line-height:20px;margin:0}
+#left .node{display:flex;align-items:center;margin-bottom:3px;border-radius:6px}
+.node.active{background:#f5ecdb;color:#81531e}
+#left .node .arrow{padding:0;justify-content:center;flex:none;width:20px;height:30px}
+#left .node .folder{padding-left:0;min-width:0}
+.folder svg{color:#a67a3e}
+#left .node .folder b{font-weight:500;overflow-wrap:anywhere}
+#left .node .folder span{font-size:12px}
+section{padding:22px 20px;container-type:inline-size}
+.head h1{font-size:28px}.head{gap:6px}
+#collapse{font-size:22px;padding:2px 6px}
+.head .primary{margin:0 0 0 auto;white-space:nowrap;padding:9px 14px}
+#tools,#tabs{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
+#tools{margin:18px 0}
+#tools button,#tabs button{font-size:13px;padding:7px 10px;width:auto;margin:0}
+#tools label{font-size:13px;color:var(--dim);margin-left:auto;white-space:nowrap}
+input[type=checkbox]{width:auto;margin:0 4px;accent-color:#1a4354;vertical-align:middle}
+.item .symbol{width:37px;height:40px;border-radius:7px;display:grid;place-items:center;flex:none}
+.symbol svg{width:21px;height:21px}
+.kind0{color:#95703d;background:#f5eedf}.kind1{color:#416695;background:#eaf1fa}.kind2{color:#267165;background:#e3f2ea}
+.item{padding:15px 12px;gap:12px}
+.item b{font-weight:600;overflow-wrap:anywhere}
+.item .sub{font-size:12px}
+.item time{font-size:12px;white-space:nowrap}
+.listHead{background:#f5f5f1;color:var(--dim);display:flex;justify-content:space-between;padding:8px 12px;font-size:12px;align-items:center}
+.listHead button{padding:0;font:inherit}
+#right{padding:24px 25px;overflow-wrap:anywhere}
+#right .row{justify-content:space-between}
+#right .row button{width:auto;font-size:13px;padding:5px 10px}
+#right h2{font-size:27px;margin:15px 0 6px}
+#tabs{margin:18px 0 16px;border-bottom:1px solid var(--line)}
+#tabs button{border-radius:0;color:var(--dim);padding:10px 8px}
+#tabs .active{color:#855b23;box-shadow:inset 0 -2px #b58b51;background:transparent}
+article h3{margin:17px 0 6px;font-size:19px}
+article{font-size:15px;line-height:1.55;white-space:pre-wrap}
+article p{margin:6px 0 14px}
+#right .ref{margin:4px 0;gap:12px;font-size:14px;padding:8px 0}
+.ref span{font-size:16px}
+.note{border-left:3px solid #b78d52;padding:11px 14px;background:#f6efdf;margin:15px 0}
+#right dd{max-width:240px}
+.path{background:#eef1ef;padding:12px;font-size:13px;border-radius:6px;overflow-wrap:anywhere}
+footer{justify-content:space-between}
+dialog{background:#fcfbf7;color:inherit;width:540px;padding:25px;border:1px solid var(--line);border-radius:12px}
+dialog::backdrop{background:#142f405c}
+textarea,select{width:100%;border:1px solid var(--line);border-radius:7px;padding:8px;font:inherit;color:inherit}
+textarea{height:240px;resize:vertical}
+dialog .row{justify-content:end;margin-top:12px}
+dialog label{font-size:13px;color:var(--dim)}
+:focus-visible{outline:2px solid #b58b51}
+@media(max-width:1180px){nav button{font-size:14px;padding:0 8px}header{gap:12px}#right,section{padding:18px 14px}}
+@container(max-width:480px){.head{flex-wrap:wrap}.item{padding:11px 7px}.item time{display:none}#tools label{width:100%;margin-top:8px}}
+</style>
+<header><div class="brand"><svg viewBox="0 0 64 64" stroke="currentColor" fill="none" stroke-width="4"><path d="M32 5 59 32 32 59 5 32Z M20 32 29 41 45 24"/></svg>PIM</div><nav><button disabled>Задачи</button><button disabled>Календарь</button><button disabled>Почта</button><button disabled>Коммуникации</button><button class="active">Данные</button><button disabled>Настройки ▾</button></nav><input accesskey="f" type="search" aria-label="Глобальный поиск" placeholder="Поиск по данным" id="query"></header>
+<main>
+<aside id="left"><div class="cap">Справочник</div><h2>Категории</h2><div id="folders"></div></aside>
+<section>
+<div class="cap" id="crumb"></div>
+<div class="head"><button id="collapse"></button><h1 id="heading"></h1><button class="primary" id="add">＋ Заметка</button></div>
+<div id="tools"><div id="types" style="display:flex"></div><label><input id="sub" type="checkbox" checked>С подкатегориями</label></div>
+<div class="listHead"><span id="amount"></span><button id="sort">Изменено ↓</button></div>
+<div id="list"></div></section>
+<aside id="right"></aside>
+</main>
+<footer><span>Эскиз · Только демонстрационные данные</span><span>Изменения до перезагрузки</span></footer>
+<dialog id="editor"><form id="form"><h2 id="editTitle"></h2>
+<label>Название<input id="name" required maxlength="160"></label>
+<label>Категория<select id="cat"></select></label>
+<p><label>Текст · Для подзаголовка начните строку с ##<textarea id="body" required></textarea></label></p>
+<div class="row"><button id="cancel" type="button">Отмена</button><button class="primary">Сохранить</button></div></form></dialog>
+<script>
+(()=>{
+ const workspace=document.querySelector('main'),left=document.getElementById('left'),toggle=document.getElementById('collapse');
+ let size={};
+ const key='pim.dataDemoPanels';
+ try{size=JSON.parse(localStorage.getItem(key))||{}}catch{}
+ const save=()=>{try{localStorage.setItem(key,JSON.stringify(size))}catch{}};
+ const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
+ const bars=['left','right'].map((side,i)=>{
+  const el=document.createElement('div');
+  el.className='split';el.tabIndex=0;
+  el.setAttribute('role','separator');
+  el.setAttribute('aria-orientation','vertical');
+  el.setAttribute('aria-label',i?'Правая панель':'Левая панель');
+  el.title='Перетащите границу · Двойной щелчок сбрасывает ширину';
+  let origin;
+  function adjust(n){
+   size[side]=clamp(n,el.minimum,el.maximum);
+   layout();
+  }
+  el.onpointerdown=e=>{
+   if(e.button!==0)return;
+   el.setPointerCapture(e.pointerId);
+   origin={x:e.clientX,width:el.width};
+   workspace.classList.add('dragging');el.classList.add('moving');
+  };
+  el.onpointermove=e=>{if(origin)adjust(origin.width+(e.clientX-origin.x)*(i?-1:1))};
+  el.onlostpointercapture=()=>{origin=null;workspace.classList.remove('dragging');el.classList.remove('moving');save()};
+  el.ondblclick=()=>{delete size[side];layout();save()};
+  el.onkeydown=e=>{
+   if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+   e.preventDefault();adjust(el.width+(e.key==='ArrowRight'?10:-10)*(i?-1:1));save();
+  };
+  workspace.append(el);return el;
+ });
+ function layout(){
+  const width=workspace.clientWidth,available=width-344;
+  const l=size.closed?0:clamp(size.left??width*.202,188,available-284);
+  const r=clamp(size.right??width*.325,284,available-l);
+  left.hidden=bars[0].hidden=!!size.closed;
+  toggle.setAttribute('aria-expanded',String(!size.closed));
+  toggle.title=size.closed?'Развернуть панель категорий':'Свернуть панель категорий';
+  toggle.setAttribute('aria-label',toggle.title);
+  toggle.textContent=size.closed?'»':'«';
+  workspace.style.gridTemplateColumns=(l?l+'px ':'')+'minmax(0,1fr) '+r+'px';
+  bars.forEach((bar,i)=>{
+   bar.style.left=(i?width-r:l)+'px';
+   bar.width=i?r:l;bar.minimum=i?284:188;bar.maximum=available-(i?l:r);
+   for(const [k,v] of Object.entries({now:bar.width,min:bar.minimum,max:bar.maximum}))bar.setAttribute('aria-value'+k,Math.round(v));
+  });
+ }
+ toggle.onclick=()=>{size.closed=!size.closed;layout();save()};
+ window.addEventListener('resize',layout);
+ layout();
+})();
+</script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const icon=i=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+[
+'M5 3h14v14l-4 4H5z M9 8h6 M9 12h5 M14 21v-5h5',
+'M5 2h9l5 5v15H5z M14 2v6h5 M9 13h6 M9 17h4',
+'M3 3h18v7H3z M3 14h18v7H3z M7 6.5h2 M7 17.5h2',
+'M2 5h8l2 3h10v12H2z',
+'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'
+][i]+'"/></svg>';
+const names=['Все данные','Разобрать','Работа','Инфраструктура','Серверы','Архив','Регламенты','Сеть','Лицензии','Разработка','Дом','Ремонт','Поездки','Обучение'];
+const parents=[-1,0,0,2,3,4,5,3,3,2,0,10,0,0];
+const lineage=id=>id?[...lineage(parents[id]),id]:[];
+const path=(id,sep=' / ')=>lineage(id).map(i=>names[i]).join(sep);
+const types=['Заметка','Файл','ИТ-сервис'];
+const docs=[
+[0,6,'Восстановление файлов','Сегодня, 10:40',`Для проверки ночной копии используйте тестовый стенд. Выберите дату архива и запишите время последнего успешного копирования.
+
+## 1. Подготовить стенд
+Создайте пустую папку для восстановления. Проверьте свободное место.
+
+## 2. Сверить содержимое
+Сравните список папок и размеры файлов с журналом. Откройте несколько документов каждого типа.
+
+## 3. Зафиксировать результат
+Внесите итог проверки в протокол и приложите его к задаче.`,[1,2],['Уточнён порядок сверки','Добавлена проверка места','Создана инструкция']],
+[1,5,'Протокол проверки архива','Сегодня, 09:15','Проверка восстановления за декабрь. Контрольная выборка — 12 папок. Расхождений нет.',[0,2],['Обновлены результаты','Загружен файл'],'Протокол проверки архива.pdf','284 КБ'],
+[2,5,'Файловый архив','Вчера, 17:20','Общие документы и архив проектов. Ежедневное резервное копирование в 02:00.',[0,1,3],['Уточнено расписание','Создана карточка']],
+[0,4,'Проверка дискового пространства','23 дек','Проверять свободное место каждую пятницу. Если свободно меньше 20%, запланировать расширение хранилища.',[2]],
+[1,7,'Схема локальной сети','21 дек','Точки подключения этажей и серверной.',[],null,'Схема сети.svg','96 КБ'],
+[0,3,'Контакты дежурной смены','19 дек','Перед плановыми работами согласовать время с дежурным инженером.',[]],
+[1,8,'Реестр лицензий','18 дек','Список продлений и ответственных.',[],null,'Реестр лицензий.xlsx','42 КБ'],
+[2,7,'Удалённый доступ','16 дек','Подключение к внутренним ресурсам. Перед выдачей доступа проверить заявку.',[4]],
+[0,9,'Правила выпуска приложения','14 дек','Проверить сборку и обновить описание версии.',[]],
+[0,11,'Материалы для кухни','11 дек','Подобрать образцы столешницы и измерить подоконник.',[]],
+[1,10,'План квартиры','10 дек','Размеры помещений и расположение мебели.',[9],null,'План квартиры.pdf','1,2 МБ'],
+[0,12,'Что взять в дорогу','8 дек','Документы, зарядное устройство, дорожная аптечка.',[]],
+[0,13,'Конспект по Rust','6 дек','Владение и заимствование. Примеры для повторения.',[]]
+].map(([type,cat,title,date,text,links,versions,file,size],id)=>({id,type,cat,title,date,text,links,versions:versions||['Создана запись'],file,size,order:id}));
+let folder=3,active=0,kind=-1,tab=0,reverse=false,editing=null;
+const collapsed=new Set();
+const inBranch=(d,n)=>!n||lineage(d.cat).includes(n);
+function branch(id,depth=0){
+ const kids=parents.flatMap((p,i)=>p===id?[i]:[]);
+ const n=docs.filter(d=>inBranch(d,id)).length;
+ const button=kids.length?`<button class="arrow" data-fold="${id}" aria-label="Свернуть или раскрыть ${names[id]}" aria-expanded="${!collapsed.has(id)}">${collapsed.has(id)?'›':'⌄'}</button>`:'<div style="width:20px;flex:none"></div>';
+ return `<div class="node ${folder===id?'active':''}" style="padding-left:${Math.max(0,depth-1)*13}px">${id?button:''}<button class="folder" data-dir="${id}">${icon(id?3:4)}<b>${names[id]}</b><span>${n}</span></button></div>`+(collapsed.has(id)?'':kids.map(k=>branch(k,depth+1)).join(''));
+}
+function show(){
+ $('folders').innerHTML=branch(0);
+ const q=$('query').value.trim().toLowerCase();
+ $('heading').textContent=q?'Результаты поиска':names[folder];
+ $('crumb').textContent=q?'Все данные':('Данные'+(parents[folder]>0?' / '+path(parents[folder]):''));
+ $('types').innerHTML=['Все','Заметки','Файлы','ИТ-сервисы'].map((s,i)=>`<button data-kind="${i-1}" class="${kind===i-1?'active':''}">${s}</button>`).join('');
+ $('sub').disabled=!!q||!folder;
+ const rows=docs.filter(d=>(kind<0||kind===d.type)&&(q?[d.title,d.text,d.file,path(d.cat)].join(' ').toLowerCase().includes(q):!folder||($('sub').checked?inBranch(d,folder):d.cat===folder))).sort((a,b)=>(a.order-b.order)*(reverse?-1:1));
+ if(!rows.some(d=>d.id===active)){active=rows[0]?.id;tab=0}
+ $('amount').textContent='Материалы · '+rows.length;
+ $('list').innerHTML=rows.map(d=>`<button class="item ${active===d.id?'selected':''}" data-doc="${d.id}"><span class="symbol kind${d.type}">${icon(d.type)}</span><div><b>${esc(d.title)}</b><div class="sub">${types[d.type]}　·　${names[d.cat]}</div></div><time>${d.date}</time></button>`).join('')||'<p class="sub">Нет материалов. Измените отбор или добавьте заметку.</p>';
+ detail();
+}
+
+const fields=rows=>'<dl>'+rows.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>';
+function detail(){
+ const d=docs[active];
+ if(!d){$('right').innerHTML='<small>Выберите материал в списке.</small>';return}
+ const versions=d.versions,folderPath='D:／PIM／Файлы／'.replaceAll('／','\\')+path(d.cat,'\\');
+ const related=d.links.map(i=>`<button class="ref" data-related="${i}">${icon(docs[i].type)}${esc(docs[i].title)}<span>↗</span></button>`).join('');
+ const text='<article>'+d.text.split('\n').map(s=>s.startsWith('## ')?'<h3>'+esc(s.slice(3))+'</h3>':s?'<p>'+esc(s)+'</p>':'').join('')+'</article>';
+ const info=fields([['Категория',path(d.cat)],['Тип',types[d.type]],['Изменено',d.date],['Версия',versions.length],['Доступ ИИ','По выбору']]);
+ const location='<div class="cap">Путь в хранилище</div><div class="path">'+esc(folderPath+'\\'+d.file)+'</div>';
+ const file=d.type===1?fields([['Имя файла',d.file],['Размер',d.size]])+location+'<p class="sub">Демонстрационная карточка без файла на диске.</p>':'';
+ const service=d.type===2?fields([['Статус','Работает'],['Ответственный','Я'],['Адрес',d.id===2?'archive.example':'access.example'],['Уровень сервиса','По будням, 08–20'],['Расходы',d.id===2?'1 200 ₽ / месяц':'Не указаны']])+'<div class="note">Доступ · Хранилище закрыто</div>':'';
+ $('right').innerHTML=`<div class="row"><div class="cap" style="margin:0">${types[d.type]}　/　${names[d.cat]}</div>${d.type===0?'<button id="edit" class="outline">Изменить</button>':''}</div>
+ <h2>${esc(d.title)}</h2><small>${d.date}　 ·　 Версия ${versions.length}</small>
+ <div id="tabs">${['Содержание','Свойства','Версии · '+versions.length].map((s,i)=>'<button data-tab="'+i+'" class="'+(tab===i?'active':'')+'">'+s+'</button>').join('')}</div>`+
+ [text+file+service+(related?'<hr><div class="cap">Связанные материалы</div>'+related:''),info+file+service,versions.map((v,i)=>'<h3>Версия '+(versions.length-i)+'</h3><p>'+esc(v)+'</p>').join('')][tab];
+ $('right').scrollTop=0;
+}
+function edit(id){
+ editing=id;
+ const d=docs[id];
+ $('editTitle').textContent=d?'Изменить заметку':'Новая заметка';
+ $('name').value=d?.title||'';$('body').value=d?.text||'';
+ $('cat').innerHTML=names.slice(1).map((s,i)=>'<option value="'+(i+1)+'">'+path(i+1)+'</option>').join('');
+ $('cat').value=d?.cat||folder||1;$('editor').showModal();
+}
+function selectFolder(n){folder=n;kind=-1;tab=0;$('query').value='';show()}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');
+ if(!b)return;
+ const a=b.dataset;
+ if('fold' in a){const n=+a.fold;collapsed.has(n)?collapsed.delete(n):collapsed.add(n);show()}
+ if('dir' in a)selectFolder(+a.dir);
+ if('kind' in a){kind=+a.kind;show()}
+ if('doc' in a){active=+a.doc;tab=0;show()}
+ if('tab' in a){tab=+a.tab;detail()}
+ if('related' in a){active=+a.related;tab=0;kind=-1;$('query').value='';if(!inBranch(docs[active],folder)||!$('sub').checked)folder=docs[active].cat;show()}
+ if(b.id==='edit')edit(active);
+ if(b.id==='add')edit(null);
+ if(b.id==='cancel')$('editor').close();
+ if(b.id==='sort'){reverse=!reverse;b.textContent='Изменено '+(reverse?'↑':'↓');show()}
+});
+$('form').onsubmit=e=>{
+ e.preventDefault();
+ const d=docs[editing]||{id:docs.length,type:0,links:[],versions:[]};
+ d.title=$('name').value.trim();d.text=$('body').value.trim();d.cat=+$('cat').value;
+ d.versions.unshift(editing===null?'Новая заметка':'Заметка изменена');d.date='Только что';d.order=Math.min(...docs.map(x=>x.order))-1;
+ docs[d.id]=d;active=d.id;$('editor').close();lineage(d.cat).forEach(i=>collapsed.delete(i));selectFolder(d.cat);
+};
+$('query').oninput=$('sub').onchange=show;
+show();
+</script></html>
