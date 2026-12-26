@@ -2049,14 +2049,16 @@ dependencies = [
 
 [[package]]
 name = "pim"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "time",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

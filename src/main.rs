@@ -8,6 +8,7 @@ use std::{
 };
 use tauri::{Manager, State};
 use uuid::Uuid;
+mod files;
 mod notes;
 use notes::Note;
 type Result<T> = std::result::Result<T, String>;
@@ -87,6 +88,10 @@ struct Profile {
     self_test: bool,
     tasks: Vec<Task>,
     notes: Vec<Note>,
+    #[serde(skip)]
+    storage: files::Storage,
+    #[serde(skip)]
+    upload: Option<files::Upload>,
     people: Vec<Person>,
     categories: Vec<Category>,
     recovered: Vec<String>,
@@ -227,6 +232,8 @@ impl Profile {
             path,
             tasks: vec![],
             notes: vec![],
+            storage: files::Storage::default(),
+            upload: None,
             categories,
             recovered,
             _lock: lock,
@@ -251,6 +258,8 @@ impl Profile {
             profile.tasks.push(task)
         }
         profile.load_notes()?;
+        // Недоступный диск с файлами не должен блокировать заметки и задачи.
+        profile.init_storage();
         Ok(profile)
     }
     fn task_path(&self, id: Uuid) -> PathBuf {
@@ -422,7 +431,8 @@ impl Profile {
             }
         }
         validate_categories(&cats, Some(key))?;
-        save(&self.path.join("categories.json"), &cats)?;
+        // Изменяем дерево на диске и JSON как одну восстанавливаемую операцию.
+        self.sync_categories(&cats, key)?;
         self.categories = cats.clone();
         Ok(cats)
     }
@@ -505,6 +515,15 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load,
             write_task,
+            files::file_list,
+            files::begin_upload,
+            files::append_chunk,
+            files::finish_upload,
+            files::abort_upload,
+            files::change_file,
+            files::show_file,
+            files::preview_file,
+            files::set_storage,
             notes::write_note,
             notes::store_image,
             notes::load_image,

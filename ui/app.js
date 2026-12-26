@@ -331,7 +331,7 @@ async function category(remove){
    tree=ordered();
   }
   redrawFilters();$('categories').close();
-  list();if(notes.active())notes.render();status('Справочник сохранён');
+  list();await notes.refresh();status('Справочник сохранён');
  }catch(e){$('catError').textContent=String(e)}
  finally{$('catForm').inert=false}
 }
@@ -342,7 +342,7 @@ $('cancel').onclick=()=>$('categories').close();
 $('query').oninput=async()=>{if(!ready)return;if(notes.active())return notes.search();if(await flush())list()};
 $('retry').onclick=async()=>{if(await flush())list()};
 document.addEventListener('keydown',e=>{
- if($('columnDialog').open||$('categories').open||$('imagePreview').open)return;
+ if(document.querySelector('dialog[open]'))return;
  if(notes.active())return notes.key(e);
  if(e.code==='Escape'&&dirty&&!writing&&!$('categories').open){
   clearTimeout(timer);
@@ -362,12 +362,14 @@ async function start(){
   const win=window.__TAURI__.window.getCurrentWindow();
   await win.onCloseRequested(async e=>{
    e.preventDefault();
+   // Не прерываем копирование посередине файла при закрытии окна.
+   if(notes.busy()){status('Дождитесь окончания копирования файлов');return}
    if($('quick').inert||$('catForm').inert)return;
    if(await flush()&&await notes.finish())await win.destroy();
   });
   const profile=await invoke('load');
   columnLayout.load(profile.self_test);
-  notes.init(profile);
+  await notes.init(profile);
   tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
   list();
   ready=true;
