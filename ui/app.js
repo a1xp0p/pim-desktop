@@ -59,21 +59,22 @@ function row(t){
  return `<tr tabindex="0" draggable="${!t.trash}" data-task="${t.id}" class="${selected===t?'selected':''}">${html}</tr>`;
 }
 function list(keep=false){
+ if(!inside($('categoryFilter').value,$('rootFilter').value))$('rootFilter').value='';
  desk.taskTree();
  const q=$('query').value.trim().toLowerCase();
  const by=$('assigneeFilter').value,cat=$('categoryFilter').value;
  const matches=s=>s.toLowerCase().includes(q);
  const visible=tasks.filter(t=>(!by||t.assignee===by)&&(!cat||inside(t.cat,cat))&&
- (!q||matches([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],catName(t.cat),personName(t.assignee)].join(' '))));
+ (!q||matches([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],catName(t.cat),personName(t.assignee),personName(t.requester)].join(' '))));
  const all=visible.filter(t=>!t.trash);
- const rows=(!q&&view==='trash'?visible.filter(t=>t.trash):all.filter(t=>q||view===null||t.state===view)).sort(compare);
- $('resetFilters').disabled=!by&&!cat;
+ const rows=(!q&&view==='trash'?visible.filter(t=>t.trash):all.filter(t=>q||view===null||view.has(t.state))).sort(compare);
+ $('resetFilters').disabled=!by&&!cat&&view===null;
  $('matches').innerHTML=q?[...people,...cats].filter(o=>matches(o.name)).map(o=>{
   const person=people.includes(o);
   return `<button data-kind="${person?'person':'cat'}" data-id="${o.id}">${person?'Контакт':'Категория'} · ${esc(o.name)}</button>`;
  }).join(''):'';
  if(q){notes.searchLinks(q);agenda.links(q)}
- $('filters').innerHTML=states.map((s,i)=>`<button class="${!q&&view===i?'active':''}" data-view="${i}">${s}<span>${all.filter(t=>t.state===i).length}</span></button>`).join('');
+ $('filters').innerHTML=states.map((s,i)=>`<button aria-pressed="${q||view===null||view!=='trash'&&view.has(i)?'true':'false'}" data-view="${i}">${s}<span>${all.filter(t=>t.state===i).length}</span></button>`).join('');
  $('bin').classList.toggle('active',!q&&view==='trash');
  const old=selected;
  if(!keep&&!rows.includes(selected))selected=rows[0]||null;
@@ -94,7 +95,7 @@ $('assigneeFilter').onchange=$('categoryFilter').onchange=async()=>{
 };
 $('resetFilters').onclick=async()=>{
  if(!await flush())return;
- $('assigneeFilter').value=$('categoryFilter').value='';list();
+ view=null;$('assigneeFilter').value=$('categoryFilter').value=$('rootFilter').value='';list();
 };
 function clearDrag(){
  draggingId='';
@@ -156,23 +157,16 @@ function card(){
  const t=selected,box=$('detail');
  box.scrollTop=0;
  if(!t){box.innerHTML='<div class="cap">Карточка задачи</div><p class="sub">Выберите задачу в списке для редактирования.</p>';return}
- const field=(k,s,values)=>`<label>${s}${values?
- `<select data-key="${k}">${options(values,t[k])}</select>`:
- `<textarea data-key="${k}" rows="${k==='description'?4:2}" ${k==='name'?'maxlength="200" required':''}>${esc(t[k])}</textarea>`}</label>`;
  box.innerHTML=`<div class="row"><div class="cap">Задача № ${t.number}</div>
  ${t.trash?'':'<button class="fav" data-action="star" title="Избранное">'+(t.star?'★ В избранном':'☆ В избранное')+'</button>'}</div>`+
  (t.trash?`<h2>${esc(t.name)}</h2><p>${states[t.state]}</p><button class="primary" data-action="trash">Восстановить</button>`:
- `<div class="buttons taskTabs"><button class="active" data-page="task">Задача</button><button data-page="notify">Оповестить · ${t.notify.length}</button></div><div id="taskNotify" hidden>${desk.checkList('notify',t.notify)}</div><div id="taskFields">`+field('name','Название')+`<div class="row"><label>Исполнитель<select data-key="assignee">${personOptions(t.assignee)}</select></label>
- <label>Категория<select data-key="cat">${catOptions(t.cat)}</select></label></div>
- <div class="row">${field('state','Статус',states)}${field('priority','Приоритет',levels)}</div>
- <label>Крайний срок<input type="date" min="0001-01-01" max="9999-12-31" data-key="due" value="${esc(t.due)}"></label>`+
- field('description','Описание')+(t.state===4?field('wait','Чего ждём'):'')+field('result',t.state===6?'Причина отмены':'Результат')+
- `<button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button>
- ${t.state===5?'<button data-action="summary">Создать заметку с итогом</button>':''}<button data-action="trash">В корзину</button></div>`)+
+ `<div class="editTask"></div><div class="row taskActions"><button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button><button data-action="trash">В корзину</button></div>
+ ${t.state===5?'<button data-action="summary">Создать заметку с итогом</button>':''}`)+
  `<details><summary>История изменений</summary><div id="events">${history(t)}</div></details>`;
+ if(!t.trash)taskForm(box.querySelector('.editTask'),t,change)
 }
 
-// Serialize writes so that a newer edit cannot be overwritten by a slower response.
+// Сохраняем изменения последовательно, чтобы запоздавший ответ не затёр новый ввод.
 async function flush(){
  clearTimeout(timer);
  if(writing){if(!await writing)return false}
@@ -201,25 +195,6 @@ function change(k,v){
  clearTimeout(timer);
  timer=setTimeout(flush,450);
 }
-$('detail').oninput=e=>{
- const el=e.target,k=el.dataset.key;
- if(!k||el.tagName==='SELECT'||k==='due')return;
- change(k,el.value);
-};
-$('detail').onchange=async e=>{
- if(e.target.name==='notify'){
-  const ids=[...$('taskNotify').querySelectorAll('input:checked')].map(b=>b.value);
-  change('notify',ids);$('detail').querySelector('[data-page=notify]').textContent='Оповестить · '+ids.length;await flush();return;
- }
- const el=e.target,k=el.dataset.key;
- if(!k||el.tagName==='TEXTAREA')return;
- if(!el.validity.valid){el.reportValidity();return}
- change(k,['cat','due','assignee'].includes(k)?el.value:Number(el.value));
- if(await flush()){
-  if(k==='state'&&typeof view==='number')view=selected.state;
-  list();
- }
-};
 // Формируем итог отдельной записью, чтобы не менять существующие заметки.
 function summaryNote(t){
  agenda.modal('Заметка с итогом',`<label>Название<input name="title" maxlength="200" required value="${esc(('Итог · '+t.name).slice(0,200))}"></label><label>Итог<textarea rows="5" name="result" required>${esc(t.result||t.description)}</textarea></label>`,async v=>{
@@ -229,8 +204,6 @@ function summaryNote(t){
  },'Создать');
 }
 $('detail').onclick=async e=>{
- const page=e.target.closest('button')?.dataset.page;
- if(page){$('taskFields').hidden=page==='notify';$('taskNotify').hidden=page==='task';$('detail').querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));return}
 
  const action=e.target.closest('button')?.dataset.action;
  if(!action||!await flush()||!selected)return;
@@ -239,7 +212,7 @@ $('detail').onclick=async e=>{
  if(action==='close')change('state',t.state<5?5:2);
  else change(action,!t[action]);
  if(!await flush())return;
- if(action==='trash'&&!t.trash)view=t.state;
+ if(action==='trash'&&!t.trash)view=new Set([t.state]);
  list();
 };
 $('items').onclick=async e=>{
@@ -258,20 +231,19 @@ $('quick').onsubmit=async e=>{
  const form=$('quick');
  if(form.inert)return;
  form.inert=true;
- const fields={name,assignee:people[0].id,cat:$('categoryFilter').value||cats[0].id,
- state:0,priority:1,due:'',description:'',result:'',wait:'',star:false,trash:false};
- try{
-  selected=await invoke('write_task',{id:null,revision:0,fields});
-  if($('assigneeFilter').value!==selected.assignee)$('assigneeFilter').value='';
-  tasks.push(selected);view=view===null?null:0;$('query').value='';$('titleInput').value='';
-  list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});
-  status('Создана задача № '+selected.number);
- }catch(e){status(String(e),true)}
+ try{await createTask(newFields(name))}catch(e){status(String(e),true)}
  finally{form.inert=false;$('titleInput').focus()}
 };
+$('add').onclick=newTaskWindow;
 async function filter(next){
  if(!await flush())return;
- view=view===next?null:next;
+ // null означает все статусы, пустое множество — ни одного.
+ if(next==='trash')view=view==='trash'?null:'trash';
+ else{
+  const chosen=view==='trash'?new Set():view||new Set(states.keys());
+  if(chosen.has(next))chosen.delete(next);else chosen.add(next);
+  view=chosen.size===states.length?null:chosen
+ }
  $('query').value='';
  list();
 }
@@ -426,11 +398,21 @@ async function smoke(){
  check(selected?.assignee===people[0].id&&$('items').innerText.includes('<test>'),'create');
  const id=selected.id;
  const description=document.querySelector('[data-key=description]');
- description.value='Проверка';
- $('detail').oninput(event(description));
+ description.innerHTML='<b>Проверка</b>';description.dispatchEvent(new Event('input',{bubbles:true}));
+ // Проверяем настоящую вставку и повторное чтение PNG из тестового профиля.
+ const selection=getSelection(),range=document.createRange(),clip=new DataTransfer();
+ description.focus();range.selectNodeContents(description);range.collapse(false);
+ selection.removeAllRanges();selection.addRange(range);
+ const png=await new Promise(ok=>document.createElement('canvas').toBlob(ok));
+ clip.items.add(new File([png],'test.png',{type:'image/png'}));
+ await description.onpaste({preventDefault(){},clipboardData:clip});
+ check(await flush(),'save task image');
+ const rich=(await invoke('load')).tasks.find(t=>t.id===id).rich;
+ check(rich.includes('data-image=')&&rich.includes('<b>Проверка</b>')&&!rich.includes('blob:'),'rich task');
+ check((await invoke('load_image',{id:description.querySelector('img').dataset.image})).byteLength>0,'task image');
  await action('star');
  await action('close');
- view=5;list();
+ view=new Set([5]);list();
  selected=tasks.find(t=>t.id===id);list();
  check(selected?.closed,'close');
  await action('trash');
@@ -440,6 +422,10 @@ async function smoke(){
  await action('close');
  const saved=(await invoke('load')).tasks.find(t=>t.id===id);
  check($('filters').children.length===7,'status filters');
+ view=null;await filter(0);await filter(1);
+ check(view.size===5&&!view.has(0)&&!view.has(1),'multiple states');
+ await filter(1);await filter(0);
+ await newTaskWindow();check($('newTask').querySelector('[data-key=requester]').value===people[0].id,'full form');$('newTask').close();
  $('query').value='Проверка';list();
  check($('items').querySelector('[data-task]'),'global search');
  $('query').value='';view=null;list();
@@ -459,7 +445,7 @@ async function smoke(){
  check(personId!==people[0].id,'new person');
  card();
  $('detail').querySelector('[data-page=notify]').click();
- const notify=$('taskNotify').querySelector('input');notify.checked=true;await $('detail').onchange({target:notify});
+ $('taskNotify').querySelector('[data-invite]').click();await flush();
  check((await invoke('load')).tasks.find(t=>t.id===id).notify.includes(people[0].id),'notify list');
  selected=tasks.find(t=>t.id===id);
  change('assignee',personId);check(await flush(),'assign');

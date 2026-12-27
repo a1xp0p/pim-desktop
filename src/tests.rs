@@ -21,6 +21,26 @@ fn sample() -> Fields {
     }
 }
 #[test]
+fn requester_and_formatted_description_survive_restart() {
+    let dir = Temp::new();
+    let mut p = dir.open();
+    p.person(None, "Автор".into(), false).unwrap();
+    let requester = p.people[1].id;
+    let fields = Fields {
+        requester,
+        rich: "<b>Текст</b>".into(),
+        description: "Текст".into(),
+        ..sample()
+    };
+    p.upsert(None, 0, fields).unwrap();
+    drop(p);
+    let mut p = dir.open();
+    assert_eq!(p.tasks[0].fields.requester, requester);
+    assert_eq!(p.tasks[0].fields.rich, "<b>Текст</b>");
+    assert!(p.person(Some(requester), String::new(), true).is_err());
+    assert!(open_web_link("file:///example".into()).is_err());
+}
+#[test]
 fn persistence_and_lock() {
     let dir = Temp::new();
     let mut p = dir.open();

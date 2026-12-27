@@ -44,13 +44,14 @@ function mailWorkspace(ui){
   f.security.onchange=()=>f.outport.value=f.security.value==='TLS'?465:587;
  }
 
- function rule(r){
-  if(!account())throw Error('Выберите ящик для настройки правил');
-  modal('Правило для входящих',field('Отправитель содержит','from',r?.from,'text','')+field('Тема содержит','subject',r?.subject,'text','')+`<label>Переместить в<select name="destination"><option value="">Оставить во входящих</option>${custom().map(f=>`<option value="${f.id}" ${r?.destination===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select></label>
+ function rule(r,source){
+  const ownerId=source?.box||box;
+  if(!ownerId)throw Error('Выберите ящик для настройки правил');
+  modal('Правило для входящих',field('Отправитель содержит','from',source?.from??r?.from,'text','')+field('Тема содержит','subject',source?.subject??r?.subject,'text','')+`<label>Переместить в<select name="destination"><option value="">Оставить во входящих</option>${data.folders.filter(f=>f.box===ownerId).map(f=>`<option value="${f.id}" ${r?.destination===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select></label>
    <label class="personCheck"><input type="checkbox" name="task" ${!r||r.task!==false?'checked':''}>Создать задачу</label><select name="cat">${catOptions(r?.cat)}</select>`,async v=>{
    if(!v.from.trim()&&!v.subject.trim())throw Error('Укажите хотя бы одно условие');
    v.task=!!v.task;if(!v.task&&!v.destination)throw Error('Выберите действие');
-   if(r)Object.assign(r,v);else data.rules.push({...v,id:uuid(),box});
+   if(r)Object.assign(r,v);else data.rules.push({...v,id:uuid(),box:ownerId});
    await commit();render()
   });
  }
@@ -106,6 +107,8 @@ function mailWorkspace(ui){
   const id=uuid();
   const m={id,box,from:account().email,to,mid:id+'@'+account().email.split('@').pop(),parent:!forward&&source?.mid||'',folder:'draft',read:true,
    subject:source?(forward?'Fwd: ':'Re: ')+subject(source):'',body:source?'\n\n'+stamp(source.at)+' · '+source.from+'\n'+source.body.split('\n').map(s=>'> '+s).join('\n'):'',parts:forward?source.parts.map(p=>({...p,inline:false})):[],at:now()};
+  // Подпись добавляется один раз при создании, до цитаты исходного письма.
+  if(desk.prefs.signature)m.body='\n\n'+desk.prefs.signature+m.body;
   data.messages.unshift(m);dirty=true;switchFolder('draft',id);$(to?'mailText':'mailTo').focus();return commit()
  }
  // И сообщения из коммуникаций, и письма сохраняем до отправки, чтобы не потерять их при обрыве связи.
@@ -182,29 +185,6 @@ function mailWorkspace(ui){
 
  // Разбираем входящий HTML в инертном шаблоне и создаём новое дерево только из
  // разрешённых элементов. Удалённые изображения, скрипты, стили и формы не загружаются.
- function safeBody(html,parts){
-  const tpl=document.createElement('template');tpl.innerHTML=html;
-  const clean=document.createElement('div');
-  function copy(node,out,depth){
-   if(depth>40)return;
-   for(const c of node.childNodes){
-    if(c.nodeType===3){out.append(c.data);continue}
-    const tag=c.localName;
-    if(!tag||['script','style','head','iframe','object','svg','form','template'].includes(tag))continue;
-    if(tag==='img'){
-     const cid=c.dataset?.cid||c.getAttribute('src')?.replace(/^cid:/,'');
-     const p=cid&&parts.find(p=>p.id===cid||p.cid===cid);
-     if(p){const img=document.createElement('img');img.dataset.cid=p.id;img.alt='Изображение';img.src='cid:'+p.id;out.append(img)}
-     continue;
-    }
-    const el=['b','strong','i','em','u','s','br','p','div','blockquote','ul','ol','li','pre','code','h1','h2','h3','table','tbody','tr','td','th'].includes(tag)?document.createElement(tag):out;
-    if(el!==out)out.append(el);
-    copy(c,el,depth+1);
-    if(tag==='a'&&/^https?:\/\//i.test(c.getAttribute('href')||''))out.append(' ('+c.getAttribute('href')+')')
-   }
-  }
-  copy(tpl.content,clean,0);return clean.innerHTML
- }
  async function paintImages(root){
   for(const img of root.querySelectorAll('img[data-cid]')){
    try{const bytes=await invoke('get_part',{id:img.dataset.cid});if(!img.isConnected)continue;
@@ -219,13 +199,14 @@ function mailWorkspace(ui){
    ${field('Тема','subject',m.subject,'text','maxlength="500"')}</form>
    <div class="mailActions"><button class="primary" data-act="send">Отправить</button><button data-act="attach">＋ Вложение</button><button data-act="save">Сохранить</button><button data-act="trash">Удалить</button></div>
    <input type="file" id="mailFiles" multiple hidden><div id="mailParts">${parts(m)}</div>
-   <div class="buttons" id="richTools">${[['bold','Ж'],['italic','К'],['underline','Ч'],['insertUnorderedList','• Список'],['removeFormat','Очистить стиль']].map(([cmd,label])=>`<button data-format="${cmd}">${label}</button>`).join('')}</div>
+   <div class="buttons" id="richTools">${richBar()}</div>
    <div id="mailText" class="mailHTML" role="textbox" aria-label="Текст письма" contenteditable="true"></div>`;
   const editor=$('mailText');
   if(m.html)editor.innerHTML=safeBody(m.html,m.parts);else editor.innerText=m.body;
   paintImages(editor);
   const input=()=>{
-   m.body=editor.innerText;m.html=safeBody(editor.innerHTML,m.parts);
+   const copy=editor.cloneNode(true);linkText(copy);
+   m.body=editor.innerText;m.html=safeBody(copy.innerHTML,m.parts);
    // Удалённое из редактора изображение не должно уехать в скрытой MIME-части.
    const ids=new Set(Array.from(editor.querySelectorAll('img[data-cid]'),img=>img.dataset.cid));
    m.parts=m.parts.filter(p=>!p.inline||ids.has(p.id));$('mailParts').innerHTML=parts(m);m.at=now();dirty=true;clearTimeout(timer);list();
@@ -234,7 +215,7 @@ function mailWorkspace(ui){
   $('mailCompose').onsubmit=e=>e.preventDefault();
   $('mailCompose').oninput=e=>{m[e.target.name]=e.target.value;input()};
   editor.oninput=input;editor.ondrop=e=>e.preventDefault();
-  $('richTools').onmousedown=e=>{e.preventDefault();const cmd=e.target.dataset.format;if(cmd){editor.focus();document.execCommand(cmd);input()}};
+  bindRich($('richTools'),editor,input);
   async function attach(file,inline){
    if(m.parts.reduce((n,p)=>n+p.size,file.size)>25*1024*1024)throw Error('Общий размер вложений до 25 МБ');
    const id=await invoke('mail_part',new Uint8Array(await file.arrayBuffer()));
@@ -283,8 +264,18 @@ function mailWorkspace(ui){
    <div id="letterHTML" class="mailHTML"></div>${parts(m)}
    ${chain.size?'<hr><div class="cap">Связанные письма</div>'+[...chain].map(x=>`<button data-msg="${x.id}">${esc(subject(x))} · ${stamp(x.at)}</button>`).join(''):''}`;
   const content=$('letterHTML');
-  if(m.html)content.innerHTML=safeBody(m.html,m.parts);
+  if(m.html)content.innerHTML=safeBody(m.html,m.parts,'read');
   if(!content.textContent.trim()&&!content.querySelector('img'))content.innerText=m.body;
+  linkText(content);
+  // Сетевые картинки могут служить маяками. Загружаем их только по выбору читателя.
+  if(content.querySelector('[data-remote]')){
+   const load=document.createElement('button');load.textContent='Показать внешние картинки';content.before(load);
+   load.onclick=e=>{
+    e.stopPropagation();
+    for(const img of content.querySelectorAll('[data-remote]')){img.referrerPolicy='no-referrer';img.crossOrigin=null;img.src=img.dataset.remote}
+    load.remove()
+   }
+  }
   paintImages(content)
  }
  function list(){
@@ -292,7 +283,7 @@ function mailWorkspace(ui){
   const rows=(q?matches(q):data.messages.filter(m=>inBox(m)&&m.folder===folder&&(!onlyUnread||!m.read))).sort((a,b)=>b.at-a.at);
   body.innerHTML=`<div class="listTitle"><h2>${q?'Поиск по ящикам':esc(folders[folder]||custom().find(f=>f.id===folder)?.name||'')}</h2><span>${rows.length}</span>${folder==='trash'&&!q?'<button data-act="clear">Очистить</button>':''}</div>`+
    (rows.map(m=>`<button draggable="${!['outbox','draft','trash'].includes(m.folder)}" class="mailRow ${m.id===selectedId?'active':''} ${m.read?'':'unread'}" data-msg="${m.id}">
-   <div><time>${stamp(m.at)}</time>${esc(peer(m))}</div><b>${m.parts.length?'📎 ':''}${esc(subject(m))}</b><small>${esc(m.body.slice(0,180))}</small>${!box?`<small>${esc(owner(m)?.email||'')}</small>`:''}</button>`).join('')||
+   <div>${desk.prefs.lines===2?'':`<time>${stamp(m.at)}</time>`}${esc(peer(m))}</div><b>${m.parts.length?'📎 ':''}${esc(subject(m))}</b>${desk.prefs.lines===2?'':`<small>${esc(m.body.slice(0,180))}</small>`}</button>`).join('')||
    `<div class="vacant"><h3>${q?'Совпадений нет':'Здесь пока нет писем'}</h3>${!q&&folder==='inbox'?'<button data-act="receive" class="outline">Получить с сервера</button>':''}</div>`)
  }
  function render(id){
@@ -308,7 +299,7 @@ function mailWorkspace(ui){
   left.ondragover=e=>{const row=e.target.closest('[data-drop]');if(row&&e.dataTransfer.types.includes('application/x-pim-letter')){e.preventDefault();row.classList.add('over')}};
   left.ondragleave=e=>e.target.closest('[data-drop]')?.classList.remove('over');
   left.ondrop=e=>{const row=e.target.closest('[data-drop]');if(!row)return;e.preventDefault();row.classList.remove('over');const id=e.dataTransfer.getData('application/x-pim-letter');operate(()=>move(data.messages.find(x=>x.id===id),row.dataset.drop))};
-  top.innerHTML=`<button class="primary" data-act="new">＋ Написать</button>${any?'<button class="outline" data-act="receive">Получить</button>':''}${folder==='inbox'&&any?`<button data-act="filter" class="${onlyUnread?'active':''}">Непрочитанные</button>`:''}`;
+  top.innerHTML=`<button class="primary" data-act="new">＋ Написать</button>${any?'<button class="outline" data-act="receive">Получить</button>':''}${folder==='inbox'&&any?`<button data-act="filter" class="${onlyUnread?'active':''}">Непрочитанные</button><button data-act="fromLetter" ${active()?'':'disabled'}>＋ Правило</button>`:''}`;
   if(['contacts','rules'].includes(folder)){
    const contacts=folder==='contacts';
    const items=contacts?people:data.rules.filter(inBox);
@@ -351,6 +342,7 @@ function mailWorkspace(ui){
    if(d.del)return modal('Удалить запись?','',async()=>{items.splice(items.findIndex(x=>x.id===d.del),1);await commit();render()},'Удалить');
    if(d.edit||d.act==='addItem'){const r=items.find(x=>x.id===d.edit);if(r)box=r.box;return rule(r)}
    switch(d.act){
+    case 'fromLetter':return rule(null,m);
     case 'addBox':return settings();
     case 'settings':return settings(a);
     case 'clear':return clearTrash();
@@ -391,7 +383,11 @@ function mailWorkspace(ui){
   async test(){
    if(account()&&data.messages[0]?.subject!=='Проверка <b>')throw Error('draft restart');
    if(!account()){data.accounts.push({id:uuid(),email:'test@example.invalid'});box=data.accounts[0].id}
-   await create('example@example.invalid');
+   desk.prefs.signature='Подпись';await create('example@example.invalid');desk.prefs.signature='';
+   if(!active().body.endsWith('Подпись'))throw Error('signature');
+   desk.prefs.lines=2;list();if(body.querySelector('.mailRow small'))throw Error('mail rows');desk.prefs.lines=3;
+   const safe=safeBody('<a href="javascript:bad">нет</a><a href="https://example.invalid">да</a><img src="https://example.invalid/test">',[],'read');
+   if(safe.includes('javascript:')||!safe.includes('href="https://')||!safe.includes('data-remote')||safe.includes(' src='))throw Error('html links');
    const m=active(),f=$('mailCompose').elements;f.subject.value='Проверка <b>';f.subject.dispatchEvent(new Event('input',{bubbles:true}));await finish();
    if((await invoke('agenda_load',{area:'mail'})).messages[0].subject!==m.subject||!body.innerText.includes('<b>'))throw Error('draft');
    const editor=$('mailText'),range=document.createRange(),selection=getSelection();
@@ -400,8 +396,13 @@ function mailWorkspace(ui){
    const png=await new Promise(ok=>canvas.toBlob(ok));
    transfer.items.add(new File([png],'test.png',{type:'image/png'}));
    editor.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
-   for(let i=0;i<150&&(busy||!m.html);i++)await new Promise(ok=>setTimeout(ok,20));
+   // Подпись уже заполняет HTML до вставки. Ждём завершения записи самого снимка.
+   for(let i=0;i<150&&(busy||!m.parts[0]?.inline);i++)await new Promise(ok=>setTimeout(ok,20));
    if(!m.parts[0]?.inline||!m.html?.includes('cid:'+m.parts[0].id)||m.html.includes('blob:'))throw Error('mail paste '+$('notice').textContent);
+   rule(null,m);
+   const form=$('agendaDialog').querySelector('form');
+   if(form.elements.from.value!==m.from||form.elements.subject.value!==m.subject)throw Error('rule defaults');
+   $('agendaDialog').close();
    data.rules=[{box,from:'EXAMPLE',subject:'проверка'}];if(!matchRule(m))throw Error('rule');
    switchFolder('contacts');if(!body.innerText.includes('Я'))throw Error('shared contacts');
    if(safeBody('<b>текст</b><script>1</script><img src="https://example.invalid/x">',[])!=='<b>текст</b>')throw Error('unsafe html');

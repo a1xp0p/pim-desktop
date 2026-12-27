@@ -31,6 +31,12 @@ struct Fields {
     name: String,
     #[serde(default)]
     assignee: Uuid,
+    // В старых задачах постановщик по умолчанию — встроенный контакт «Я».
+    #[serde(default)]
+    requester: Uuid,
+    // Текст остаётся доступен поиску и ИИ. Снимки хранятся отдельно от JSON.
+    #[serde(default)]
+    rich: String,
     cat: Uuid,
     state: u8,
     priority: u8,
@@ -278,6 +284,7 @@ impl Profile {
         }
         if f.state > 6
             || !self.people.iter().any(|p| p.id == f.assignee)
+            || !self.people.iter().any(|p| p.id == f.requester)
             || f.notify
                 .iter()
                 .any(|id| !self.people.iter().any(|p| p.id == *id))
@@ -381,11 +388,9 @@ impl Profile {
         }
         if remove {
             let id = id.ok_or("Выберите исполнителя")?;
-            if self
-                .tasks
-                .iter()
-                .any(|t| t.fields.assignee == id || t.fields.notify.contains(&id))
-            {
+            if self.tasks.iter().any(|t| {
+                t.fields.assignee == id || t.fields.requester == id || t.fields.notify.contains(&id)
+            }) {
                 return Err("У исполнителя есть задачи, в том числе в корзине".into());
             }
             // Не оставляем ссылок на отсутствующего участника встречи или владельца сервиса.
@@ -559,6 +564,37 @@ fn finish_test(app: tauri::AppHandle, store: State<Store>, message: String) -> R
     app.exit(if message == "OK" { 0 } else { 1 });
     Ok(())
 }
+// Внешние ссылки открываем в браузере без интерпретатора команд и без доступа к IPC окна PIM.
+#[tauri::command]
+fn open_web_link(address: String) -> Result<()> {
+    let url = reqwest::Url::parse(&address).map_err(|_| "Некорректная ссылка")?;
+    if !matches!(url.scheme(), "https" | "http")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Разрешены только веб-ссылки без учётных данных".into());
+    }
+    #[cfg(windows)]
+    {
+        let wide: Vec<u16> = url.as_str().encode_utf16().chain([0]).collect();
+        // Строка завершается нулём и живёт до возврата ShellExecuteW.
+        let code = unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if code as usize > 32 {
+            return Ok(());
+        }
+    }
+    Err("Не удалось открыть браузер".into())
+}
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -615,6 +651,7 @@ fn main() {
             files::preview_file,
             files::set_storage,
             notes::write_note,
+            open_web_link,
             notes::store_image,
             notes::load_image,
             person,

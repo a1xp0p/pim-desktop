@@ -298,6 +298,16 @@ fn apply(p: &mut Profile, op: Proposal) -> Result<Value> {
                 f.due = d.into()
             }
             if op.tool == "comment_task" {
+                // Не теряем комментарий при следующем открытии форматированного описания.
+                if !f.rich.is_empty() {
+                    let escaped = text
+                        .replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;")
+                        .replace('\n', "<br>");
+                    f.rich
+                        .push_str(&format!("<p>Комментарий ИИ · {escaped}</p>"));
+                }
                 f.description
                     .push_str(&format!("\n\nКомментарий ИИ · {text}"))
             }

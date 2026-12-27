@@ -3,8 +3,8 @@
 // В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
 function desktopWorkspace(){
  const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
- const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',ai:'Настройки ИИ',tools:'Инструменты ИИ'};
- const prefs={first:8,last:19,period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
+ const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ'};
+ const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
  let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
  const save=()=>agendaSave('preferences',prefs);
@@ -17,15 +17,22 @@ function desktopWorkspace(){
   const node=c=>{
    const children=cats.filter(k=>k.parent===c.id);
    const closed=collapsed.has(c.id);
-   return `<div class="folderRow ${!c.parent?'rootCat':''} ${chosen===c.id?'active':''}" style="padding-left:${c.depth*14}px">${children.length?`<button class="twisty" data-toggle="${c.id}">${closed?'›':'⌄'}</button>`:'<i></i>'}<button data-dir="${c.id}"><b>${esc(c.name)}</b></button><button class="catEdit" data-editcat="${c.id}" title="Изменить">✎</button></div>`+(closed?'':children.map(x=>node(tree.find(t=>t.id===x.id))).join(''));
+   return `<div class="folderRow ${!c.parent?'rootCat':''} ${chosen===c.id?'active':''}">${children.length?`<button class="twisty" data-toggle="${c.id}">${closed?'›':'⌄'}</button>`:'<i></i>'}<button data-dir="${c.id}"><b>${esc(c.name)}</b></button><button class="catEdit" data-editcat="${c.id}" title="Изменить">✎</button></div>`+(closed?'':children.map(x=>node(tree.find(t=>t.id===x.id))).join(''));
   };
-  root.innerHTML=`<button data-dir="" class="${chosen?'':'active'}">Все категории</button>`+tree.filter(c=>!c.parent).map(node).join('');
+  const filter=$('rootFilter'),roots=tree.filter(c=>!c.parent);
+  if(root.id==='taskTree'){
+   const current=filter.value;
+   filter.innerHTML='<option value="">Все категории</option>'+options(roots,current);
+   filter.onchange=async()=>{if(await flush()){$('categoryFilter').value=filter.value;list()}};
+  }
+  root.innerHTML=roots.filter(c=>root.id!=='taskTree'||!filter.value||c.id===filter.value).map(node).join('');
+  root.querySelectorAll('.folderRow').forEach(row=>row.style.paddingLeft=14*tree.find(c=>c.id===row.querySelector('[data-dir]').dataset.dir).depth+'px');
   root.onclick=run(async e=>{
    const d=e.target.closest('button')?.dataset;if(!d||!await flush())return;
    if(d.toggle){if(collapsed.has(d.toggle))collapsed.delete(d.toggle);else collapsed.add(d.toggle);return folders(root,chosen,collapsed)}
    if(d.editcat)return editCat(d.editcat,root);
    if(root.id==='settingCats')return editCat(d.dir,root);
-   $('categoryFilter').value=d.dir;$('query').value='';list();
+   $('categoryFilter').value=d.dir===chosen?$('rootFilter').value:d.dir;$('query').value='';list();
   });
  }
  const folded=new Set();
@@ -36,7 +43,7 @@ function desktopWorkspace(){
   const c=cats.find(x=>x.id===id),row=root.querySelector('[data-dir="'+id+'"]')?.closest('.folderRow')||root;
   document.querySelector('.catInline')?.remove();
   const form=document.createElement('form');form.className='catInline';
-  form.innerHTML=`<input required maxlength="80" placeholder="Категория" value="${esc(c?.name||'')}"><select ${c===cats[0]?'disabled':''}><option value="">Верхний уровень</option>${catOptions(c?.parent||(!c?$('categoryFilter').value:''),id)}</select><div class="buttons"><button class="primary">Сохранить</button><button type="button" data-cancel>×</button></div>${c?'<button type="button" data-child>＋ Подкатегория</button>':''}${c&&c!==cats[0]?'<button type="button" data-remove>Удалить</button>':''}<small class="late"></small>`;
+  form.innerHTML=`<input required maxlength="80" placeholder="Категория" value="${esc(c?.name||'')}"><select ${c===cats[0]?'disabled':''}><option value="">Верхний уровень</option>${catOptions(c?.parent||(!c?$('categoryFilter').value:''),id)}</select><div class="catMenu"><button class="primary" title="Сохранить">✓</button><button type="button" data-cancel title="Отмена">×</button>${c?'<button type="button" data-child title="Добавить подкатегорию">＋</button>':''}${c&&c!==cats[0]?'<button type="button" data-remove title="Удалить">🗑</button>':''}</div><small class="late"></small>`;
   // Клики по кнопкам формы не должны выбирать строку дерева и уничтожать ввод.
   form.onclick=e=>e.stopPropagation();
   if(row===root)root.prepend(form);else row.after(form);
@@ -90,20 +97,23 @@ function desktopWorkspace(){
   }
   if(key==='tasks'||key==='data'){
    const data=key==='data';
-   body.innerHTML=`<button class="outline" id="setOption">${data?'Хранение файлов':'Настроить столбцы таблицы'}</button><h3>Общие категории</h3><div id="settingCats"></div><button id="setCat">＋ Категория</button>`;
+   body.innerHTML=`<button class="outline" id="setOption">${data?'Хранение файлов':'Настроить столбцы таблицы'}</button>`;
    $('setOption').onclick=()=>$(data?'storageSettings':'configure').click();
+  }
+  if(key==='categories'){
+   body.innerHTML='<button id="setCat">＋ Категория</button><div id="settingCats"></div>';
    folders($('settingCats'),'',new Set());
    $('setCat').onclick=()=>editCat('',$('settingCats'));
    right.innerHTML+='<p>Нажмите карандаш, чтобы переименовать папку, сменить родителя или добавить подкатегорию. Поддерживается до пяти уровней.</p>';
   }
   if(key==='calendar'||key==='mail'){
    const calendar=key==='calendar';
-   body.innerHTML=`<form id="timing">${calendar?`<label>Начало дня, час<input name="first" type="number" required min="0" max="23" value="${prefs.first}"></label><label>Конец дня, час<input name="last" type="number" required min="1" max="24" value="${prefs.last}"></label>`:`<label>Периодичность получения почты, минут<input name="period" type="number" required min="0" max="1440" value="${prefs.period}"></label>`}<button class="primary">Сохранить</button></form>`;
-   right.innerHTML+=calendar?'<p>В режиме «День» видны часы до указанного конца дня. Например, при 8–19 последняя строка начинается в 18 часов.</p>':'<p>0 отключает автоматическую проверку. Период действует для всех подключённых ящиков.</p><button id="toMail">Перейти в почту →</button>';
+   body.innerHTML=`<form id="timing">${calendar?`<label>Начало дня, час<input name="first" type="number" required min="0" max="23" value="${prefs.first}"></label><label>Конец дня, час<input name="last" type="number" required min="1" max="24" value="${prefs.last}"></label>`:`<label>Периодичность получения почты, минут<input name="period" type="number" required min="0" max="1440" value="${prefs.period}"></label><label>Отображение письма в списке<select name="lines"><option value="2" ${prefs.lines===2?'selected':''}>В две строки</option><option value="3" ${prefs.lines===3?'selected':''}>В три строки</option></select></label><label>Подпись<textarea name="signature" rows="5">${esc(prefs.signature)}</textarea></label>`}<button class="primary">Сохранить</button></form>`;
+   right.innerHTML+=calendar?'<p>В режимах «День» и «Неделя» видны часы до указанного конца дня. Например, при 8–19 последняя строка начинается в 18 часов.</p>':'<p>0 отключает автоматическую проверку. Период действует для всех подключённых ящиков.</p><button id="toMail">Перейти в почту →</button>';
    if(!calendar)$('toMail').onclick=()=>agenda.open('mail');
    $('timing').onsubmit=e=>{e.preventDefault();run(async()=>{
     const v=Object.fromEntries(new FormData(e.target));if(calendar&&+v.first>=+v.last)throw Error('Конец дня должен быть позже начала');
-    for(const [k,n] of Object.entries(v))prefs[k]=+n;
+    for(const [k,n] of Object.entries(v))prefs[k]=k==='signature'?n:+n;
     await save();agenda.mail.schedule();status('Настройки сохранены')
    })()};
   }
@@ -203,7 +213,7 @@ function desktopWorkspace(){
  $('addCategory').onclick=run(()=>editCat(''));
  async function test(){
   await open('settings');
-  await editCat(cats[0].id,$('settingCats'));
+  settings('categories');await editCat(cats[0].id,$('settingCats'));
   const inline=$('settingCats').querySelector('.catInline');
   if(!inline||!inline.querySelector('input').value)throw Error('inline categories');
   inline.querySelector('[data-cancel]').click();if($('settingCats').querySelector('.catInline'))throw Error('cancel category');

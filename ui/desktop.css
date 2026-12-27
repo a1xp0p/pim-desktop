@@ -82,3 +82,43 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 #hubLeft .nested[hidden]{display:none}
 #aiWorkspace .head{margin-bottom:12px}
 #agenda .mailRow small{display:block}
+/* Статусы и отборы переносятся вместе с кнопками при сужении центра. */
+#rootFilter{margin:8px 0 12px}
+.catMenu{display:flex;gap:4px}
+.catMenu button{flex:1;min-width:0;justify-content:center;padding:5px;font-size:17px}
+.catMenu [data-remove]{color:#a44936}
+.taskMenu{display:flex;align-items:center;gap:3px;flex-wrap:wrap;margin-bottom:12px}
+.taskMenu #filters{display:contents}
+.taskMenu #filters button{font-size:12px;padding:6px 4px;gap:3px}
+#filters [aria-pressed=true]:not(.drop-target){background:#e2f0ec;color:#15554f;border-color:#accfc7}
+#filters [aria-pressed=false]{background:white;color:#6a7981}
+.taskMenu #configure{margin:0}
+#assigneeFilter{width:134px;padding:6px 2px;font-size:13px}
+.taskMenu #resetFilters{padding:5px}
+#quick{margin-bottom:10px}
+#quick input{margin:0}
+.taskFields .row,.notifyPanel .row{align-items:flex-end}
+.taskFields input[type=date]{width:100%;margin-bottom:0}
+.taskFields .mailHTML{background:white;border:1px solid var(--line);border-radius:7px;min-height:110px;padding:9px;max-height:42vh;margin:6px 0;white-space:pre-wrap}
+.taskFields .mailHTML:focus{outline:2px solid #88b7ac}
+.mailHTML a[href]{color:#116e88;text-decoration:underline;cursor:pointer}
+.mailHTML img{max-width:100%;height:auto}
+#detail .richBar button,.richBar button{padding:4px 6px;margin:0;font-size:13px}
+[data-format=bold]{font-weight:bold}
+[data-format=italic]{font-style:italic}
+[data-format=underline]{text-decoration:underline}
+.notifyPanel table{width:100%;border-collapse:collapse;margin:10px 0}
+.notifyPanel td,.notifyPanel th{padding:7px 3px;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.notifyPanel td:last-child{width:80px}
+.notifyPanel .row button{flex:none;width:auto}
+#newTask{width:min(720px,92vw);max-height:92vh}
+#newTask .mailHTML{min-height:155px}
+#newTask h2{margin-top:0}
+#newTask>.row{position:sticky;bottom:-24px;background:#fcfbf7;padding:12px 0}
+.taskActions button{padding-inline:4px}
+#agenda .weekEvent{touch-action:none;cursor:grab;user-select:none}
+.weekGrip{position:absolute;inset:auto 0 0;height:6px;cursor:ns-resize}
+.weekGrip:hover{background:#38887f66}
+.weekGhost{position:fixed;z-index:30;background:#15554fe0;color:white;pointer-events:none;border-radius:6px;padding:5px;font-size:12px;min-height:22px}
+#weekNow[hidden],#weekPointer[hidden]{display:none}
+#agenda .weekScale small:first-child{transform:none}
