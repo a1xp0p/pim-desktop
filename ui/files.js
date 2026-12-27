@@ -16,10 +16,11 @@ function fileWorkspace(ui){
   // В индексе файлов время хранится с миллисекундами для проверки изменений.
   return storage.files.map(f=>({...f,file:true,body:[],missing:f.missing||!!storage.error,modified:f.modified/1000}));
  }
- function update(kind,deleted){
-  $('folderOnDisk').textContent=storage.error?'Хранилище недоступно':'В папку «'+catName(ui.destination())+'» ↗';
+ function update(deleted){
+  $('folderOnDisk').title=storage.error?'Хранилище недоступно':'Открыть папку «'+catName(ui.destination())+'» в Проводнике';
+  $('folderOnDisk').hidden=deleted;
+  $('folderOnDisk').disabled=!!storage.error;
   $('addFile').disabled=busy||!!storage.error;
-  $('dropZone').hidden=deleted;
  }
  function lock(on){
   busy=on;
@@ -121,7 +122,8 @@ function fileWorkspace(ui){
   e.preventDefault();clearDrop();
   if(!ui.active()||busy||storage.error){e.dataTransfer.dropEffect='none';return}
   e.dataTransfer.dropEffect='copy';
-  (e.target.closest('.folderRow')||$('dropZone')).classList.add('fileOver');
+  // Подсветка появляется только во время переноса файлов из Проводника.
+  (e.target.closest('.folderRow')||$('noteCenter')).classList.add('fileOver');
  });
  document.addEventListener('dragleave',e=>{if(!e.relatedTarget)clearDrop()});
  document.addEventListener('drop',handleDrop);

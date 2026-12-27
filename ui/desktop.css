@@ -123,11 +123,10 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 #weekNow[hidden],#weekPointer[hidden]{display:none}
 #agenda .weekScale small:first-child{transform:none}
 
-/* Выбранный тип и добавление остаются рядом даже в узкой рабочей области. */
-#kinds,.recordTools{flex-wrap:wrap}
-.recordTools{margin:4px 0 6px;flex-shrink:0}
-.recordTools select{max-width:330px;font-size:14px}
-.recordTools button,#clearPick{border:1px solid var(--line);font-size:13px}
+/* При большом числе типов оставляем место для самих материалов. */
+#noteCenter .head,#kinds{max-height:20vh;overflow-y:auto;scrollbar-width:thin}
+#noteCenter [data-record-type]{max-width:100%;overflow-wrap:anywhere}
+#clearPick{border:1px solid var(--line);font-size:13px}
 #noteList .item.selected{background:#e2f0ec;box-shadow:inset 3px 0 #34796f}
 #noteList .item{user-select:none}
 #noteCount{flex:1}

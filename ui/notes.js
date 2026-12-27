@@ -180,8 +180,6 @@ function noteWorkspace(){
   if(current&&valid.has(current.id)&&!picked.has(current.id)){
    picked.clear();picked.add(current.id);anchor=current.id
   }
-  $('recordType').value=Array.from($('recordType').options).some(o=>o.value===kind)?kind:'';
-  $('configureType').disabled=!$('recordType').value;
   const parent=cats.find(c=>c.id===folder)?.parent;
   $('notePath').textContent='Данные'+(!q&&!deleted&&parent?' / '+path(parent):'');
   $('noteHeading').textContent=q?'Результаты':deleted?'Удалённые':titleOf(folder);
@@ -191,7 +189,7 @@ function noteWorkspace(){
   if(picked.size>1)$('noteCount').textContent+=' · Выбрано '+picked.size;
   $('clearPick').hidden=picked.size<2;
   $('movePick').hidden=$('trashPick').hidden=deleted||picked.size<2;
-  files.update(kind,deleted);
+  files.update(deleted);
   $('kinds').querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('active',b.dataset.kind===kind));
   $('noteList').innerHTML=items.map(n=>`<button draggable="${!deleted&&!editing}" class="item ${picked.has(n.id)?'selected':''}" data-id="${n.id}"><span class="noteIcon ${n.file?'fileIcon':''}">${n.file?files.icon:icon(0)}</span><div><b>${esc(n.title)}</b><div class="sub">${n.custom?esc(n.custom):n.service?'ИТ-сервис':n.file?files.summary(n):'Заметка'} · ${esc(catName(n.cat))}</div></div><time>${stamp(n.modified)}</time></button>`).join('')||
    `<div class="empty">${q?'Ничего не найдено':deleted?'Здесь нет удалённых заметок':'Нет материалов по выбранному отбору'}</div>`;

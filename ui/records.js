@@ -10,10 +10,19 @@ function recordWorkspace(){
  const display=(n,f)=>f.kind==='flag'?(n.values[f.id]?'Да':'Нет'):n.values[f.id]??'';
  function choices(f){return (f.choices||'').split(';').map(x=>x.trim()).filter(Boolean)}
  function menu(){
-  const select=$('recordType'),prev=select.value;
-  select.innerHTML='<option value="">Тип записи…</option>'+db.types.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('');
-  if(typeOf(prev))select.value=prev;
-  $('addRecord').disabled=!db.types.length
+  // Обновляем обе строки по одному справочнику. Создание связано с UUID
+  // конкретного типа и не зависит от того, какой фильтр сейчас выбран.
+  $('noteCenter').querySelectorAll('[data-record-type]').forEach(b=>b.remove());
+  for(const type of db.types){
+   const add=document.createElement('button'),filter=document.createElement('button');
+   add.dataset.recordType=filter.dataset.recordType=filter.dataset.kind=type.id;
+   add.className='outline';add.textContent='＋ '+type.name;
+   add.title='Создать · '+type.name;
+   add.onclick=async()=>{if(await notes.finish())edit(type)};
+   filter.textContent=type.name;filter.title='Показать · '+type.name;
+   $('fileInput').before(add);
+   $('indexDisk').before(filter)
+  }
  }
  async function save(next){
   await invoke('agenda_save',{area:'records',data:next});
@@ -39,7 +48,7 @@ function recordWorkspace(){
     }
    }
    await save({...db,types:type?db.types.map(x=>x.id===t.id?t:x):[...db.types,t]});
-   $('recordType').value=t.id;notes.filterKind(t.id)
+   notes.filterKind(t.id)
   });
   const rows=form.querySelector('#fieldRows');
   function draw(){
@@ -113,15 +122,6 @@ function recordWorkspace(){
   $('recordEdit').onclick=()=>n.trash?toggle():edit(t,n);
   $('recordRemove').onclick=()=>n.trash?agenda.modal('Удалить без восстановления?',esc(n.title),()=>save({...db,items:db.items.filter(x=>x.id!==n.id)}),'Удалить'):toggle()
  }
- $('recordType').onchange=()=>notes.filterKind($('recordType').value||'all');
- $('configureType').onclick=async()=>{if(await notes.finish())design(typeOf($('recordType').value))};
- $('newType').onclick=async()=>{if(await notes.finish())design()};
- $('addRecord').onclick=async()=>{
-  if(!await notes.finish())return;
-  const t=typeOf($('recordType').value);
-  if(t||db.types.length===1)return edit(t||db.types[0]);
-  $('recordType').focus();status('Выберите тип записи')
- };
  // Проверяем создание через формы, сохранение в JSON и защиту заполненного поля.
  async function test(){
   const before=db;
@@ -139,7 +139,13 @@ function recordWorkspace(){
    label.value='Код';label.dispatchEvent(new Event('input',{bubbles:true}));
    await submit(form);
    const type=db.types.at(-1),field=type.fields[0];
-   edit(type);const entry=$('agendaDialog').firstChild;
+   const action=()=>$('noteCenter').querySelector('.head [data-record-type="'+type.id+'"]');
+   if(action()?.textContent!=='＋ '+type.name)throw Error('record action');
+   design(type);const rename=$('agendaDialog').firstChild;
+   rename.elements.typeName.value='Подписка '+type.id;
+   await submit(rename);
+   if(action().textContent!=='＋ Подписка '+type.id||!$('kinds').querySelector('[data-kind="'+type.id+'"]'))throw Error('record rename');
+   await action().onclick();const entry=$('agendaDialog').firstChild;
    entry.elements.namedItem('title').value='Пример записи';
    entry.elements.namedItem(field.id).value='Проверка-123';
    await submit(entry);

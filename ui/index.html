@@ -26,10 +26,8 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
 <section id="noteCenter">
 <div id="notePath" class="cap"></div>
 <div class="head"><button id="noteCollapse" aria-controls="noteLeft">«</button><h1 id="noteHeading"></h1><button id="newNote" class="primary">＋ Заметка</button><button id="newService" class="outline">＋ ИТ-сервис</button><button id="addFile" class="outline">＋ Файл</button><input type="file" id="fileInput" multiple hidden></div>
-<div id="kinds"><button data-kind="all" class="active">Все</button><button data-kind="note">Заметки</button><button data-kind="file">Файлы</button><button data-kind="service">ИТ-сервисы</button><button id="indexDisk" title="Индексировать папку хранилища">Индексировать</button><button id="rescan" title="Проверить файлы на диске">↻</button></div>
-<div id="dropZone"><b>Перетащите файлы из Проводника</b><button id="folderOnDisk" title="Открыть каталог загрузки в Проводнике"></button></div>
+<div id="kinds"><button data-kind="all" class="active">Все</button><button data-kind="note">Заметки</button><button data-kind="file">Файлы</button><button data-kind="service">ИТ-сервисы</button><button id="indexDisk" title="Индексировать папку хранилища">Индексировать</button><button id="rescan" title="Проверить файлы на диске">↻</button><button id="folderOnDisk" aria-label="Открыть папку категории в Проводнике"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 5h8l2 3h10v12H2z"/></svg></button></div>
 <div class="row noteTools"><label><input id="includeChildren" type="checkbox" checked>С подкатегориями</label><button id="noteSort">Изменено ↓</button></div>
-<div class="buttons recordTools"><select id="recordType" aria-label="Тип записи"></select><button id="addRecord">＋ Запись</button><button id="configureType">Поля</button><button id="newType">＋ Тип</button></div>
 <div class="buttons" id="pickBar"><div id="noteCount"></div><button hidden id="movePick">Переместить…</button><button hidden id="trashPick">В удалённые</button><button hidden id="clearPick" title="Снять выделение" aria-label="Снять выделение">×</button></div><div id="noteList"></div></section>
 <aside id="noteRight"><div id="reader"></div>
 <div id="composer" hidden>
