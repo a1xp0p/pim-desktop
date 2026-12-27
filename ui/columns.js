@@ -35,9 +35,11 @@ function setupColumns(refresh, warn){
   }catch{warn('Не удалось сохранить настройки колонок на этом устройстве')}
  }
  function size(){
-  table.style.width=visible.reduce((sum,c)=>sum+c.width,0)+'px';
+  // Ширины служат весами: не теряем выбранные пропорции при перемещении границ.
+  const total=visible.reduce((sum,c)=>sum+c.width,0);
+  table.style.width='100%';
   visible.forEach((c,i)=>{
-   el('widths').children[i].style.width=c.width+'px';
+   el('widths').children[i].style.width=(100*c.width/total)+'%';
    header.children[i].querySelector('.grip').setAttribute('aria-valuenow',c.width);
   });
  }
@@ -180,7 +182,7 @@ function setupColumns(refresh, warn){
   check(header.children.length===8&&header.firstElementChild.dataset.col==='name','column order and visibility');
   const grip=header.querySelector('.grip');
   grip.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
-  check(visible[0].width===256&&header.firstElementChild.offsetWidth===256,'resize column');
+  check(visible[0].width===256&&Math.abs(table.offsetWidth-el('items').clientWidth)<3,'resize column');
   grip.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
   check(el('rows').querySelector('td').dataset.col==='name','cells follow header');
  }

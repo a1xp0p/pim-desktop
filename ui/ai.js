@@ -3,10 +3,12 @@ function aiWorkspace(){
  const panel=$('aiPanel'),modal=$('aiModal'),layout=panelLayout($('aiWorkspace'),$('aiLeft'),$('aiFold'));
  const labels={task:'Задача',note:'Заметка',file:'Файл',mail:'Письмо'};
  const presets={
-  'Responses':'https://api.openai.com/v1/responses','Chat Completions':'https://api.openai.com/v1/chat/completions',
-  DeepSeek:'https://api.deepseek.com/v1/chat/completions','Ollama':'http://127.0.0.1:11434/v1/chat/completions','LM Studio':'http://127.0.0.1:1234/v1/chat/completions'};
+  'OpenAI':'https://api.openai.com/v1/responses','Chat Completions':'https://api.openai.com/v1/chat/completions',
+  DeepSeek:'https://api.deepseek.com/chat/completions','Ollama':'http://127.0.0.1:11434/v1/chat/completions','LM Studio':'http://127.0.0.1:1234/v1/chat/completions'};
+ // Идентификаторы доступны для правки: локальное имя зависит от загруженной модели.
+ const suggested={OpenAI:'gpt-6.3-astra',DeepSeek:'deepseek-flash','LM Studio':'local-model'};
  const uid=()=>crypto.randomUUID();
- let db,tools,chat,items=[],scope=[],pending=null,busy=false,writing=Promise.resolve(),failed=false;
+ let inline=null,db,tools,chat,items=[],scope=[],pending=null,busy=false,writing=Promise.resolve(),failed=false;
  const active=()=>db.models.find(m=>m.id===chat.model);
  const toolName=k=>tools.find(t=>t.name===k)?.description||k;
  const entry=id=>items.find(x=>x.id===id);
@@ -42,16 +44,18 @@ function aiWorkspace(){
   };
   modal.oncancel=e=>{if(form.inert)e.preventDefault()};
   modal.onclose=()=>{if(!modal.open)modal.replaceChildren()};
-  if(!modal.open)modal.showModal();return form;
+  if(inline){inline.append(modal);if(!modal.open)modal.show()}
+  else if(!modal.open)modal.showModal();return form;
  }
  const modelOptions=id=>db.models.map(m=>`<option value="${m.id}" ${m.id===id?'selected':''}>${esc(m.name)} · ${esc(m.model)}</option>`).join('');
  function settings(id){
   const m=db.models.find(x=>x.id===id);
   const form=popup('Настройки ИИ',`<label>Профиль<select id="aiChoose"><option value="">＋ Новый профиль</option>${modelOptions(id)}</select></label>
-   <label>Название<input name="label" required maxlength="70" value="${esc(m?.name||'')}"></label>
-   <label>Сервер<select id="aiPreset"><option value="">Свой адрес</option>${Object.keys(presets).map(n=>`<option ${presets[n]===(m?.url||presets.Responses)?'selected':''}>${n}</option>`).join('')}</select></label>
-   <label>Полный адрес API<input required type="url" name="url" value="${esc(m?.url||presets.Responses)}"></label>
-   <label>Идентификатор модели<input required name="model" placeholder="Имя модели у провайдера" value="${esc(m?.model||'')}"></label>
+   <label>Название<input name="label" required maxlength="70" value="${esc(m?.name||'OpenAI')}"></label>
+   <div class="buttons" id="providerTabs">${Object.keys(suggested).map(k=>`<button type="button" class="${(m?.url||presets.OpenAI)===presets[k]?'active':''}" data-preset="${k}">${k}</button>`).join('')}</div>
+   <label>Сервер<select id="aiPreset"><option value="">Свой адрес</option>${Object.keys(presets).map(n=>`<option ${presets[n]===(m?.url||presets.OpenAI)?'selected':''}>${n}</option>`).join('')}</select></label>
+   <label>Полный адрес API<input required type="url" name="url" value="${esc(m?.url||presets.OpenAI)}"></label>
+   <label>Идентификатор модели<input required name="model" placeholder="Имя модели у провайдера" value="${esc(m?.model||suggested.OpenAI)}"></label>
    <label>Ключ API ${m?.hasKey?'· сохранён, оставьте пустым для сохранения':''}<input name="secret" type="password" autocomplete="new-password"></label>
    <small>Ключ хранится в Windows. Для локальной модели запустите сервер и загрузите модель.</small>
    ${m?'<button type="button" class="outline" id="aiTest">Проверить сохранённое подключение</button><small>Проверка отправит только тестовую фразу без материалов PIM.</small><button id="aiForget" type="button">Забыть ключ</button><button type="button" id="aiRemoveProfile">Удалить профиль</button>':''}`,
@@ -68,7 +72,14 @@ function aiWorkspace(){
     await save();render();info('Профиль сохранён');
    });
   $('aiChoose').onchange=e=>settings(e.target.value);
-  $('aiPreset').onchange=e=>{if(e.target.value){form.elements.url.value=presets[e.target.value];if(!form.elements.label.value)form.elements.label.value=e.target.value}};
+  $('aiPreset').onchange=e=>{
+   const name=e.target.value;if(!name)return;
+   form.elements.url.value=presets[name];form.elements.label.value=name;
+   form.elements.model.value=suggested[name]||'';
+   form.elements.secret.value='';
+   for(const b of $('providerTabs').children)b.classList.toggle('active',b.dataset.preset===name)
+  };
+  $('providerTabs').onclick=e=>{if(e.target.dataset.preset){$('aiPreset').value=e.target.dataset.preset;$('aiPreset').dispatchEvent(new Event('change'))}};
   if(m){
    $('aiTest').onclick=run(async()=>{
     if(busy)return;
@@ -109,7 +120,7 @@ function aiWorkspace(){
   $('aiCurrent').disabled=!entry(currentId());
   materialList();
  }
- const currentId=()=>agenda.active()?agenda.mailActive()?agenda.mail.currentId():null:notes.active()?notes.currentId():selected?.id;
+ const currentId=()=>desk.active()?null:agenda.active()?agenda.mailActive()?agenda.mail.currentId():null:notes.active()?notes.currentId():selected?.id;
  function collect(){
   items=tasks.filter(t=>!t.trash).map(t=>({id:t.id,kind:'task',title:t.name,revision:t.revision,text:[states[t.state],catName(t.cat),personName(t.assignee),'Срок: '+t.due,t.description,t.wait,t.result].join('\n')}));
   items.push(...notes.materials(),...agenda.mail.materials());scope=scope.filter(entry);
@@ -147,17 +158,30 @@ function aiWorkspace(){
   chat=c||blank();scope=[];$('aiInput').value='';$('aiSearch').value='';info('');render();
   if(chat.messages.length)info('Материалы выбираются заново. Предыдущие ответы остаются в истории.');
  }
- async function open(where){
-  if(!ready||notes.busy()||!await flush()||!await notes.finish()||!await agenda.finish())return;
-  $('settingsMenu').hidePopover();
+ async function init(){
   if(!db){
    tools=await invoke('ai_tools');db=await invoke('ai_load')||{models:[],chats:[],rules:'',allowed:['search','read'],last:''};
-   chat=blank();
+   chat=blank()
   }
+ }
+ function detach(){
+  if(inline){modal.close();document.body.append(modal);inline=null}
+ }
+ async function configure(key,host){
+  detach();await init();if(desk.active()!=='settings')return;
+  inline=host;
+  const again=document.createElement('button');again.textContent=key==='tools'?'Изменить инструменты':'Настроить профиль';
+  again.onclick=()=>key==='tools'?permissions():settings(chat.model);host.append(again);again.click();
+ }
+ function hide(){detach();panel.hidden=true;document.body.classList.remove('aiShown');scope=[];$('aiNav').classList.remove('active')}
+ async function open(where){
+  if(!panel.hidden)return close();
+  if(!ready||desk.busy()||notes.busy()||!await flush()||!await notes.finish()||!await agenda.finish())return;
+  detach();await init();
   scope=[];collect();
   $('aiKind').value=entry(currentId())?.kind||'task';
   $('aiCategory').innerHTML=catOptions($('aiCategory').value);
-  panel.showModal();layout();render();
+  document.body.classList.add('aiShown');panel.hidden=false;$('aiNav').classList.add('active');layout();render();
   if(where==='setup')settings(chat.model);
   if(where==='tools')permissions();
  }
@@ -220,10 +244,10 @@ function aiWorkspace(){
   }finally{$('aiStop').hidden=true;busy=false;$('aiWorkspace').inert=false;if(!pending)$('aiInput').focus()}
  }
  async function close(){
-  if(await finish()){panel.close();scope=[]}
+  if(await finish()){hide()}
  }
- const launch=where=>()=>open(where).catch(e=>{if(panel.open)fail(e);else status(String(e),true)});
- $('aiNav').onclick=launch();$('aiSetup').onclick=launch('setup');$('aiTools').onclick=launch('tools');
+ const launch=where=>()=>open(where).catch(e=>{if(!panel.hidden)fail(e);else status(String(e),true)});
+ $('aiNav').onclick=launch();
  $('aiPermissions').onclick=$('aiCatalog').onclick=permissions;
  $('aiEdit').onclick=$('aiProfiles').onclick=()=>settings(chat.model);
  $('aiNew').onclick=()=>reset();
@@ -249,7 +273,7 @@ function aiWorkspace(){
   const d=b.dataset;
   if('setup' in d)return settings();
   if(d.prompt){$('aiInput').value=d.prompt;$('aiInput').focus()}
-  if(d.open){await close();if(panel.open)return;
+  if(d.open){await close();if(!panel.hidden)return;
    if(d.type==='task')return agenda.task(d.open);
    if(d.type==='note')return notes.open(d.open);
    return agenda.open('mail',d.open);
@@ -260,12 +284,13 @@ function aiWorkspace(){
  panel.oncancel=e=>{e.preventDefault();run(close)()};
  $('aiClose').onclick=run(close);
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));
- return {finish,async test(){
-  await open();if(!panel.open||tools.length!==8)throw Error('ai tools');
+ return {active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
+  await open();if(panel.hidden||tools.length!==8)throw Error('ai tools');
   const first=items.find(d=>d.kind==='task');add(first.id);
   const req=await request();if(req.scope.length!==1||req.scope[0].id!==first.id)throw Error('ai scope');
   settings();if(!$('aiPreset'))throw Error('ai setup');
   const f=modal.firstChild;
+  if(f.elements.url.value!==presets.OpenAI||!f.elements.url.checkValidity())throw Error('OpenAI address');
   $('aiPreset').value='Ollama';$('aiPreset').onchange({target:$('aiPreset')});
   if(!f.elements.label.value||!f.elements.url.value.includes('11434'))throw Error('ai preset');
   f.elements.model.value='example';modal.close();

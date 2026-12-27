@@ -1,0 +1,248 @@
+'use strict';
+// Один справочник контактов для поручений, встреч, почты и переписки.
+// В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
+function desktopWorkspace(){
+ const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
+ const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',ai:'Настройки ИИ',tools:'Инструменты ИИ'};
+ const prefs={first:8,last:19,period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
+ let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
+ const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
+ const save=()=>agendaSave('preferences',prefs);
+ const agendaSave=(area,data)=>invoke('agenda_save',{area,data});
+ const routes=p=>prefs.channels.filter(c=>p?.routes?.[c.id]);
+ const byId=id=>people.find(p=>p.id===id);
+ const options=(xs,value)=>xs.map(c=>`<option value="${c.id}" ${value===c.id?'selected':''}>${esc(c.name)}</option>`).join('');
+ const checkList=(name,ids=[])=>people.map(p=>`<label class="personCheck"><input type="checkbox" name="${name}" value="${p.id}" ${ids.includes(p.id)?'checked':''}>${esc(p.name)}</label>`).join('');
+ function folders(root,chosen,collapsed){
+  const node=c=>{
+   const children=cats.filter(k=>k.parent===c.id);
+   const closed=collapsed.has(c.id);
+   return `<div class="folderRow ${!c.parent?'rootCat':''} ${chosen===c.id?'active':''}" style="padding-left:${c.depth*14}px">${children.length?`<button class="twisty" data-toggle="${c.id}">${closed?'›':'⌄'}</button>`:'<i></i>'}<button data-dir="${c.id}"><b>${esc(c.name)}</b></button><button class="catEdit" data-editcat="${c.id}" title="Изменить">✎</button></div>`+(closed?'':children.map(x=>node(tree.find(t=>t.id===x.id))).join(''));
+  };
+  root.innerHTML=`<button data-dir="" class="${chosen?'':'active'}">Все категории</button>`+tree.filter(c=>!c.parent).map(node).join('');
+  root.onclick=run(async e=>{
+   const d=e.target.closest('button')?.dataset;if(!d||!await flush())return;
+   if(d.toggle){if(collapsed.has(d.toggle))collapsed.delete(d.toggle);else collapsed.add(d.toggle);return folders(root,chosen,collapsed)}
+   if(d.editcat)return editCat(d.editcat,root);
+   if(root.id==='settingCats')return editCat(d.dir,root);
+   $('categoryFilter').value=d.dir;$('query').value='';list();
+  });
+ }
+ const folded=new Set();
+ function taskTree(){folders($('taskTree'),$('categoryFilter').value,folded)}
+ async function editCat(id,root){
+  if(!await flush()||!await notes.finish())return;
+  root=root||($('dataView').hidden?$('taskTree'):$('noteTree'));
+  const c=cats.find(x=>x.id===id),row=root.querySelector('[data-dir="'+id+'"]')?.closest('.folderRow')||root;
+  document.querySelector('.catInline')?.remove();
+  const form=document.createElement('form');form.className='catInline';
+  form.innerHTML=`<input required maxlength="80" placeholder="Категория" value="${esc(c?.name||'')}"><select ${c===cats[0]?'disabled':''}><option value="">Верхний уровень</option>${catOptions(c?.parent||(!c?$('categoryFilter').value:''),id)}</select><div class="buttons"><button class="primary">Сохранить</button><button type="button" data-cancel>×</button></div>${c?'<button type="button" data-child>＋ Подкатегория</button>':''}${c&&c!==cats[0]?'<button type="button" data-remove>Удалить</button>':''}<small class="late"></small>`;
+  // Клики по кнопкам формы не должны выбирать строку дерева и уничтожать ввод.
+  form.onclick=e=>e.stopPropagation();
+  if(row===root)root.prepend(form);else row.after(form);
+  form.querySelector('input').select();form.querySelector('[data-cancel]').onclick=()=>form.remove();
+  async function submit(remove){
+   const name=form.querySelector('input').value.trim(),parent=form.querySelector('select').value||null;
+   try{form.inert=true;cats=await invoke('category',{id:id||null,name,parent,remove});tree=ordered();redrawFilters();list();await notes.refresh();form.remove();if(root.id==='settingCats')folders(root,'',new Set());status('Категории сохранены')}
+   catch(e){form.lastChild.textContent=String(e);if(remove)throw e}finally{form.inert=false}
+  }
+  form.onsubmit=e=>{e.preventDefault();submit(false)};
+  if(c)form.querySelector('[data-child]').onclick=async()=>{await editCat('',root);root.querySelector('.catInline select').value=id};
+  if(form.querySelector('[data-remove]'))form.querySelector('[data-remove]').onclick=()=>agenda.modal('Удалить категорию?',esc(c.name),()=>submit(true),'Удалить');
+ }
+ // Диалог доступен из нескольких разделов. Ранее назначенные задачи сохраняют UUID.
+ async function contact(id,seed={},done){
+  if(!await flush()||!await agenda.finish())return;
+  const p=byId(id)||seed;
+  agenda.modal(id?'Изменить контакт':'Добавить контакт',`<label>Имя<input name="title" value="${esc(p.name||'')}" required maxlength="80" ${id===people[0].id?'readonly':''}></label>${prefs.channels.map(c=>`<label>${esc(c.name)}<input name="${c.id}" value="${esc(p.routes?.[c.id]||'')}" type="${c.id==='email'?'email':'text'}"></label>`).join('')}<label>Предпочтительный канал<select name="preferred"><option value="">Первый доступный</option>${options(prefs.channels,p.routes?.preferred)}</select></label>`,async v=>{
+   const {title,...routes}=v;
+   if(routes.preferred&&!routes[routes.preferred]?.trim())throw Error('Заполните адрес предпочтительного канала');
+   people=await invoke('person',{id:id||null,name:title.trim(),remove:false,routes});
+   who=people.find(p=>p.name===title.trim()).id;channel='';redrawFilters();list();
+   if(section==='talk')renderTalk();if(done)done();
+  });
+ }
+ function removeContact(id,done){
+  if(!id||id===people[0].id)return;
+  agenda.modal('Удалить контакт?',esc(personName(id)),async()=>{
+   people=await invoke('person',{id,name:'',remove:true});who='';redrawFilters();list();if(section==='talk')renderTalk();if(done)done()
+  },'Удалить');
+ }
+ function channels(c){
+  agenda.modal('Канал связи',`<label>Название<input name="name" required value="${esc(c?.name||'')}"></label><label>Способ доставки<select name="method"><option value="queue">Очередь интеграции</option><option value="email" ${c?.method==='email'?'selected':''}>E-Mail через SMTP</option></select></label>`,async v=>{
+   if(!v.name.trim()||prefs.channels.some(x=>x!==c&&x.name.toLowerCase()===v.name.trim().toLowerCase()))throw Error('Введите уникальное название');
+   if(c)Object.assign(c,v);else prefs.channels.push({...v,id:crypto.randomUUID()});
+   await save();settings('talk')
+  });
+ }
+ function settings(key){
+  assistant.detach();page=key;body.innerHTML='';right.innerHTML='';body.onclick=right.onclick=null;
+  left.innerHTML='<h2>Настройки</h2>'+Object.entries(pages).map(([k,label])=>`<button data-page="${k}" class="${k===key?'active':''} ${k==='tools'?'nested':''}">${k==='ai'?'⌄ ':''}${label}</button>`).join('');
+  left.onclick=e=>{const b=e.target.closest('[data-page]');if(!b)return;
+   if(b.dataset.page==='ai'&&page==='ai'){const sub=left.querySelector('.nested');sub.hidden=!sub.hidden;b.textContent=(sub.hidden?'› ':'⌄ ')+pages.ai;return}
+   settings(b.dataset.page)
+  };
+  $('hubTitle').textContent=pages[key];
+  right.innerHTML='<div class="cap">Настройки</div><h2>'+pages[key]+'</h2>';
+  if(key==='ai'||key==='tools'){
+   right.innerHTML+='<p>Профили моделей и правила помощника сохраняются на этом компьютере. Ключи находятся в диспетчере учётных данных Windows.</p>';
+   return run(assistant.configure)(key,body);
+  }
+  if(key==='tasks'||key==='data'){
+   const data=key==='data';
+   body.innerHTML=`<button class="outline" id="setOption">${data?'Хранение файлов':'Настроить столбцы таблицы'}</button><h3>Общие категории</h3><div id="settingCats"></div><button id="setCat">＋ Категория</button>`;
+   $('setOption').onclick=()=>$(data?'storageSettings':'configure').click();
+   folders($('settingCats'),'',new Set());
+   $('setCat').onclick=()=>editCat('',$('settingCats'));
+   right.innerHTML+='<p>Нажмите карандаш, чтобы переименовать папку, сменить родителя или добавить подкатегорию. Поддерживается до пяти уровней.</p>';
+  }
+  if(key==='calendar'||key==='mail'){
+   const calendar=key==='calendar';
+   body.innerHTML=`<form id="timing">${calendar?`<label>Начало дня, час<input name="first" type="number" required min="0" max="23" value="${prefs.first}"></label><label>Конец дня, час<input name="last" type="number" required min="1" max="24" value="${prefs.last}"></label>`:`<label>Периодичность получения почты, минут<input name="period" type="number" required min="0" max="1440" value="${prefs.period}"></label>`}<button class="primary">Сохранить</button></form>`;
+   right.innerHTML+=calendar?'<p>В режиме «День» видны часы до указанного конца дня. Например, при 8–19 последняя строка начинается в 18 часов.</p>':'<p>0 отключает автоматическую проверку. Период действует для всех подключённых ящиков.</p><button id="toMail">Перейти в почту →</button>';
+   if(!calendar)$('toMail').onclick=()=>agenda.open('mail');
+   $('timing').onsubmit=e=>{e.preventDefault();run(async()=>{
+    const v=Object.fromEntries(new FormData(e.target));if(calendar&&+v.first>=+v.last)throw Error('Конец дня должен быть позже начала');
+    for(const [k,n] of Object.entries(v))prefs[k]=+n;
+    await save();agenda.mail.schedule();status('Настройки сохранены')
+   })()};
+  }
+  if(key==='talk'){
+   right.innerHTML+='<p>Для E-Mail выберите настроенный ящик при отправке. Другие каналы сохраняют исходящие сообщения локально до подключения адаптера.</p>';
+   body.innerHTML='<h3>Каналы связи</h3>'+prefs.channels.map(c=>`<div class="buttons"><button data-channel="${c.id}">${esc(c.name)} · ${c.method==='email'?'SMTP':'Очередь'}</button>${c.id!=='email'?`<button data-remove="${c.id}">Удалить</button>`:''}</div>`).join('')+'<button data-channel="">＋ Канал</button>';
+   body.onclick=run(async e=>{
+    const d=e.target.closest('button')?.dataset;if(!d)return;
+    if(d.remove){if(people.some(p=>p.routes?.[d.remove])||talk.messages.some(m=>m.channel===d.remove))throw Error('Канал используется');prefs.channels=prefs.channels.filter(c=>c.id!==d.remove);await save();settings(key)}
+    else channels(prefs.channels.find(c=>c.id===d.channel));
+   })
+  }
+ }
+ function thread(p){
+  const addresses=prefs.channels.filter(c=>c.method==='email').map(c=>p.routes[c.id]?.toLowerCase()).filter(Boolean);
+  return [...talk.messages.filter(m=>m.contact===p.id),...agenda.mail.correspondence(addresses)].sort((a,b)=>a.at-b.at)
+ }
+ function renderTalk(){
+  left.innerHTML=`<input id="findContact" type="search" placeholder="Поиск контактов" value="${esc(search)}"><div class="buttons"><button data-person="new">＋ Добавить</button><button data-person="edit">Изменить</button><button data-person="remove">Удалить</button></div><select id="channelFilter"><option value="">Все каналы</option>${options(prefs.channels,filter)}</select><div id="roster"></div>`;
+  $('channelFilter').onchange=e=>{filter=e.target.value;roster()};
+  $('findContact').oninput=e=>{search=e.target.value;roster()};
+  left.onclick=run(async e=>{
+   const d=e.target.closest('button')?.dataset;if(!d)return;
+   if(d.person==='new')return contact();
+   if(!who)return;
+   if(d.person==='edit')return contact(who);
+   if(d.person==='remove')return removeContact(who);
+   if(d.who){who=d.who;channel='';await agenda.mail.mark(thread(byId(who)));roster()}
+  });
+  roster()
+ }
+ const drafts=new Map();
+ function roster(){
+  const rows=people.filter(p=>(!filter||p.routes[filter])&&[p.name,...Object.values(p.routes)].join(' ').toLowerCase().includes(search.toLowerCase()));
+  if(!rows.some(p=>p.id===who))who=rows.find(p=>p!==people[0])?.id||rows[0]?.id||'';
+  $('roster').innerHTML=rows.map(p=>{const n=thread(p).filter(m=>m.unread).length;return `<button data-who="${p.id}" class="${who===p.id?'active':''} ${n?'unread':''}">${esc(p.name)}<span>${n||''}</span></button>`}).join('');
+  body.onclick=right.onclick=null;
+  const p=byId(who);$('hubTitle').textContent=p?.name||'Сообщения';
+  if(!p){body.innerHTML='<p>Нет подходящих контактов</p>';right.innerHTML='';return}
+  channel=filter||routes(p).find(c=>c.id===channel)?.id||routes(p).find(c=>c.id===p.routes.preferred)?.id||routes(p)[0]?.id||'';
+  const draft=drafts.get(who)||{text:'',parts:[]};drafts.set(who,draft);
+  right.innerHTML=`<div class="cap">Контакт</div><h2>${esc(p.name)}</h2>${routes(p).map(c=>`<p>${esc(c.name)}<br><b>${esc(p.routes[c.id])}</b></p>`).join('')||'Добавьте способ связи в карточку контакта.'}<button id="editPeer">Изменить контакт</button>`;
+  $('editPeer').onclick=run(()=>contact(p.id));
+  const history=thread(p);
+  body.innerHTML=`<div id="messages">${history.map((m,i)=>`<article class="${m.incoming?'incoming':'outgoing'} ${m.unread?'unread':''}"><small>${stamp(m.at)} · ${esc(m.label||prefs.channels.find(c=>c.id===m.channel)?.name||'')} ${m.unread?'· Не прочитано':''}</small><div>${esc(m.body)}</div>${m.parts.map((f,j)=>`<button data-file="${i},${j}">↓ ${esc(f.name)}</button>`).join('')}${m.mail?`<button data-open="${m.mail}">Открыть письмо →</button>`:''}${m.queued?'<small>В очереди · адаптер не подключён</small>':''}</article>`).join('')||'<p class="sub">Начните переписку с контактом</p>'}</div>
+  <div class="buttons"><select id="route">${options(routes(p),channel)}</select><select id="fromBox" aria-label="Ящик отправителя">${agenda.mail.boxOptions()}</select></div>
+  <textarea rows="3" id="talkText" placeholder="Сообщение">${esc(draft.text)}</textarea>
+  <div class="buttons" id="attachList">${draft.parts.map((f,i)=>`<button data-detach="${i}">× ${esc(f.name)}</button>`).join('')}</div>
+  <div class="buttons"><input id="talkFiles" type="file" multiple hidden><button id="attachTalk">＋ Файл</button><button class="primary" id="sendTalk" ${channel?'':'disabled'}>Отправить</button></div>`;
+  $('messages').scrollTop=$('messages').scrollHeight;
+  const from=$('fromBox');
+  if(Array.from(from.options).some(o=>o.value===draft.sender))from.value=draft.sender;
+  from.onchange=()=>draft.sender=from.value;
+  const sync=()=>$('fromBox').hidden=prefs.channels.find(c=>c.id===channel)?.method!=='email';
+  $('route').onchange=e=>{channel=e.target.value;sync()};sync();
+  $('talkText').oninput=e=>draft.text=e.target.value;
+  $('attachTalk').onclick=()=>$('talkFiles').click();
+  $('talkFiles').onchange=run(async e=>{
+   for(const f of e.target.files){
+    if(f.size+draft.parts.reduce((n,x)=>n+x.size,0)>25*1024*1024)throw Error('Вложения до 25 МБ');
+    const id=await invoke('mail_part',new Uint8Array(await f.arrayBuffer()));draft.parts.push({id,name:f.name,size:f.size});
+   }
+   if(section==='talk')roster()
+  });
+  body.onclick=run(async e=>{
+   const d=e.target.closest('button')?.dataset;if(!d)return;
+   if(d.file){const [i,j]=d.file.split(',');return agenda.mail.download(history[i].parts[j])}
+   if(d.open)return agenda.open('mail',d.open);
+   if(d.detach!==undefined){draft.parts.splice(+d.detach,1);roster()}
+  });
+  $('sendTalk').onclick=run(async()=>{
+   if(readOnly||!channel||!draft.text.trim()&&!draft.parts.length)return;
+   const route=prefs.channels.find(c=>c.id===channel);
+   const msg={id:crypto.randomUUID(),contact:p.id,channel,address:p.routes[channel],at:Math.floor(Date.now()/1000),body:draft.text,parts:draft.parts,queued:true};
+   readOnly=hub.inert=true;
+   try{
+    // Только явная отправка через настроенный адаптер. Очередь не выдаём за доставку.
+    if(route.method==='email'&&testingMode)throw Error('SMTP отключён для самопроверки');
+    if(route.method==='email')await agenda.mail.deliver(msg,$('fromBox').value);
+    else {const next={messages:[...talk.messages,msg]};await agendaSave('talk',next);talk=next}
+    drafts.delete(p.id);roster();status(route.method==='email'?'Принято сервером SMTP':'Сообщение сохранено локально в очереди')
+   }finally{readOnly=hub.inert=false}
+  })
+ }
+ async function leave(){
+  if(readOnly||!await assistant.finish())return false;
+  assistant.hide();hub.hidden=true;section='';$('settings').classList.remove('active');$('talkNav').classList.remove('active');return true
+ }
+ async function open(key){
+  if(!ready||!await flush()||!await notes.finish()||!await leave()||!await agenda.leave())return;
+  $('query').value='';$('dataView').hidden=$('tasksView').hidden=$('bin').hidden=true;hub.hidden=false;section=key;
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.id===(key==='talk'?'talkNav':'settings')));
+  hub.dataset.section=key;layout.use(key);status(key==='talk'?'Переписка':'Настройки PIM');
+  if(key==='talk')renderTalk();else settings(page)
+ }
+ $('settings').onclick=run(()=>open('settings'));$('talkNav').onclick=run(()=>open('talk'));
+ $('addCategory').onclick=run(()=>editCat(''));
+ async function test(){
+  await open('settings');
+  await editCat(cats[0].id,$('settingCats'));
+  const inline=$('settingCats').querySelector('.catInline');
+  if(!inline||!inline.querySelector('input').value)throw Error('inline categories');
+  inline.querySelector('[data-cancel]').click();if($('settingCats').querySelector('.catInline'))throw Error('cancel category');
+  settings('calendar');if(!$('timing'))throw Error('settings');
+  settings('ai');for(let i=0;i<50&&!$('providerTabs');i++)await new Promise(ok=>setTimeout(ok,20));
+  if(!$('providerTabs')||!body.contains($('aiModal')))throw Error('AI settings tree');
+  $('providerTabs').querySelector('[data-preset="LM Studio"]').click();
+  if(!$('aiModal').firstChild.elements.url.value.includes('127.0.0.1:1234'))throw Error('LM Studio URL');
+  $('providerTabs').querySelector('[data-preset=DeepSeek]').click();
+  if($('aiModal').firstChild.elements.model.value!=='deepseek-flash')throw Error('model preset');
+  await open('talk');
+  const p=people.at(-1);await contact(p.id);
+  const form=$('agendaDialog').querySelector('form');form.elements.telegram.value='demo';form.elements.preferred.value='telegram';form.requestSubmit();
+  for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
+  if($('route').value!=='telegram'||who!==p.id)throw Error('route');
+  $('talkText').value='Проверка очереди';$('talkText').dispatchEvent(new Event('input'));
+  await $('sendTalk').onclick();
+  if(!talk.messages.at(-1)?.queued||!$('messages').innerText.includes('Проверка очереди'))throw Error('local delivery');
+  await notes.switchTo(false)
+ }
+ function refreshMessages(){
+  if(!who||!$('talkText'))return roster();
+  const field=$('talkText'),focused=document.activeElement===field,start=field.selectionStart,end=field.selectionEnd;
+  roster();if(focused&&$('talkText')){$('talkText').focus();$('talkText').setSelectionRange(start,end)}
+ }
+ return {test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly,
+ async init(){
+  Object.assign(prefs,await invoke('agenda_load',{area:'preferences'}));
+  talk=await invoke('agenda_load',{area:'talk'})||talk;
+ },
+ async migrate(contacts){
+  for(const old of contacts){
+   if(people.some(p=>p.routes.email?.toLowerCase()===old.email.toLowerCase()))continue;
+   let name=(old.name||old.email).slice(0,80);
+   if(people.some(p=>p.name.toLowerCase()===name.toLowerCase()))name=old.email.slice(0,80);
+   const base=name.slice(0,70);let suffix=1;
+   while(people.some(p=>p.name.toLowerCase()===name.toLowerCase()))name=base+' '+(++suffix);
+   people=await invoke('person',{id:null,name:name.slice(0,80),remove:false,routes:{email:old.email}});
+  }
+  redrawFilters()
+ }};
+}

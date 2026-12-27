@@ -24,13 +24,13 @@ pub fn alarm_attention(window: tauri::WebviewWindow) {
 
 // Проверка нужна только при удалении. Содержимое писем не загружаем в основной профиль задач.
 pub(super) fn check_category(p: &mut Profile, key: Uuid) -> Result<()> {
-    for area in ["calendar", "mail"] {
+    for area in ["calendar", "mail", "services"] {
         let path = area_path(p, area)?;
         if !path.try_exists().map_err(io)? {
             continue;
         }
         let data: Value = read(&path, &mut p.recovered)?;
-        let rows = if area == "calendar" {
+        let rows = if area != "mail" {
             &data
         } else {
             &data["rules"]
@@ -47,7 +47,10 @@ pub(super) fn check_category(p: &mut Profile, key: Uuid) -> Result<()> {
 
 // Один файл на раздел. Запись проходит через общую блокировку профиля и резервное копирование.
 fn area_path(p: &Profile, area: &str) -> Result<PathBuf> {
-    if !matches!(area, "calendar" | "mail") {
+    if !matches!(
+        area,
+        "calendar" | "mail" | "services" | "talk" | "preferences"
+    ) {
         return Err("Неизвестный раздел".into());
     }
     Ok(p.path.join(format!("{area}.json")))
@@ -191,14 +194,14 @@ fn parse(dir: &Path, key: String, raw: &[u8]) -> Result<Value> {
         let bytes = item.contents();
         let id = store_part(dir, bytes)?;
         parts.push(
-            json!({"id":id,"name":item.attachment_name().unwrap_or("Вложение"),"size":bytes.len()}),
+            json!({"id":id,"cid":item.content_id(),"name":item.attachment_name().unwrap_or("Вложение"),"size":bytes.len()}),
         );
     }
     // HTML переводится в обычный текст. WebView не загружает пиксели и внешние ресурсы.
     Ok(
         json!({"id":Uuid::new_v4(),"remote":key,"mid":msg.message_id().unwrap_or_default(),"parent":msg.in_reply_to().as_text().unwrap_or_default(),
  "from":sender.and_then(|s|s.address()).unwrap_or_default(),"sender":sender.and_then(|s|s.name()).unwrap_or_default(),
- "subject":msg.subject().unwrap_or_default(),"body":msg.body_text(0).unwrap_or_default(),"at":msg.date().map_or_else(now,|d|d.to_timestamp()),"parts":parts,"folder":"inbox"}),
+ "html":msg.body_html(0).unwrap_or_default(),"subject":msg.subject().unwrap_or_default(),"body":msg.body_text(0).unwrap_or_default(),"at":msg.date().map_or_else(now,|d|d.to_timestamp()),"parts":parts,"folder":"inbox"}),
     )
 }
 type Wire = TlsStream<TcpStream>;
@@ -378,11 +381,15 @@ pub async fn receive_mail(
 }
 #[derive(Deserialize)]
 struct Part {
+    #[serde(default)]
+    inline: bool,
     id: Uuid,
     name: String,
 }
 #[derive(Deserialize)]
 pub struct Letter {
+    #[serde(default)]
+    html: String,
     to: String,
     subject: String,
     body: String,
@@ -417,7 +424,9 @@ fn compose(dir: &Path, a: &Account, m: Letter) -> Result<Message> {
             .parse()
             .map_err(|_| "Проверьте адрес получателя")?)
     }
-    let mut multi = MultiPart::mixed().singlepart(SinglePart::plain(m.body));
+    // Для клиентов без HTML сохраняем текстовую альтернативу. Картинки находятся внутри MIME-письма.
+    let mut related = MultiPart::related().singlepart(SinglePart::html(m.html.clone()));
+    let mut files = vec![];
     let mut total = 0;
     for f in m.parts {
         let path = part(dir, f.id);
@@ -425,10 +434,29 @@ fn compose(dir: &Path, a: &Account, m: Letter) -> Result<Message> {
         if total > LIMIT as u64 {
             return Err("Суммарный размер вложений больше 25 МБ".into());
         }
-        multi = multi.singlepart(Attachment::new(f.name).body(
+        if f.inline && !m.html.is_empty() {
+            related = related.singlepart(Attachment::new_inline(f.id.to_string()).body(
+                fs::read(path).map_err(io)?,
+                ContentType::parse("image/png").unwrap(),
+            ));
+            continue;
+        }
+        files.push(Attachment::new(f.name).body(
             fs::read(path).map_err(io)?,
             ContentType::parse("application/octet-stream").unwrap(),
         ));
+    }
+    let mut multi = if m.html.is_empty() {
+        MultiPart::mixed().singlepart(SinglePart::plain(m.body))
+    } else {
+        MultiPart::mixed().multipart(
+            MultiPart::alternative()
+                .singlepart(SinglePart::plain(m.body))
+                .multipart(related),
+        )
+    };
+    for file in files {
+        multi = multi.singlepart(file)
     }
     builder
         .multipart(multi)
@@ -548,10 +576,12 @@ mod tests {
             &dir,
             &account(),
             Letter {
+                html: String::new(),
                 to: "recipient@example.invalid".into(),
                 subject: "Тема письма".into(),
                 body: "Содержимое".into(),
                 parts: vec![Part {
+                    inline: false,
                     id,
                     name: "Пример.txt".into(),
                 }],
@@ -566,6 +596,29 @@ mod tests {
         assert_eq!(result["parts"][0]["name"], "Пример.txt");
         let saved = Uuid::parse_str(result["parts"][0]["id"].as_str().unwrap()).unwrap();
         assert_eq!(fs::read(part(&dir, saved)).unwrap(), b"pim");
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn html_and_inline_image_roundtrip() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let id = store_part(&dir, b"image").unwrap();
+        let letter = Letter {
+            to: "contact@example.invalid".into(),
+            subject: "Тест".into(),
+            body: "Текст".into(),
+            html: format!("<b>Текст</b><img src=\"cid:{id}\">"),
+            parts: vec![Part {
+                inline: true,
+                id,
+                name: "image.png".into(),
+            }],
+            mid: "id@example.invalid".into(),
+            parent: String::new(),
+        };
+        let raw = compose(&dir, &account(), letter).unwrap().formatted();
+        let message = parse(&dir, "test".into(), &raw).unwrap();
+        assert!(message["html"].as_str().unwrap().contains("<b>Текст</b>"));
+        assert_eq!(message["parts"][0]["cid"], id.to_string());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

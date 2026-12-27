@@ -1,0 +1,84 @@
+/* Общие панели разделов и встроенный помощник */
+header #aiNav{margin:0;padding:0 6px;border:0;gap:6px;color:white;font:26px Georgia}
+header #aiNav:hover,header #aiNav.active{background:#234454}
+header .wand{width:24px;height:26px;color:#edcc92}
+#aiPanel{width:100%;height:calc(100vh - 93px);border-radius:0;position:relative}
+body.aiShown>main,body.aiShown #bin{display:none!important}
+#hubBody #aiModal[open]{display:block;position:static;background:transparent;margin:0;padding:12px 0;width:100%;max-height:none;border:0}
+#hubBody:has(#aiModal[open])>button{display:none}
+#hubBody #aiModal h2{display:none}
+.buttons,.mailActions,.customFolder{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.buttons button,.mailActions button,.customFolder button{width:auto;margin:0;padding:7px 8px;font-size:14px}
+.buttons select{flex:1;min-width:100px}
+.buttons button:disabled,.mailActions button:disabled{opacity:.42}
+#hubLeft,#hubRight{padding:18px 14px;min-width:0;overflow-wrap:anywhere}
+#hubView section{padding:16px}
+#hubTitle{margin:0}
+#hubBody{min-height:0;overflow:auto;flex:1;padding:3px}
+#hubLeft .nested{padding-left:34px}
+#hubLeft input,#hubBody input:not([type=checkbox]),#agendaDialog input:not([type=checkbox]),.catInline input{min-width:0;width:100%;padding:8px;background:white;border:1px solid var(--line);border-radius:6px}
+#hubView[data-section=talk] #hubBody{display:flex;flex-direction:column;gap:9px}
+#hubLeft .buttons{margin:8px 0}
+#roster{margin-top:12px}
+#messages{overflow:auto;flex:1;display:flex;flex-direction:column;gap:12px;padding:8px}
+#messages article{align-self:flex-end;background:#e6f1ee;max-width:85%;border-radius:12px 12px 2px 12px;padding:12px 16px;overflow-wrap:anywhere}
+#messages .incoming{align-self:flex-start;border-radius:12px 12px 12px 2px;background:#f5f2ea}
+#messages article div{white-space:pre-wrap}
+#messages small{display:block;color:var(--dim);margin:3px 0}
+#hubView .unread{font-weight:650;box-shadow:inset 3px 0 #278071}
+#roster .unread span{background:#287b72;color:white;padding:2px 7px;border-radius:10px}
+#agendaDialog .personCheck,.personCheck{display:flex;align-items:center;gap:6px;font-size:14px}
+#agendaDialog .personCheck input,.personCheck input{width:16px;margin:0}
+#agendaDialog fieldset{border:1px solid var(--line);border-radius:8px;margin:8px 0}
+#agendaDialog summary{padding:8px 0;cursor:pointer}
+#hubBody details,.catInline{border:1px solid var(--line);border-radius:9px;padding:10px;margin:8px 0}
+.catInline select{margin:8px 0}
+.folderRow [data-dir]{flex:1;min-width:0;overflow-wrap:anywhere}
+.folderRow.rootCat b{font-weight:700}
+.folderRow .catEdit{padding:4px;width:24px;flex:none;color:var(--dim);opacity:.65}
+.folderRow:hover .catEdit{opacity:1}
+#taskTree>button{margin-bottom:6px}
+#filters{display:flex;flex-wrap:wrap;gap:3px;margin:0 0 12px}
+#filters button{padding:6px 7px;font-size:13px;border:1px solid var(--line);gap:4px}
+#filters span{font-size:11px;color:var(--dim)}
+#filters button.active{border-color:#be985b}
+#items{max-width:100%}
+#items td{overflow-wrap:normal;word-break:normal;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-inline:5px}
+#columns th{overflow:hidden;padding-inline:4px}
+#columns button{max-width:100%}
+#items td .tag{font-size:12px;max-width:100%}
+#detail .taskTabs{margin-bottom:12px}
+#noteCenter .head{flex-wrap:wrap}
+#noteCenter .head button,#kinds button{font-size:13px;padding:7px}
+#kinds{flex-wrap:wrap}
+#agenda .hourGrid{grid-template-columns:42px repeat(var(--days),minmax(0,1fr));width:100%;border:0}
+#agenda .hourGrid>button{padding:4px 1px;display:block;text-align:center;border-radius:0;font-size:12px}
+#agenda .hourGrid>div{min-width:0;overflow-wrap:anywhere}
+#agenda .hourGrid small{font-size:11px}
+#agenda .hourGrid .calTile{overflow:hidden;text-overflow:ellipsis;padding-inline:1px;white-space:normal;overflow-wrap:anywhere}
+#agenda .mailActions{margin:0 0 16px;gap:4px}
+#agenda .mailActions button,#agenda .customFolder button,#agenda #richTools button{font-size:13px;padding:6px 7px}
+#agenda .customFolder{flex-wrap:nowrap}
+.customFolder button:first-child{flex:1;min-width:0}
+.customFolder.over{background:var(--soft);outline:1px solid var(--gold)}
+#agendaLeft:has(.mailActions),#agendaRight:has(.mailActions){padding-top:15px}
+.mailHTML{white-space:normal;overflow-wrap:anywhere;user-select:text;max-width:100%;overflow:auto}
+.mailHTML img{display:block;height:auto;max-width:100%;margin:8px 0}
+.mailHTML pre{white-space:pre-wrap}
+#mailText{background:white;border:1px solid var(--line);border-radius:7px;padding:10px;min-height:250px;white-space:pre-wrap}
+#mailText:empty:before{content:'Текст письма';color:var(--dim)}
+#richTools{margin-bottom:4px}
+#agenda .directoryRow button{max-width:100%}
+@media(max-width:1120px){header #aiNav{font-size:22px}header #aiNav .wand{display:block;width:19px}#agenda .hourGrid>button{font-size:11px}}
+#items td .tag{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;padding-inline:5px}
+#items td[data-col=name]{white-space:normal;overflow-wrap:anywhere}
+#items th,#items td{padding-inline:3px}
+#aiPanel #aiWorkspace{height:100%}
+body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
+#providerTabs{margin:12px 0}
+#providerTabs button{border:1px solid var(--line)}
+#hubBody .catInline{max-width:420px}
+#agendaRight #mailText{line-height:1.55}
+#hubLeft .nested[hidden]{display:none}
+#aiWorkspace .head{margin-bottom:12px}
+#agenda .mailRow small{display:block}

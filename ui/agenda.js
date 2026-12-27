@@ -30,11 +30,12 @@ function agendaWorkspace(){
  }
  async function open(area,id){
   if(!ready||!await flush()||!await notes.finish()||!await finish())return;
+  if(!await desk.leave())return;
   current=area==='calendar'?calendar:mail;
   $('query').value='';$('tasksView').hidden=$('dataView').hidden=$('bin').hidden=true;
   $('agenda').hidden=false;
   document.querySelectorAll('nav button').forEach(el=>el.classList.toggle('active',el.id===area+'Nav'));
-  layout();status('Локальный профиль');current.render(id);
+  layout.use(area);status('Локальный профиль');current.render(id);
  }
  async function task(id){
   if(!await notes.switchTo(false))return;
@@ -62,9 +63,22 @@ function agendaWorkspace(){
    }
   }
  }
- return {task,mail,mailActive:()=>current===mail,open,leave,links,finish,active:()=>!!current,search:()=>current.search(),
+ return {task,mail,modal,calendar,mailActive:()=>current===mail,open,leave,links,finish,active:()=>!!current,search:()=>current.search(),
   key(e){if(e.ctrlKey&&['KeyN','KeyF','KeyS'].includes(e.code)){e.preventDefault();if(e.code==='KeyF')$('query').focus();else if(e.code==='KeyN')run(current.create)();else run(current.commit)()}},
   async init(test){testing=test;for(const [area,page] of [['calendar',calendar],['mail',mail]])page.init(await invoke('agenda_load',{area}))},
-  async test(){await open('calendar');await calendar.test();await open('mail');await mail.test();await notes.switchTo(false)}
+  async test(){
+   // Временные размеры не должны заменить раскладку рабочего профиля.
+   const keys=['calendar','mail'].map(k=>'pim.panels.'+k),before=keys.map(k=>localStorage.getItem(k));
+   try{
+    localStorage.setItem(keys[0],JSON.stringify({left:208,right:310}));
+    localStorage.setItem(keys[1],JSON.stringify({left:238,right:326}));
+    await open('calendar');await calendar.test();
+    if(left.offsetWidth!==208||right.offsetWidth!==310)throw Error('calendar widths');
+    await open('mail');await mail.test();
+    if(left.offsetWidth!==238||right.offsetWidth!==326)throw Error('mail widths');
+    await open('calendar');if(left.offsetWidth!==208||right.offsetWidth!==310)throw Error('separate widths');
+    await notes.switchTo(false)
+   }finally{keys.forEach((k,i)=>before[i]===null?localStorage.removeItem(k):localStorage.setItem(k,before[i]))}
+  }
  };
 }

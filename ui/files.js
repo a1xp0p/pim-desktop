@@ -33,7 +33,6 @@ function fileWorkspace(ui){
  $('folderOnDisk').onclick=()=>folder(null,ui.destination());
  $('openStorage').onclick=()=>folder();
  $('storageSettings').onclick=async()=>{
-  $('settingsMenu').hidePopover();
   if(!ready||busy||!await flush()||!await ui.finish())return;
   await ui.refresh();
   $('rootPath').textContent=storage.root;

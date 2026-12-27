@@ -11,7 +11,13 @@ function mailWorkspace(ui){
  const commit=async()=>{clearTimeout(timer);dirty=false;try{await ui.save('mail',data)}catch(e){dirty=true;throw e}};
  async function finish(){if(dirty)await commit();return !busy}
  const matches=q=>data.messages.filter(m=>[m.subject,m.body,m.sender,m.from,m.to,...m.parts.map(p=>p.name)].join(' ').toLowerCase().includes(q));
- const inBox=m=>m.box===box;
+ const inBox=m=>!box||m.box===box;
+ const owner=m=>data.accounts.find(a=>a.id===m.box);
+ const custom=()=>data.folders.filter(f=>f.box===box);
+ const activeMail=()=>$('mailNav').classList.contains('active')&&!$('agenda').hidden;
+ let pollTimer,polling=false;
+ const imgURLs=[];
+ const release=()=>{for(const u of imgURLs)URL.revokeObjectURL(u);imgURLs.length=0};
  function switchFolder(f,id=''){folder=f;selectedId=id;onlyUnread=false;$('query').value='';render()}
  const field=(title,key,value='',type='text',extra='required')=>`<label>${title}<input type="${type}" name="${key}" value="${esc(value)}" ${extra}></label>`;
  function settings(a){
@@ -37,33 +43,85 @@ function mailWorkspace(ui){
   const f=form.elements;f.protocol.onchange=()=>f.port.value=f.protocol.value==='IMAP'?993:995;
   f.security.onchange=()=>f.outport.value=f.security.value==='TLS'?465:587;
  }
- function contact(c){
-  modal(c?.id?'Изменить контакт':'Новый контакт',field('Имя','name',c?.name)+field('Адрес','email',c?.email,'email'),async v=>{
-   if(c?.id)Object.assign(c,v);else data.contacts.push({...v,id:uuid()});
-   await commit();render();
-  });
- }
+
  function rule(r){
-  modal('Правило для входящих',field('Отправитель содержит','from',r?.from,'text','')+field('Тема содержит','subject',r?.subject,'text','')+`<p>Если совпали все заполненные условия, создать задачу в категории</p><select name="cat">${catOptions(r?.cat)}</select>`,async v=>{
+  if(!account())throw Error('Выберите ящик для настройки правил');
+  modal('Правило для входящих',field('Отправитель содержит','from',r?.from,'text','')+field('Тема содержит','subject',r?.subject,'text','')+`<label>Переместить в<select name="destination"><option value="">Оставить во входящих</option>${custom().map(f=>`<option value="${f.id}" ${r?.destination===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select></label>
+   <label class="personCheck"><input type="checkbox" name="task" ${!r||r.task!==false?'checked':''}>Создать задачу</label><select name="cat">${catOptions(r?.cat)}</select>`,async v=>{
    if(!v.from.trim()&&!v.subject.trim())throw Error('Укажите хотя бы одно условие');
+   v.task=!!v.task;if(!v.task&&!v.destination)throw Error('Выберите действие');
    if(r)Object.assign(r,v);else data.rules.push({...v,id:uuid(),box});
-   await commit();render();
+   await commit();render()
   });
  }
+ function folderForm(f){
+  modal(f?'Переименовать папку':'Новая папка',field('Название','title',f?.name),async v=>{
+   const name=v.title.trim();
+   if(!name||[...Object.values(folders),...custom().filter(x=>x!==f).map(x=>x.name)].some(t=>t.toLowerCase()===name.toLowerCase()))throw Error('Укажите уникальное название');
+   if(f)f.name=name;else data.folders.push({id:uuid(),name,box});
+   await commit();render()
+  })
+ }
+ // Удаление папки возвращает её содержимое во входящие. Не меняем чужие ящики и сервер.
+ function removeFolder(f){
+  modal('Удалить папку «'+f.name+'»?','Письма вернутся во входящие. Сортировка в эту папку будет отключена.',async()=>{
+   data.folders=data.folders.filter(x=>x!==f);
+   for(const m of data.messages.filter(inBox)){
+    if(m.folder===f.id)m.folder=m.origin||'inbox';if(m.previous===f.id)m.previous=m.origin||'inbox';
+   }
+   data.rules=data.rules.filter(r=>r.destination!==f.id||r.task!==false);
+   for(const r of data.rules)if(r.destination===f.id)r.destination='';
+   await commit();switchFolder('inbox')
+  },'Удалить')
+ }
+ async function move(m,target){
+  if(!m||m.box!==box||!custom().some(f=>f.id===target)||['draft','outbox','trash'].includes(m.folder))return;
+  if(folders[m.folder])m.origin=m.folder;
+  m.folder=target;await commit();selectedId='';render()
+ }
+ function removeBox(a){
+  modal('Удалить ящик?',`<p>${esc(a.email)}</p>Будут удалены его локальные письма, черновики, папки, правила и пароль. На сервере письма сохранятся.`,async()=>{
+   if(polling)throw Error('Идёт получение почты. Повторите после завершения.');
+   const next=structuredClone(data);
+   next.accounts=next.accounts.filter(x=>x.id!==a.id);
+   for(const k of ['messages','rules','folders','removed'])next[k]=next[k].filter(x=>x.box!==a.id);
+   await ui.save('mail',next);data=next;box='';switchFolder('inbox');
+   await invoke('mail_secret',{account:a,password:null})
+  },'Удалить ящик')
+ }
+ function clearTrash(){
+  const batch=data.messages.filter(m=>inBox(m)&&m.folder==='trash');
+  modal('Очистить «Удалённые»?',`Локальных писем для удаления: ${batch.length}. Восстановление через интерфейс будет невозможно.`,async()=>{
+   // Помним UID даже после очистки, иначе сервер вернёт удалённые письма при следующем приёме.
+   const next={...data,messages:data.messages.filter(m=>!batch.includes(m)),removed:[...data.removed,...batch.filter(m=>m.remote).map(m=>({box:m.box,remote:m.remote}))]};
+   await ui.save('mail',next);data=next;switchFolder('trash');
+  },'Очистить')
+ }
+ const boxOptions=()=>data.accounts.map(a=>`<option value="${a.id}" ${box===a.id?'selected':''}>${esc(a.email)}</option>`).join('');
  function create(to='',source=null,forward=false){
-  if(!account())return settings();
+  if(!data.accounts.length)return settings();
+  if(source)box=source.box;
+  if(!account()&&data.accounts.length>1)return modal('Выберите отправителя',`<select name="box">${boxOptions()}</select>`,v=>{box=v.box;return create(to)},'Продолжить');
+  if(!account())box=data.accounts[0].id;
   const id=uuid();
   const m={id,box,from:account().email,to,mid:id+'@'+account().email.split('@').pop(),parent:!forward&&source?.mid||'',folder:'draft',read:true,
-   subject:source?(forward?'Fwd: ':'Re: ')+subject(source):'',body:source?'\n\n'+stamp(source.at)+' · '+source.from+'\n'+source.body.split('\n').map(s=>'> '+s).join('\n'):'',parts:forward?[...source.parts]:[],at:now()};
-  data.messages.unshift(m);dirty=true;switchFolder('draft',id);$('mailCompose').elements[to?'body':'to'].focus();return commit();
+   subject:source?(forward?'Fwd: ':'Re: ')+subject(source):'',body:source?'\n\n'+stamp(source.at)+' · '+source.from+'\n'+source.body.split('\n').map(s=>'> '+s).join('\n'):'',parts:forward?source.parts.map(p=>({...p,inline:false})):[],at:now()};
+  data.messages.unshift(m);dirty=true;switchFolder('draft',id);$(to?'mailText':'mailTo').focus();return commit()
  }
- // Метку очереди пишем до SMTP. При обрыве связи не пытаемся автоматически отправить копию.
- async function send(m){
+ // И сообщения из коммуникаций, и письма сохраняем до отправки, чтобы не потерять их при обрыве связи.
+ async function transmit(m){
   if(!m.to.trim())throw Error('Введите адрес получателя');
-  // Повторное отправление подтверждается отдельно в карточке очереди.
-  m.folder='outbox';m.at=now();await commit();switchFolder('outbox',m.id);status('Передача SMTP…');
-  await invoke('send_mail',{account:account(),letter:m});
-  m.folder='sent';await commit();switchFolder('sent',m.id);status('Письмо принято сервером SMTP');
+  m.folder='outbox';m.at=now();await commit();
+  if(activeMail())switchFolder('outbox',m.id);
+  status('Передача SMTP…');await invoke('send_mail',{account:owner(m),letter:m});
+  m.folder='sent';await commit();if(activeMail())switchFolder('sent',m.id);status('Письмо принято сервером SMTP')
+ }
+ async function deliver(msg,box){
+  const a=data.accounts.find(x=>x.id===box);
+  if(!a||!msg.address)throw Error('Проверьте ящик и адрес контакта');
+  const m={id:msg.id,box,to:msg.address,from:a.email,mid:msg.id+'@'+a.email.split('@').pop(),parent:'',subject:'Сообщение',body:msg.body,parts:msg.parts,read:true};
+  data.messages.unshift(m);
+  try{await transmit(m)}catch(e){throw Error(String(e)+' Проверьте «Исходящие» перед повтором.')}
  }
  async function makeTask(m,cat){
   if(m.task)return;
@@ -74,22 +132,40 @@ function mailWorkspace(ui){
  function matchRule(m){
   return data.rules.find(r=>r.box===m.box&&['from','subject'].every(k=>m[k].toLowerCase().includes(r[k].trim().toLowerCase())));
  }
- async function receive(){
-  const a=account();status('Получение писем · '+a.email);
-  const known=data.messages.filter(inBox).map(m=>m.remote).filter(Boolean);
-  const result=await invoke('receive_mail',{account:a,known});
-  const fresh=result.messages.filter(m=>!known.includes(m.remote)).map(m=>({...m,box,to:a.email,read:false}));
-  data.messages.unshift(...fresh);
-  if(fresh.length)await commit();
-  let created=0;
-  for(const m of fresh){
-   const r=matchRule(m);
-   if(r){await makeTask(m,cats.some(c=>c.id===r.cat)?r.cat:cats[0].id);created++}
-  }
-  switchFolder('inbox');
-  status(`Получено ${fresh.length} · Создано задач ${created} · Пропущено по размеру ${result.skipped}`);
+
+ async function receive(auto=false){
+  if(polling)return;
+  polling=true;let received=0,skipped=0;const errors=[];
+  try{
+   for(const a of data.accounts.filter(a=>auto||!box||box===a.id)){
+    try{
+     if(!auto)status('Получение писем · '+a.email);
+     const known=[...data.messages,...data.removed].filter(m=>m.box===a.id&&m.remote).map(m=>m.remote);
+     const result=await invoke('receive_mail',{account:a,known});
+     const fresh=result.messages.filter(m=>!known.includes(m.remote)).map(m=>({...m,box:a.id,to:a.email,read:false}));
+     received+=fresh.length;skipped+=result.skipped;
+     for(const m of fresh){
+      const r=matchRule(m);
+      if(r?.destination&&data.folders.some(f=>f.box===a.id&&f.id===r.destination))m.folder=r.destination;
+     }
+     data.messages.unshift(...fresh);if(fresh.length)await commit();
+     for(const m of fresh){const r=matchRule(m);if(r&&r.task!==false)await makeTask(m,cats.some(c=>c.id===r.cat)?r.cat:cats[0].id)}
+    }catch(e){errors.push(a.email+' · '+String(e))}
+   }
+   if(!auto)switchFolder('inbox');
+   else if(received){
+    if(activeMail()&&active()?.folder!=='draft'&&!busy)render();
+    if(desk.active()==='talk'&&!desk.busy())desk.refreshMessages();
+    if(!$('tasksView').hidden&&ready)list(true);
+   }
+   if(!auto||received||errors.length)status(`Получено ${received} · Пропущено ${skipped} ${errors.join(' · ')}`,!!errors.length);
+  }finally{polling=false}
  }
- // Для сохранения вложения используем обычную проверку имени и конфликтов раздела «Данные».
+ function schedule(){
+  clearInterval(pollTimer);
+  if(ui.testing()||!desk.prefs.period)return;
+  pollTimer=setInterval(()=>{if(!busy&&!polling&&!desk.busy()&&data.accounts.length&&!document.querySelector('dialog[open]'))run(()=>receive(true))()},desk.prefs.period*60000)
+ }
  function download(part){
   modal('Сохранить в «Данные»',field('Имя файла','name',part.name)+`<label>Категория<select name="cat">${catOptions()}</select></label>`,async v=>{
    const bytes=new Uint8Array(await invoke('get_part',{id:part.id}));
@@ -103,91 +179,149 @@ function mailWorkspace(ui){
  function parts(m){
   return m.parts.map((p,i)=>`<button data-${m.folder==='draft'?'remove':'file'}="${i}" class="outline">${m.folder==='draft'?'×':'↓'} ${esc(p.name)} · ${Math.ceil(p.size/1024)} КБ</button>`).join('');
  }
- function detail(m){
-  if(!m){right.innerHTML='<div class="cap">Просмотр</div><h2>Письмо</h2><p class="sub">Выберите письмо в списке или создайте новое.</p>';return}
-  if(m.folder==='draft'){
-   right.innerHTML=`<div class="cap">${esc(account().email)}</div><h2>Новое письмо</h2>
-    <form id="mailCompose">${field('Кому · через запятую','to',m.to,'text','list="addresses"')}
-    <datalist id="addresses">${data.contacts.map(c=>`<option value="${esc(c.email)}">${esc(c.name)}</option>`).join('')}</datalist>
-    ${field('Тема','subject',m.subject,'text','maxlength="500"')}
-    <label>Текст<textarea name="body" rows="10">${esc(m.body)}</textarea></label>
-    </form><div id="mailParts">${parts(m)}</div><input hidden type="file" id="mailFiles" multiple>
-    <button class="outline" data-act="attach">＋ Вложение</button>
-    <button class="primary" data-act="send">Отправить</button><button data-act="save">Сохранить черновик</button><button data-act="trash">Удалить</button>`;
-   $('mailCompose').onsubmit=e=>e.preventDefault();
-   $('mailCompose').oninput=e=>{
-    m[e.target.name]=e.target.value;m.at=now();dirty=true;clearTimeout(timer);list();
-    timer=setTimeout(run(async()=>{await commit();status('Черновик сохранён')}),600);
-   };
-   $('mailFiles').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';operate(async()=>{
-    for(const f of files){
-     if(m.parts.reduce((n,p)=>n+p.size,f.size)>25*1024*1024)throw Error('Общий размер вложений до 25 МБ');
-     const id=await invoke('mail_part',new Uint8Array(await f.arrayBuffer()));
-     m.parts.push({id,name:f.name,size:f.size});await commit();$('mailParts').innerHTML=parts(m);
+
+ // Разбираем входящий HTML в инертном шаблоне и создаём новое дерево только из
+ // разрешённых элементов. Удалённые изображения, скрипты, стили и формы не загружаются.
+ function safeBody(html,parts){
+  const tpl=document.createElement('template');tpl.innerHTML=html;
+  const clean=document.createElement('div');
+  function copy(node,out,depth){
+   if(depth>40)return;
+   for(const c of node.childNodes){
+    if(c.nodeType===3){out.append(c.data);continue}
+    const tag=c.localName;
+    if(!tag||['script','style','head','iframe','object','svg','form','template'].includes(tag))continue;
+    if(tag==='img'){
+     const cid=c.dataset?.cid||c.getAttribute('src')?.replace(/^cid:/,'');
+     const p=cid&&parts.find(p=>p.id===cid||p.cid===cid);
+     if(p){const img=document.createElement('img');img.dataset.cid=p.id;img.alt='Изображение';img.src='cid:'+p.id;out.append(img)}
+     continue;
     }
-   })};
-   return;
-  }
-  // Собираем ветку по Message-ID и In-Reply-To даже при изменении темы ответа.
-  const related=new Map();
-  for(const x of data.messages.filter(inBox)){
-   if(x.folder==='trash')continue;
-   for(const key of [x.mid,x.parent].filter(Boolean)){
-    if(!related.has(key))related.set(key,[]);
-    related.get(key).push(x);
+    const el=['b','strong','i','em','u','s','br','p','div','blockquote','ul','ol','li','pre','code','h1','h2','h3','table','tbody','tr','td','th'].includes(tag)?document.createElement(tag):out;
+    if(el!==out)out.append(el);
+    copy(c,el,depth+1);
+    if(tag==='a'&&/^https?:\/\//i.test(c.getAttribute('href')||''))out.append(' ('+c.getAttribute('href')+')')
    }
   }
-  const thread=new Set([m]);
-  for(const x of thread)for(const key of [x.mid,x.parent]){
-   for(const y of related.get(key)||[])thread.add(y);
-   related.delete(key);
+  copy(tpl.content,clean,0);return clean.innerHTML
+ }
+ async function paintImages(root){
+  for(const img of root.querySelectorAll('img[data-cid]')){
+   try{const bytes=await invoke('get_part',{id:img.dataset.cid});if(!img.isConnected)continue;
+    const url=URL.createObjectURL(new Blob([bytes]));imgURLs.push(url);img.src=url
+   }catch{img.alt='Изображение недоступно'}
   }
-  const chain=[...thread].filter(x=>x!==m).sort((a,b)=>a.at-b.at);
-  right.innerHTML=`<div class="cap">${stamp(m.at)}</div><h2>${esc(subject(m))}</h2><strong>${esc(m.sender||m.from)}</strong>
+ }
+ function editMessage(m){
+  right.innerHTML=`<div class="cap">${esc(m.from)}</div><form id="mailCompose">
+   ${field('Кому · через запятую','to',m.to,'text','id="mailTo" list="addresses"')}
+   <datalist id="addresses">${people.filter(c=>c.routes.email).map(c=>`<option value="${esc(c.routes.email)}">${esc(c.name)}</option>`).join('')}</datalist>
+   ${field('Тема','subject',m.subject,'text','maxlength="500"')}</form>
+   <div class="mailActions"><button class="primary" data-act="send">Отправить</button><button data-act="attach">＋ Вложение</button><button data-act="save">Сохранить</button><button data-act="trash">Удалить</button></div>
+   <input type="file" id="mailFiles" multiple hidden><div id="mailParts">${parts(m)}</div>
+   <div class="buttons" id="richTools">${[['bold','Ж'],['italic','К'],['underline','Ч'],['insertUnorderedList','• Список'],['removeFormat','Очистить стиль']].map(([cmd,label])=>`<button data-format="${cmd}">${label}</button>`).join('')}</div>
+   <div id="mailText" class="mailHTML" role="textbox" aria-label="Текст письма" contenteditable="true"></div>`;
+  const editor=$('mailText');
+  if(m.html)editor.innerHTML=safeBody(m.html,m.parts);else editor.innerText=m.body;
+  paintImages(editor);
+  const input=()=>{
+   m.body=editor.innerText;m.html=safeBody(editor.innerHTML,m.parts);
+   // Удалённое из редактора изображение не должно уехать в скрытой MIME-части.
+   const ids=new Set(Array.from(editor.querySelectorAll('img[data-cid]'),img=>img.dataset.cid));
+   m.parts=m.parts.filter(p=>!p.inline||ids.has(p.id));$('mailParts').innerHTML=parts(m);m.at=now();dirty=true;clearTimeout(timer);list();
+   timer=setTimeout(run(async()=>{await commit();status('Черновик сохранён')}),600)
+  };
+  $('mailCompose').onsubmit=e=>e.preventDefault();
+  $('mailCompose').oninput=e=>{m[e.target.name]=e.target.value;input()};
+  editor.oninput=input;editor.ondrop=e=>e.preventDefault();
+  $('richTools').onmousedown=e=>{e.preventDefault();const cmd=e.target.dataset.format;if(cmd){editor.focus();document.execCommand(cmd);input()}};
+  async function attach(file,inline){
+   if(m.parts.reduce((n,p)=>n+p.size,file.size)>25*1024*1024)throw Error('Общий размер вложений до 25 МБ');
+   const id=await invoke('mail_part',new Uint8Array(await file.arrayBuffer()));
+   m.parts.push({id,name:file.name,size:file.size,inline});$('mailParts').innerHTML=parts(m);return id
+  }
+  editor.onpaste=e=>{
+   e.preventDefault();const file=Array.from(e.clipboardData.files).find(f=>/^image\/(png|jpeg|webp)$/.test(f.type));
+   if(!file){
+    const html=e.clipboardData.getData('text/html');if(html)document.execCommand('insertHTML',false,safeBody(html,[]));else document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));
+    return
+   }
+   const range=getSelection().getRangeAt(0).cloneRange();
+   operate(async()=>{
+    const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas');
+    canvas.width=bitmap.width;canvas.height=bitmap.height;canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
+    const blob=await new Promise(ok=>canvas.toBlob(ok,'image/png'));
+    if(!blob)throw Error('Не удалось преобразовать изображение');
+    const id=await attach(new File([blob],'Снимок.png',{type:'image/png'}),true);
+    const img=document.createElement('img');img.dataset.cid=id;img.src=URL.createObjectURL(blob);imgURLs.push(img.src);
+    range.deleteContents();range.insertNode(img);range.setStartAfter(img);range.collapse(true);
+    input();await commit();
+    requestAnimationFrame(()=>{editor.focus();getSelection().removeAllRanges();getSelection().addRange(range)})
+   })
+  };
+  $('mailFiles').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';operate(async()=>{for(const f of files){await attach(f,false);await commit()}})}
+ }
+ function detail(m){
+  release();
+  if(!m){right.innerHTML='<div class="cap">Просмотр</div><h2>Письмо</h2><p class="sub">Выберите письмо или создайте новое.</p>';return}
+  if(m.folder==='draft')return editMessage(m);
+  const chain=new Set([m]),refs=new Set([m.mid,m.parent].filter(Boolean));
+  for(const x of chain)for(const y of data.messages){
+   if(y.box!==x.box||y.folder==='trash'||chain.has(y))continue;
+   if(refs.has(y.mid)||refs.has(y.parent)){chain.add(y);if(y.mid)refs.add(y.mid);if(y.parent)refs.add(y.parent)}
+  }
+  chain.delete(m);
+  right.innerHTML=`<div class="mailActions">${m.folder==='trash'?'<button data-act="restore">Восстановить</button>':`
+   ${m.folder==='outbox'?'<button data-act="send">Повторить отправку</button><button data-act="draft">В черновики</button>':''}
+   <button class="primary" data-act="reply">Ответить</button><button data-act="forward">Переслать</button>
+   <button data-act="task">${m.task?'Открыть задачу':'＋ Задача'}</button>
+   ${m.remote?'<button data-act="contact">＋ Контакт</button><button data-act="unread">Не прочитано</button>':''}
+   <button data-act="${m.folder==='archive'?'inbox':'archive'}">${m.folder==='archive'?'Во входящие':'В архив'}</button><button data-act="trash">Удалить</button>`}</div>
+   <div class="cap">${stamp(m.at)}</div><h2>${esc(subject(m))}</h2><strong>${esc(m.sender||m.from)}</strong>
    <div class="sub">${m.sender?esc(m.from)+'<br>':''}Кому · ${esc(m.to)}</div><hr>
-   ${m.folder==='outbox'?'<p class="late">Нет подтверждения доставки. Перед повтором проверьте отправку на сервере.</p><button class="primary" data-act="send">Повторить отправку</button><button data-act="draft">В черновики</button>':''}
-   <p class="letterText">${esc(m.body)}</p>${parts(m)}<hr>
-   <div class="mailActions">${m.folder==='trash'?'<button data-act="restore">Восстановить</button>':`
-   <button class="primary" data-act="reply">Ответить</button><button class="outline" data-act="forward">Переслать</button>
-   <button data-act="task">${m.task?'Открыть задачу':'＋ Создать задачу'}</button>
-   ${m.remote?'<button data-act="contact">＋ В контакты</button><button data-act="unread">Отметить непрочитанным</button>':''}
-   ${m.folder==='inbox'?'<button data-act="archive">В архив</button>':m.folder==='archive'?'<button data-act="inbox">Во входящие</button>':''}
-   <button data-act="trash">Удалить</button>`}</div>
-   ${chain.length?'<hr><div class="cap">Связанные письма</div>'+chain.map(x=>`<button data-msg="${x.id}">${esc(subject(x))} · ${stamp(x.at)}</button>`).join(''):''}`;
+   ${m.folder==='outbox'?'<p class="late">Проверьте доставку перед повтором.</p>':''}
+   <div id="letterHTML" class="mailHTML"></div>${parts(m)}
+   ${chain.size?'<hr><div class="cap">Связанные письма</div>'+[...chain].map(x=>`<button data-msg="${x.id}">${esc(subject(x))} · ${stamp(x.at)}</button>`).join(''):''}`;
+  const content=$('letterHTML');
+  if(m.html)content.innerHTML=safeBody(m.html,m.parts);
+  if(!content.textContent.trim()&&!content.querySelector('img'))content.innerText=m.body;
+  paintImages(content)
  }
  function list(){
   const q=query();
   const rows=(q?matches(q):data.messages.filter(m=>inBox(m)&&m.folder===folder&&(!onlyUnread||!m.read))).sort((a,b)=>b.at-a.at);
-  body.innerHTML=`<div class="listTitle"><h2>${q?'Поиск по ящикам':folders[folder]}</h2><span>${rows.length}</span></div>`+
-   (rows.map(m=>`<button class="mailRow ${m.id===selectedId?'active':''} ${m.read?'':'unread'}" data-msg="${m.id}">
-   <div><time>${stamp(m.at)}</time>${esc(peer(m))}</div><b>${m.parts.length?'📎 ':''}${esc(subject(m))}</b><small>${esc(m.body.slice(0,180))}</small></button>`).join('')||
-   `<div class="vacant"><h3>${q?'Совпадений нет':'Здесь пока нет писем'}</h3>${!q&&folder==='inbox'?'<button data-act="receive" class="outline">Получить с сервера</button>':''}</div>`);
+  body.innerHTML=`<div class="listTitle"><h2>${q?'Поиск по ящикам':esc(folders[folder]||custom().find(f=>f.id===folder)?.name||'')}</h2><span>${rows.length}</span>${folder==='trash'&&!q?'<button data-act="clear">Очистить</button>':''}</div>`+
+   (rows.map(m=>`<button draggable="${!['outbox','draft','trash'].includes(m.folder)}" class="mailRow ${m.id===selectedId?'active':''} ${m.read?'':'unread'}" data-msg="${m.id}">
+   <div><time>${stamp(m.at)}</time>${esc(peer(m))}</div><b>${m.parts.length?'📎 ':''}${esc(subject(m))}</b><small>${esc(m.body.slice(0,180))}</small>${!box?`<small>${esc(owner(m)?.email||'')}</small>`:''}</button>`).join('')||
+   `<div class="vacant"><h3>${q?'Совпадений нет':'Здесь пока нет писем'}</h3>${!q&&folder==='inbox'?'<button data-act="receive" class="outline">Получить с сервера</button>':''}</div>`)
  }
  function render(id){
   const target=data.messages.find(m=>m.id===id);
-  if(target){box=target.box;folder=target.folder;selectedId=id;onlyUnread=false;if(!target.read){target.read=true;dirty=true;run(commit)()}}
-  const a=account();
+  if(target){if(box||!folders[target.folder])box=target.box;folder=target.folder;selectedId=id;onlyUnread=false;if(!target.read){target.read=true;dirty=true;run(commit)()}}
+  const a=account(),any=data.accounts.length;
   left.onclick=body.onclick=top.onclick=right.onclick=click;body.scrollTop=right.scrollTop=0;
-  left.innerHTML=`<div class="cap">Почта</div><h2>Ящики</h2>${data.accounts.map(o=>`<button class="${o.id===box?'active':''}" data-box="${o.id}">${esc(o.email)}</button>`).join('')}
-   <button data-act="addBox">＋ Ящик</button>
-   ${a?'<hr>'+Object.entries(folders).map(([k,v])=>`<button data-folder="${k}" class="${folder===k?'active':''}">${v}<span>${data.messages.filter(m=>inBox(m)&&m.folder===k&&(k!=='inbox'||!m.read)).length||''}</span></button>`).join(''):''}
-   <hr><button data-folder="contacts" class="${folder==='contacts'?'active':''}">Контакты<span>${data.contacts.length}</span></button>
-   ${a?'<button data-folder="rules">Правила</button><button data-act="settings">Настройки ящика</button><button data-act="forget">Забыть пароль</button>':''}`;
-  top.innerHTML=`<button class="primary" data-act="new">＋ Написать</button>${a?'<button class="outline" data-act="receive">Получить</button>':''}${folder==='inbox'&&a?`<button data-act="filter" class="${onlyUnread?'active':''}">Непрочитанные</button>`:''}`;
+  left.innerHTML=`<div class="mailActions"><button data-act="addBox">＋ Ящик</button><button data-folder="contacts">Контакты</button><button data-folder="rules">Правила</button><button data-act="settings" ${a?'':'disabled'}>Настройка ящика</button><button data-act="deleteBox" ${a?'':'disabled'}>Удалить ящик</button></div>
+   <div class="cap">Ящики</div><button data-box="" class="${!box?'active':''}">Все</button>${data.accounts.map(o=>`<button class="${o.id===box?'active':''}" data-box="${o.id}">${esc(o.email)}</button>`).join('')}
+   ${any?'<hr>'+Object.entries(folders).map(([k,v])=>`<button data-folder="${k}" class="${folder===k?'active':''}">${v}<span>${data.messages.filter(m=>inBox(m)&&m.folder===k&&(k!=='inbox'||!m.read)).length||''}</span></button>`).join(''):''}
+   ${a?`<hr><div class="cap">Мои папки</div>${custom().map(f=>`<div class="customFolder" data-drop="${f.id}"><button data-folder="${f.id}" class="${folder===f.id?'active':''}">${esc(f.name)}<span>${data.messages.filter(m=>m.folder===f.id).length||''}</span></button><button data-rename="${f.id}" title="Переименовать">✎</button><button data-delete="${f.id}" title="Удалить папку">×</button></div>`).join('')}<button data-act="newFolder">＋ Папка</button>`:''}`;
+  body.ondragstart=e=>{const b=e.target.closest('[data-msg]');if(b)e.dataTransfer.setData('application/x-pim-letter',b.dataset.msg)};
+  left.ondragover=e=>{const row=e.target.closest('[data-drop]');if(row&&e.dataTransfer.types.includes('application/x-pim-letter')){e.preventDefault();row.classList.add('over')}};
+  left.ondragleave=e=>e.target.closest('[data-drop]')?.classList.remove('over');
+  left.ondrop=e=>{const row=e.target.closest('[data-drop]');if(!row)return;e.preventDefault();row.classList.remove('over');const id=e.dataTransfer.getData('application/x-pim-letter');operate(()=>move(data.messages.find(x=>x.id===id),row.dataset.drop))};
+  top.innerHTML=`<button class="primary" data-act="new">＋ Написать</button>${any?'<button class="outline" data-act="receive">Получить</button>':''}${folder==='inbox'&&any?`<button data-act="filter" class="${onlyUnread?'active':''}">Непрочитанные</button>`:''}`;
   if(['contacts','rules'].includes(folder)){
    const contacts=folder==='contacts';
-   const items=contacts?data.contacts:data.rules.filter(inBox);
+   const items=contacts?people:data.rules.filter(inBox);
    body.innerHTML=`<h2>${contacts?'Контакты':'Правила обработки'}</h2><button class="outline" data-act="addItem">＋ ${contacts?'Контакт':'Правило'}</button>`+
-    items.map(x=>`<div class="directoryRow"><button data-edit="${x.id}">${esc(contacts?x.name+' · '+x.email:[x.from,x.subject].filter(Boolean).join(' · ')+' → '+catName(x.cat))}</button>${contacts?`<button data-write="${x.id}">Написать</button>`:''}<button data-del="${x.id}" title="Удалить">×</button></div>`).join('');
-   right.innerHTML='<h2>'+(contacts?'Адресная книга':'Задачи из писем')+'</h2><p>'+(contacts?'Адреса доступны при заполнении поля «Кому».':'Для нового письма выполняется первое подходящее правило этого ящика. Проверка не зависит от регистра.')+'</p>';return;
+    items.map(x=>`<div class="directoryRow"><button data-edit="${x.id}">${esc(contacts?x.name+' · '+(x.routes.email||''):[x.from,x.subject].filter(Boolean).join(' · ')+' → '+[data.folders.find(f=>f.id===x.destination)?.name,x.task!==false?catName(x.cat):''].filter(Boolean).join(', '))}</button>${contacts&&x.routes.email?`<button data-write="${x.id}">Написать</button>`:''}<button data-del="${x.id}" title="Удалить">×</button></div>`).join('');
+   right.innerHTML=contacts?'<h2>Адресная книга</h2>Общий справочник контактов PIM.':'<h2>Сортировка писем</h2>Выберите ящик и задайте правила. При получении применяется первое совпадение.';return
   }
-  if(!a){
-   body.innerHTML='<div class="vacant"><div class="envelope">✉</div><h2>Подключите почту</h2><p>Получайте письма и создавайте из них задачи.</p><button class="primary" data-act="addBox">＋ Подключить ящик</button></div>';
-   right.innerHTML='<div class="cap">Подключение</div><h2>Что понадобится</h2><p>Адрес почты, пароль приложения и имена серверов провайдера.</p><hr><b>Получение</b><p>IMAP · 993 или POP3 · 995</p><b>Отправка</b><p>SMTP · 465 или 587</p><hr><p class="sub">Оригиналы писем остаются на сервере. Папки и статусы хранятся на этом компьютере.</p>';return;
+  if(!any){
+   body.innerHTML='<div class="vacant"><div class="envelope">✉</div><h2>Подключите почту</h2><button class="primary" data-act="addBox">＋ Подключить ящик</button></div>';
+   right.innerHTML='<h2>Подключение</h2><p>IMAP · 993 или POP3 · 995</p><p>SMTP · 465 или 587</p>';return
   }
-  list();detail(active());
+  list();detail(active())
  }
- // Сериализуем сетевые команды, чтобы двойной щелчок не отправил письмо дважды.
  const operate=run(async fn=>{
   if(busy)return;
   busy=true;$('agenda').inert=true;
@@ -196,36 +330,43 @@ function mailWorkspace(ui){
  function click(e){
   const b=e.target.closest('button');if(!b)return;
   const d=b.dataset,m=active(),a=account();
+  if(d.format)return;
+  if(d.act==='contact')return run(()=>desk.contact(null,{name:m.sender||m.from,routes:{email:m.from}}))();
+  if(folder==='contacts'){
+   if(d.edit||d.act==='addItem')return run(()=>desk.contact(d.edit,{},()=>render()))();
+   if(d.del)return desk.removeContact(d.del,()=>render());
+  }
   if(d.act==='attach')return $('mailFiles').click();
   if(d.act==='task'&&m.task)return run(ui.task)(m.task);
   operate(async()=>{
-   if(d.box){box=d.box;return switchFolder('inbox')}
+   if(d.box!==undefined){box=d.box;return switchFolder(folders[folder]||folder==='rules'?folder:'inbox')}
+   if(d.rename)return folderForm(custom().find(x=>x.id===d.rename));
+   if(d.delete)return removeFolder(custom().find(x=>x.id===d.delete));
    if(d.folder)return switchFolder(d.folder);
    if(d.msg){$('query').value='';return render(d.msg)}
    if(d.file!==undefined)return download(m.parts[+d.file]);
-   if(d.remove!==undefined){m.parts.splice(+d.remove,1);await commit();return detail(m)}
-   const items=folder==='contacts'?data.contacts:data.rules;
-   if(d.write)return create(items.find(x=>x.id===d.write).email);
+   if(d.remove!==undefined){const [part]=m.parts.splice(+d.remove,1);if(part.inline)m.html=safeBody(m.html,m.parts);await commit();return detail(m)}
+   const items=folder==='contacts'?people:data.rules;
+   if(d.write)return create(items.find(x=>x.id===d.write).routes.email);
    if(d.del)return modal('Удалить запись?','',async()=>{items.splice(items.findIndex(x=>x.id===d.del),1);await commit();render()},'Удалить');
-   if(d.edit||d.act==='addItem')return (folder==='contacts'?contact:rule)(items.find(x=>x.id===d.edit));
+   if(d.edit||d.act==='addItem'){const r=items.find(x=>x.id===d.edit);if(r)box=r.box;return rule(r)}
    switch(d.act){
     case 'addBox':return settings();
     case 'settings':return settings(a);
-    case 'forget':return modal('Забыть пароль?','Локальные письма останутся. Для подключения потребуется ввести пароль заново.',async()=>{
-      await invoke('mail_secret',{account:a,password:null});status('Пароль удалён из хранилища Windows');
-    },'Забыть');
+    case 'clear':return clearTrash();
+    case 'deleteBox':return removeBox(a);
+    case 'newFolder':return folderForm();
     case 'new':return create();
     case 'save':await commit();return status('Черновик сохранён');
     case 'filter':onlyUnread=!onlyUnread;return render();
     case 'send':
      if(m.folder==='outbox')return modal('Повторить отправку?','Если сервер уже принял письмо, получатель получит копию.',async()=>{
-      busy=true;try{await send(m)}finally{busy=false}
+      busy=true;try{await transmit(m)}finally{busy=false}
      },'Отправить');
-     return send(m);
+     return transmit(m);
     case 'receive':return receive();
     case 'forward':return create('',m,true);
     case 'reply':return create(m.remote?m.from:m.to,m);
-    case 'contact':return contact({name:m.sender||m.from,email:m.from});
     case 'task':return modal('Создать задачу',`<p>${esc(subject(m))}</p><select name="cat">${catOptions()}</select>`,async v=>{await makeTask(m,v.cat);render()},'Создать');
     case 'unread':m.read=false;selectedId='';await commit();return render();
     case 'draft':case 'trash':case 'restore':case 'archive':case 'inbox':
@@ -234,24 +375,51 @@ function mailWorkspace(ui){
    }
   });
  }
- return {
+ // Адаптер переписки работает с единым почтовым хранилищем без второй копии сообщения.
+ return {schedule,deliver,download,boxOptions,
+  previousContacts:()=>data.contacts||[],
+  async migrated(){if(data.contacts?.length){data.contacts=[];await commit()}},
+  correspondence(addresses){
+   if(!addresses.length)return [];
+   return data.messages.filter(m=>!['trash','draft','outbox'].includes(m.folder)&&(m.remote?addresses.includes(m.from.toLowerCase()):m.to.split(/[,;]/).some(s=>addresses.includes(s.trim().toLowerCase())))).map(m=>({mail:m.id,label:'E-Mail',body:subject(m)+'\n'+m.body,at:m.at,incoming:!!m.remote,parts:m.parts,unread:!m.read}))
+  },
+  async mark(rows){const ids=new Set(rows.filter(x=>x.unread).map(x=>x.mail));if(!ids.size)return;for(const m of data.messages)if(ids.has(m.id))m.read=true;await commit()},
   materials:()=>data.messages.filter(m=>m.remote&&m.folder!=='trash').map(m=>({id:m.id,kind:'mail',title:m.subject,text:'От: '+m.from+'\n'+Array.from(m.body.slice(0,24000)).slice(0,12000).join(''),revision:0})),
   currentId:()=>selectedId,accept(m){data.messages.unshift(m)},
-  init(state){data=state||{accounts:[],contacts:[],messages:[],rules:[]};box=data.accounts[0]?.id||''},render,finish,commit,busy:()=>busy,create:()=>operate(()=>create()),
-  matches:q=>matches(q).map(m=>[m.id,subject(m)]),search:()=>{if(query()&&account())list();else render()},
+  init(state){data=state||{accounts:[],contacts:[],messages:[],rules:[]};data.folders??=[];data.removed??=[];box=data.accounts[0]?.id||''},render,finish,commit,busy:()=>busy,create:()=>operate(()=>create()),
+  matches:q=>matches(q).map(m=>[m.id,subject(m)]),search:()=>{if(query()&&data.accounts.length)list();else render()},
   async test(){
    if(account()&&data.messages[0]?.subject!=='Проверка <b>')throw Error('draft restart');
    if(!account()){data.accounts.push({id:uuid(),email:'test@example.invalid'});box=data.accounts[0].id}
    await create('example@example.invalid');
    const m=active(),f=$('mailCompose').elements;f.subject.value='Проверка <b>';f.subject.dispatchEvent(new Event('input',{bubbles:true}));await finish();
    if((await invoke('agenda_load',{area:'mail'})).messages[0].subject!==m.subject||!body.innerText.includes('<b>'))throw Error('draft');
+   const editor=$('mailText'),range=document.createRange(),selection=getSelection();
+   editor.focus();range.selectNodeContents(editor);selection.removeAllRanges();selection.addRange(range);
+   const canvas=document.createElement('canvas'),transfer=new DataTransfer();
+   const png=await new Promise(ok=>canvas.toBlob(ok));
+   transfer.items.add(new File([png],'test.png',{type:'image/png'}));
+   editor.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
+   for(let i=0;i<150&&(busy||!m.html);i++)await new Promise(ok=>setTimeout(ok,20));
+   if(!m.parts[0]?.inline||!m.html?.includes('cid:'+m.parts[0].id)||m.html.includes('blob:'))throw Error('mail paste '+$('notice').textContent);
    data.rules=[{box,from:'EXAMPLE',subject:'проверка'}];if(!matchRule(m))throw Error('rule');
-   switchFolder('contacts');contact();
-   const form=$('agendaDialog').querySelector('form');
-   form.elements.namedItem('name').value='Контакт';form.elements.email.value='contact@example.invalid';
-   form.requestSubmit();
-   for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(resolve=>setTimeout(resolve,20));
-   if($('agendaDialog').open||!body.innerText.includes('contact@example.invalid'))throw Error('contact form save');
+   switchFolder('contacts');if(!body.innerText.includes('Я'))throw Error('shared contacts');
+   if(safeBody('<b>текст</b><script>1</script><img src="https://example.invalid/x">',[])!=='<b>текст</b>')throw Error('unsafe html');
+   data.folders=[{id:uuid(),box,name:'Пример'}];if(custom().length!==1)throw Error('folder');
+   box='';if(custom().length)throw Error('folder scope');box=data.accounts[0].id;
+   // Проверяем перенос реальным обработчиком drop и сохранение UID после очистки.
+   const target=data.folders[0],source={...m,id:uuid(),folder:'inbox',remote:uuid(),read:false};
+   data.messages.push(source);switchFolder('inbox');
+   const dragData=new DataTransfer();
+   body.ondragstart({target:body.querySelector('[data-msg="'+source.id+'"]'),dataTransfer:dragData});
+   left.ondrop({target:left.querySelector('[data-drop]'),dataTransfer:dragData,preventDefault(){}});
+   for(let i=0;i<100&&(busy||source.folder==='inbox');i++)await new Promise(ok=>setTimeout(ok,20));
+   if(source.folder!==target.id)throw Error('mail drop');
+   source.folder='trash';switchFolder('trash');clearTrash();
+   $('agendaDialog').querySelector('form').requestSubmit();
+   for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
+   if(data.messages.includes(source)||!data.removed.some(x=>x.remote===source.remote))throw Error('mail clear');
+   data.folders=[];data.rules=[];await commit();
    settings();const fields=$('agendaDialog').querySelector('form').elements;
    fields.protocol.value='POP3';fields.protocol.onchange();if(+fields.port.value!==995)throw Error('POP3 port');
    $('agendaDialog').close();

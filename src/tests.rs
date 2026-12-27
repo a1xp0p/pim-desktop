@@ -224,3 +224,45 @@ fn category_depth_limit_covers_descendants() {
     assert_eq!(p.categories.len(), 6);
     assert_eq!(p.categories[1].parent, None);
 }
+#[test]
+fn legacy_people_keep_links_and_notifications() {
+    let dir = Temp::new();
+    let mut p = dir.open();
+    let id = Uuid::new_v4();
+    save(
+        &p.path.join("people.json"),
+        &serde_json::json!([{"id":Uuid::nil(),"name":"Я"},{"id":id,"name":"Контакт"}]),
+    )
+    .unwrap();
+    let mut fields = sample();
+    fields.assignee = Uuid::nil();
+    p.upsert(None, 0, fields).unwrap();
+    drop(p);
+    let mut p = dir.open();
+    assert!(p.people[1].routes.is_empty());
+    p.contact(
+        Some(id),
+        "Коллега".into(),
+        false,
+        Some([("email".to_string(), "test@example.invalid".to_string())].into()),
+    )
+    .unwrap();
+    let t = p
+        .upsert(
+            None,
+            0,
+            Fields {
+                notify: vec![id],
+                ..sample()
+            },
+        )
+        .unwrap();
+    assert!(p.person(Some(id), String::new(), true).is_err());
+    drop(p);
+    let p = dir.open();
+    assert_eq!(p.people[1].routes["email"], "test@example.invalid");
+    assert_eq!(
+        p.tasks.iter().find(|x| x.id == t.id).unwrap().fields.notify,
+        [id]
+    );
+}

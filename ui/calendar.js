@@ -62,8 +62,10 @@ function calendarWorkspace(ui){
    ${single?'':`<div class="row"><label>Повтор<select name="repeat">${options(repeats,e?.repeat||'none')}</select></label><label>По дату включительно<input type="date" name="until" value="${e?.until||''}"></label></div>`}
    <label>Часовой пояс<select name="zone">${options(Object.fromEntries([...new Set([zone,e?.zone||zone,'UTC',...Intl.supportedValuesOf('timeZone')])].map(z=>[z,z])),e?.zone||zone)}</select></label>
    <label>Категория<select name="cat">${catOptions(e?.cat)}</select></label>
+   <details><summary>Участники</summary>${desk.checkList('participants',e?.participants)}</details>
    <label>Место и описание<textarea name="text" rows="3">${esc(e?.text||'')}</textarea></label>`,
    async v=>{
+    v.participants=new FormData(form).getAll('participants');
     if(!v.title.trim())throw Error('Введите название');
     if(!v.repeat||v.repeat==='none'){v.repeat='none';v.until=''}
     if(v.until&&v.until<v.day)throw Error('Проверьте конец серии');
@@ -87,7 +89,7 @@ function calendarWorkspace(ui){
   const grid=Array.from({length:42},(_,i)=>shift(first,i));
   const number=d=>`<button data-date="${d}" class="${day===d?'active':''} ${d===date()?'today':''} ${d.slice(0,7)!==day.slice(0,7)?'muted':''}">${+d.slice(8)}</button>`;
   left.innerHTML=`<div class="cap">Календарь</div><h2>${month}</h2><div class="miniCal">${days.map(x=>`<small>${x}</small>`).join('')}${grid.map(number).join('')}</div>
-  <input id="goDate" type="date" min="1900-01-01" max="9998-12-31" value="${day}"><hr>
+  <hr>
   <label><input id="eventCheck" type="checkbox" ${showEvents?'checked':''}> События</label><label><input id="taskCheck" type="checkbox" ${showTasks?'checked':''}> Сроки задач</label>
   <hr><div class="cap">Часовой пояс</div><p class="sub">${zone}</p>`;
   top.innerHTML=`<button data-act="prev" title="Назад">‹</button><button data-act="today">Сегодня</button><button data-act="next" title="Вперёд">›</button><div class="switches">${Object.entries({day:'День',week:'Неделя',month:'Месяц'}).map(([k,v])=>`<button data-act="${k}" class="${mode===k?'active':''}">${v}</button>`).join('')}</div><button class="primary" data-act="new">＋ Событие</button>`;
@@ -98,13 +100,13 @@ function calendarWorkspace(ui){
    html=`<h2>${month}</h2><div class="calGrid">${days.map(n=>`<strong>${n}</strong>`).join('')}${grid.map(d=>`<div data-date="${d}" class="calCell ${day===d?'picked':''}">${number(d)}${rows(d).map(tile).join('')}</div>`).join('')}</div>`;
   }else{
    const dates=mode==='week'?Array.from({length:7},(_,i)=>shift(monday(day),i)):[day];
-   const columns=dates.map(rows);
+   const columns=dates.map(rows),start=mode==='week'?0:desk.prefs.first,end=mode==='week'?24:desk.prefs.last;
    html=`<h2>${mode==='week'?month:full(day)}</h2><div id="hours"><div class="hourGrid" style="--days:${dates.length}"><b></b>${dates.map(d=>`<button data-date="${d}" class="${day===d?'active':''}">${days[(new Date(d).getUTCDay()+6)%7]} ${+d.slice(8)}</button>`).join('')}
-    ${['Срок',...Array.from({length:24},(_,i)=>String(i).padStart(2,'0')+':00')].map((h,i)=>`<small>${h}</small>`+dates.map((d,j)=>`<div data-date="${d}" data-hour="${i?h:'09:00'}">${columns[j].filter(r=>r.task?!i:i&&r.time.slice(0,2)===h.slice(0,2)).map(tile).join('')}</div>`).join('')).join('')}</div></div>`;
+    ${['Срок',...Array.from({length:end-start},(_,i)=>String(start+i).padStart(2,'0')+':00')].map((h,i)=>`<small>${h}</small>`+dates.map((d,j)=>`<div data-date="${d}" data-hour="${i?h:'09:00'}">${columns[j].filter(r=>r.task?!i:i&&r.time.slice(0,2)===h.slice(0,2)).map(tile).join('')}</div>`).join('')).join('')}</div></div>`;
   }
   const pos=$('hours')?.scrollTop;
-  body.innerHTML=html;if($('hours'))$('hours').scrollTop=pos??(rows(day).find(r=>r.time)?.time<'08:00'?0:350);
-  const list=rows(day),r=list.find(x=>x.id===selectedId)||list[0];
+  body.innerHTML=html;if($('hours'))$('hours').scrollTop=pos??(mode==='day'?0:rows(day).find(r=>r.time)?.time<'08:00'?0:350);
+  const list=rows(day).filter(x=>mode!=='day'||x.task||(+x.time.slice(0,2)>=desk.prefs.first&&+x.time.slice(0,2)<desk.prefs.last)),r=list.find(x=>x.id===selectedId)||list[0];
   const series=r&&!r.task&&r.repeat!=='none';
   right.innerHTML=`<div class="cap">${day===date()?'Сегодня':day.split('-').reverse().join('.')}</div><h2>${full(day)}</h2>
    ${list.map(tile).join('')||'<p class="sub">На этот день ничего не запланировано.</p>'}
@@ -112,13 +114,12 @@ function calendarWorkspace(ui){
   if(r){
    right.innerHTML+=`<hr><div class="cap">${r.task?'Срок задачи':esc(catName(r.cat))}</div><h2>${esc(r.title)}</h2>`;
    if(r.task)right.innerHTML+=`<button data-task-link="${r.id}" class="primary">Открыть задачу</button>`;
-   else right.innerHTML+=`<b>${r.time} · ${r.duration} мин</b><p class="sub">${alarms[r.alarm]}${series?' · '+repeats[r.repeat]:''}${r.zone!==zone?' · '+esc(r.zone):''}</p><p class="letterText">${esc(r.text)}</p>
+   else right.innerHTML+=`<b>${r.time} · ${r.duration} мин</b><p class="sub">${alarms[r.alarm]}${series?' · '+repeats[r.repeat]:''}${r.zone!==zone?' · '+esc(r.zone):''}</p>${r.participants?.length?'<p>Участники · '+esc(r.participants.map(personName).join(', '))+'</p>':''}<p class="letterText">${esc(r.text)}</p>
     ${series?'<button data-act="one">Изменить только этот повтор</button>':''}
     <button class="outline" data-act="edit">${series?'Изменить серию':'Изменить'}</button>
     ${series?'<button data-act="skip">Пропустить этот повтор</button>':''}
     <button class="late" data-act="delete">${series?'Удалить серию':'Удалить событие'}</button>`;
   }
-  $('goDate').onchange=e=>{if(e.target.value&&e.target.validity.valid){day=e.target.value;render()}};
   $('taskCheck').onchange=e=>{showTasks=e.target.checked;render()};
   $('eventCheck').onchange=e=>{showEvents=e.target.checked;render()};
   left.onclick=top.onclick=right.onclick=body.onclick=run(async e=>{
@@ -176,13 +177,17 @@ function calendarWorkspace(ui){
    if(!occurs(e,'2028-02-29')||occurs(e,'2025-02-28')||!due(e,Date.parse('2024-02-29T09:49Z'))||instant('2026-07-01','10:00','Europe/Berlin')!==Date.parse('2026-07-01T08:00Z'))throw Error('calendar zone');
    e.skip.push('2028-02-29');if(occurs(e,'2028-02-29'))throw Error('skip');
    await update([e]);if((await invoke('agenda_load',{area:'calendar'}))[0].id!==e.id)throw Error('calendar disk');
-   mode='week';render();if(!body.querySelector('.hourGrid'))throw Error('week');mode='day';render();edit();const form=$('agendaDialog').querySelector('form');
+   mode='week';render();if(body.querySelectorAll('.hourGrid>button').length!==7||$('hours').scrollWidth>$('hours').clientWidth+1)throw Error('week');mode='day';render();
+   if(body.querySelectorAll('.hourGrid>small').length!==desk.prefs.last-desk.prefs.first+1)throw Error('day hours');
+   edit();const form=$('agendaDialog').querySelector('form');
    if(!form.elements.zone.value||!form.elements.cat.value)throw Error('calendar form');
+   form.querySelector('[name=participants]').checked=true;
    form.elements.namedItem('title').value='Обсуждение проекта';
    if(!form.checkValidity())throw Error('calendar form validity');
    form.requestSubmit();
    for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(resolve=>setTimeout(resolve,20));
    const stored=await invoke('agenda_load',{area:'calendar'});
+   if(!stored.at(-1).participants?.includes(people[0].id))throw Error('participants');
    if($('agendaDialog').open||stored.at(-1)?.title!=='Обсуждение проекта')throw Error('calendar form save');
   }};
 }

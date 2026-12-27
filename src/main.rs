@@ -26,6 +26,8 @@ struct Change {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Fields {
+    #[serde(default)]
+    notify: Vec<Uuid>,
     name: String,
     #[serde(default)]
     assignee: Uuid,
@@ -61,6 +63,8 @@ struct Category {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Person {
+    #[serde(default)]
+    routes: std::collections::BTreeMap<String, String>,
     id: Uuid,
     name: String,
 }
@@ -218,6 +222,7 @@ impl Profile {
             read(&file, &mut recovered)?
         } else {
             vec![Person {
+                routes: Default::default(),
                 id: Uuid::nil(),
                 name: "Я".into(),
             }]
@@ -273,6 +278,9 @@ impl Profile {
         }
         if f.state > 6
             || !self.people.iter().any(|p| p.id == f.assignee)
+            || f.notify
+                .iter()
+                .any(|id| !self.people.iter().any(|p| p.id == *id))
             || f.priority > 2
             || !self.categories.iter().any(|c| c.id == f.cat)
         {
@@ -354,16 +362,42 @@ impl Profile {
         }
         Ok(task)
     }
+    #[cfg(test)]
     fn person(&mut self, id: Option<Uuid>, name: String, remove: bool) -> Result<Vec<Person>> {
+        self.contact(id, name, remove, None)
+    }
+    fn contact(
+        &mut self,
+        id: Option<Uuid>,
+        name: String,
+        remove: bool,
+        routes: Option<std::collections::BTreeMap<String, String>>,
+    ) -> Result<Vec<Person>> {
         let mut people = self.people.clone();
+        let name_for_routes = name.trim().to_owned();
         let name = name.trim().to_owned();
-        if id == Some(Uuid::nil()) {
+        if id == Some(Uuid::nil()) && (remove || name != "Я") {
             return Err("Исполнитель «Я» системный".into());
         }
         if remove {
             let id = id.ok_or("Выберите исполнителя")?;
-            if self.tasks.iter().any(|t| t.fields.assignee == id) {
+            if self
+                .tasks
+                .iter()
+                .any(|t| t.fields.assignee == id || t.fields.notify.contains(&id))
+            {
                 return Err("У исполнителя есть задачи, в том числе в корзине".into());
+            }
+            // Не оставляем ссылок на отсутствующего участника встречи или владельца сервиса.
+            for file in ["calendar.json", "services.json", "talk.json"] {
+                let path = self.path.join(file);
+                if path.try_exists().map_err(io)?
+                    && fs::read_to_string(path)
+                        .map_err(io)?
+                        .contains(&id.to_string())
+                {
+                    return Err("Контакт используется в событиях, переписке или ИТ-сервисах".into());
+                }
             }
             people.retain(|p| p.id != id);
         } else {
@@ -383,10 +417,17 @@ impl Profile {
                     .name = name;
             } else {
                 people.push(Person {
+                    routes: Default::default(),
                     id: Uuid::new_v4(),
                     name,
                 });
             }
+        }
+        if !remove
+            && let Some(routes) = routes
+            && let Some(person) = people.iter_mut().find(|p| p.name == name_for_routes)
+        {
+            person.routes = routes
         }
         save(&self.path.join("people.json"), &people)?;
         self.people = people.clone();
@@ -463,11 +504,39 @@ fn write_task(
 #[tauri::command]
 fn person(
     store: State<Store>,
+    routes: Option<std::collections::BTreeMap<String, String>>,
     id: Option<Uuid>,
     name: String,
     remove: bool,
 ) -> Result<Vec<Person>> {
-    using(store, |p| p.person(id, name, remove))
+    using(store, |p| p.contact(id, name, remove, routes))
+}
+// Секрет привязан к случайному идентификатору учётной записи, а не к изменяемому URL.
+#[tauri::command]
+fn service_secret(id: Uuid, action: String, value: Option<String>) -> Result<String> {
+    #[cfg(windows)]
+    {
+        let entry = keyring::Entry::new("PIM IT Services", &id.to_string())
+            .map_err(|_| "Недоступно хранилище Windows")?;
+        match action.as_str() {
+            "read" => {
+                return entry
+                    .get_password()
+                    .map_err(|_| "Пароль недоступен в этом профиле Windows".into());
+            }
+            "save" => entry
+                .set_password(&value.ok_or("Введите пароль")?)
+                .map_err(|_| "Не удалось сохранить пароль")?,
+            "remove" => match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => (),
+                _ => return Err("Не удалось удалить пароль".into()),
+            },
+            _ => return Err("Неизвестная операция".into()),
+        }
+        Ok(String::new())
+    }
+    #[cfg(not(windows))]
+    Err("Нужно хранилище Windows".into())
 }
 #[tauri::command]
 fn category(
@@ -535,6 +604,8 @@ fn main() {
             mail::receive_mail,
             mail::send_mail,
             files::file_list,
+            files::index_files,
+            service_secret,
             files::begin_upload,
             files::append_chunk,
             files::finish_upload,

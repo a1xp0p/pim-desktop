@@ -54,11 +54,12 @@ function row(t){
  };
  const html=columnLayout.visible.map(c=>{
   const style=c.key==='due'&&late(t)?'late':c.key==='priority'&&t.priority===2?'strong':'';
-  return `<td data-col="${c.key}" class="${style}">${cells[c.key]}</td>`;
+  return `<td title="${esc(c.key==='state'?states[t.state]:c.key==='cat'?catName(t.cat):c.key==='assignee'?personName(t.assignee):c.key==='priority'?levels[t.priority]:c.key==='modified'||c.key==='created'?stamp(t[c.key]):t[c.key])}" data-col="${c.key}" class="${style}">${cells[c.key]}</td>`;
  }).join('');
  return `<tr tabindex="0" draggable="${!t.trash}" data-task="${t.id}" class="${selected===t?'selected':''}">${html}</tr>`;
 }
 function list(keep=false){
+ desk.taskTree();
  const q=$('query').value.trim().toLowerCase();
  const by=$('assigneeFilter').value,cat=$('categoryFilter').value;
  const matches=s=>s.toLowerCase().includes(q);
@@ -69,7 +70,7 @@ function list(keep=false){
  $('resetFilters').disabled=!by&&!cat;
  $('matches').innerHTML=q?[...people,...cats].filter(o=>matches(o.name)).map(o=>{
   const person=people.includes(o);
-  return `<button data-kind="${person?'person':'cat'}" data-id="${o.id}">${person?'Исполнитель':'Категория'} · ${esc(o.name)}</button>`;
+  return `<button data-kind="${person?'person':'cat'}" data-id="${o.id}">${person?'Контакт':'Категория'} · ${esc(o.name)}</button>`;
  }).join(''):'';
  if(q){notes.searchLinks(q);agenda.links(q)}
  $('filters').innerHTML=states.map((s,i)=>`<button class="${!q&&view===i?'active':''}" data-view="${i}">${s}<span>${all.filter(t=>t.state===i).length}</span></button>`).join('');
@@ -161,13 +162,13 @@ function card(){
  box.innerHTML=`<div class="row"><div class="cap">Задача № ${t.number}</div>
  ${t.trash?'':'<button class="fav" data-action="star" title="Избранное">'+(t.star?'★ В избранном':'☆ В избранное')+'</button>'}</div>`+
  (t.trash?`<h2>${esc(t.name)}</h2><p>${states[t.state]}</p><button class="primary" data-action="trash">Восстановить</button>`:
- field('name','Название')+`<div class="row"><label>Исполнитель<select data-key="assignee">${personOptions(t.assignee)}</select></label>
+ `<div class="buttons taskTabs"><button class="active" data-page="task">Задача</button><button data-page="notify">Оповестить · ${t.notify.length}</button></div><div id="taskNotify" hidden>${desk.checkList('notify',t.notify)}</div><div id="taskFields">`+field('name','Название')+`<div class="row"><label>Исполнитель<select data-key="assignee">${personOptions(t.assignee)}</select></label>
  <label>Категория<select data-key="cat">${catOptions(t.cat)}</select></label></div>
  <div class="row">${field('state','Статус',states)}${field('priority','Приоритет',levels)}</div>
  <label>Крайний срок<input type="date" min="0001-01-01" max="9999-12-31" data-key="due" value="${esc(t.due)}"></label>`+
  field('description','Описание')+(t.state===4?field('wait','Чего ждём'):'')+field('result',t.state===6?'Причина отмены':'Результат')+
  `<button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button>
- <button data-action="trash">В корзину</button>`)+
+ ${t.state===5?'<button data-action="summary">Создать заметку с итогом</button>':''}<button data-action="trash">В корзину</button></div>`)+
  `<details><summary>История изменений</summary><div id="events">${history(t)}</div></details>`;
 }
 
@@ -179,10 +180,12 @@ async function flush(){
  const t=selected;
  if(!t.name.trim()){status('Введите название или нажмите Esc для отмены правок',true);return false}
  dirty=false;
+ const wasCompleting=t.state===5&&!t.closed&&!t.trash;
  writing=invoke('write_task',{id:t.id,revision:t.revision,fields:{...t}}).then(saved=>{
   if(dirty){
    for(const k of ['revision','modified','closed','deleted','history'])t[k]=saved[k];
   }else Object.assign(t,saved);
+  if(!testingMode&&saved.state===5&&saved.history.at(-1)?.state===5&&wasCompleting&&!document.querySelector('dialog[open]'))summaryNote(saved);
   status(dirty?'Сохранение…':'Сохранено на этом компьютере');
   if($('events'))$('events').innerHTML=history(t);
   if(!draggingId)list(true);
@@ -204,6 +207,10 @@ $('detail').oninput=e=>{
  change(k,el.value);
 };
 $('detail').onchange=async e=>{
+ if(e.target.name==='notify'){
+  const ids=[...$('taskNotify').querySelectorAll('input:checked')].map(b=>b.value);
+  change('notify',ids);$('detail').querySelector('[data-page=notify]').textContent='Оповестить · '+ids.length;await flush();return;
+ }
  const el=e.target,k=el.dataset.key;
  if(!k||el.tagName==='TEXTAREA')return;
  if(!el.validity.valid){el.reportValidity();return}
@@ -213,10 +220,22 @@ $('detail').onchange=async e=>{
   list();
  }
 };
+// Формируем итог отдельной записью, чтобы не менять существующие заметки.
+function summaryNote(t){
+ agenda.modal('Заметка с итогом',`<label>Название<input name="title" maxlength="200" required value="${esc(('Итог · '+t.name).slice(0,200))}"></label><label>Итог<textarea rows="5" name="result" required>${esc(t.result||t.description)}</textarea></label>`,async v=>{
+  const body=['Задача № '+t.number+' · '+t.name,v.result,...(t.notify.length?['Оповестить: '+t.notify.map(personName).join(', ')]:[])].map(text=>({tag:'p',children:[text]}));
+  const saved=await invoke('write_note',{edit:{title:v.title,cat:t.cat,revision:0,body,trash:false}});
+  notes.accept(saved);status('Итог сохранён в «Данные»')
+ },'Создать');
+}
 $('detail').onclick=async e=>{
+ const page=e.target.closest('button')?.dataset.page;
+ if(page){$('taskFields').hidden=page==='notify';$('taskNotify').hidden=page==='task';$('detail').querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));return}
+
  const action=e.target.closest('button')?.dataset.action;
  if(!action||!await flush()||!selected)return;
  const t=selected;
+ if(action==='summary')return summaryNote(t);
  if(action==='close')change('state',t.state<5?5:2);
  else change(action,!t[action]);
  if(!await flush())return;
@@ -263,7 +282,6 @@ $('filters').onclick=e=>{
 $('bin').onclick=()=>notes.active()?notes.trash():filter('trash');
 async function directory(mode,id=''){
  if(!ready||!await flush()||!await notes.finish())return;
- $('settingsMenu').hidePopover();
  persons=mode;
  $('treePanel').hidden=persons;
  $('choiceLabel').hidden=!persons;
@@ -274,13 +292,11 @@ async function directory(mode,id=''){
  $('parentLabel').hidden=persons;
  fillCategory();$('categories').showModal();
 }
-$('people').onclick=()=>directory(true);
-$('manage').onclick=()=>directory(false);
 $('matches').onclick=e=>{
  const b=e.target.closest('button');
  if(b?.dataset.jump)return agenda.open(b.dataset.jump,b.dataset.id);
  if(b?.dataset.note)return notes.open(b.dataset.note);
- if(b)directory(b.dataset.kind==='person',b.dataset.id);
+ if(b){if(b.dataset.kind==='person')desk.contact(b.dataset.id);else directory(false,b.dataset.id)}
 };
 function branch(parent){
  return cats.filter(c=>c.parent===parent).map(c=>{
@@ -289,10 +305,6 @@ function branch(parent){
   return children?`<details open><summary>${title}</summary><div>${children}</div></details>`:`<div class="leaf">${title}</div>`;
  }).join('');
 }
-$('settings').onclick=()=>{
- const pos=$('settings').getBoundingClientRect();
- $('settingsMenu').style.left=Math.min(pos.left,innerWidth-230)+'px';
-};
 $('tree').onclick=e=>{
  const id=e.target.closest('[data-cat]')?.dataset.cat;
  if(!id)return;
@@ -342,10 +354,11 @@ $('catChoice').onchange=fillCategory;
 $('catForm').onsubmit=e=>{e.preventDefault();category(false)};
 $('remove').onclick=()=>category(true);
 $('cancel').onclick=()=>$('categories').close();
-$('query').oninput=async()=>{if(!ready)return;if(agenda.active())return agenda.search();if(notes.active())return notes.search();if(await flush())list()};
+$('query').oninput=async()=>{if(!ready||assistant.active()||desk.active())return;if(agenda.active())return agenda.search();if(notes.active())return notes.search();if(await flush())list()};
 $('retry').onclick=async()=>{if(await flush())list()};
 document.addEventListener('keydown',e=>{
  if(document.querySelector('dialog[open]'))return;
+ if(assistant.active()||desk.active())return;
  if(agenda.active())return agenda.key(e);
  if(notes.active())return notes.key(e);
  if(e.code==='Escape'&&dirty&&!writing&&!$('categories').open){
@@ -367,22 +380,27 @@ async function start(){
   await win.onCloseRequested(async e=>{
    e.preventDefault();
    // Не прерываем копирование посередине файла при закрытии окна.
-   if(!await assistant.finish())return;
+   if(desk.busy()||!await assistant.finish())return;
    if(notes.busy()){status('Дождитесь окончания копирования файлов');return}
    if($('quick').inert||$('catForm').inert)return;
    if(await agenda.finish()&&await flush()&&await notes.finish())await win.destroy();
   });
   const profile=await invoke('load');
   columnLayout.load(profile.self_test);
+  await services.init();await desk.init();
   await notes.init(profile);
   tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
+  testingMode=profile.self_test;
   await agenda.init(profile.self_test);
+  await desk.migrate(agenda.mail.previousContacts());
+  await agenda.mail.migrated();
+  agenda.mail.schedule();
   list();
   ready=true;
   document.querySelector('main').inert=false;
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
   if(profile.self_test){
-   try {await smoke();await notes.test();await agenda.test();await assistant.test();await invoke('finish_test',{message:'OK'})}
+   try {await smoke();await notes.test();await agenda.test();await assistant.test();await desk.test();await services.test();await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }
@@ -436,11 +454,13 @@ async function smoke(){
  check(handle.width>=handle.minimum&&handle.width<=handle.maximum,'reset width');
  if(previous===null)localStorage.removeItem('pim.taskPanels');
  else localStorage.setItem('pim.taskPanels',previous);
- await directory(true);
- $('catChoice').value='';fillCategory();
- $('catName').value='Test '+id;await category(false);
+ people=await invoke('person',{id:null,name:'Test '+id,remove:false,routes:{}});redrawFilters();
  const personId=people.at(-1).id;
  check(personId!==people[0].id,'new person');
+ card();
+ $('detail').querySelector('[data-page=notify]').click();
+ const notify=$('taskNotify').querySelector('input');notify.checked=true;await $('detail').onchange({target:notify});
+ check((await invoke('load')).tasks.find(t=>t.id===id).notify.includes(people[0].id),'notify list');
  selected=tasks.find(t=>t.id===id);
  change('assignee',personId);check(await flush(),'assign');
  $('query').value='Test '+id;list();
@@ -488,4 +508,6 @@ async function smoke(){
  columnLayout.test(check);
  check(saved.state===2&&!saved.trash&&saved.star&&saved.description==='Проверка'&&saved.history.length===5,'restore');
 }
+let testingMode=false;
+const services=serviceWorkspace(),desk=desktopWorkspace();
 start();

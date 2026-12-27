@@ -7,6 +7,8 @@ use tauri::ipc::{InvokeBody, Request, Response};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(super) struct Entry {
+    #[serde(default)]
+    in_root: bool,
     id: Uuid,
     cat: Uuid,
     title: String,
@@ -206,6 +208,10 @@ impl Profile {
         self.path.join("storage-move.json")
     }
     fn locate(&self, item: &Entry) -> Result<PathBuf> {
+        if item.in_root && valid(&item.title) {
+            check_dir(&self.storage.root)?;
+            return Ok(self.storage.root.join(&item.title));
+        }
         file_path(&self.storage.root, &self.categories, item.cat, &item.title)
     }
     pub(super) fn init_storage(&mut self) {
@@ -452,6 +458,7 @@ impl Profile {
         let dest = self.destination(u.cat, &u.name, None)?;
         let id = Uuid::new_v4();
         let entry = Entry {
+            in_root: false,
             id,
             cat: u.cat,
             title: u.name.clone(),
@@ -518,7 +525,11 @@ impl Profile {
         for e in &mut next.files {
             let old = self.locate(e)?;
             regular(&old)?;
-            let target = file_path(&root, &self.categories, e.cat, &e.title)?;
+            let target = if e.in_root && valid(&e.title) {
+                root.join(&e.title)
+            } else {
+                file_path(&root, &self.categories, e.cat, &e.title)?
+            };
             let mut src = BufReader::new(File::open(&old).map_err(io)?);
             let mut dest = File::create_new(&target).map_err(io)?;
             std::io::copy(&mut src, &mut dest).map_err(io)?;
@@ -559,6 +570,7 @@ impl Profile {
         if item.cat != cat || item.title != name {
             let target = self.destination(cat, &name, Some(id))?;
             regular(&old)?;
+            item.in_root = false;
             item.title = name;
             item.cat = cat;
             self.relocate(id, true, &old, &target, || {
@@ -571,6 +583,118 @@ impl Profile {
         self.storage = next;
         Ok(())
     }
+}
+// Индексируем только по команде. Ничего не перемещаем, не удаляем и не переходим по ссылкам.
+// Категории сохраняем первыми: после сбоя повторный проход безопасно подхватит пропущенные файлы.
+impl Profile {
+    fn index_disk(&mut self) -> Result<(usize, usize, usize)> {
+        self.available()?;
+        let mut cats = self.categories.clone();
+        let mut next = self.storage.clone();
+        let mut dirs = vec![(next.root.clone(), None, 0)];
+        let mut skipped = 0;
+        while let Some((dir, parent, depth)) = dirs.pop() {
+            check_dir(&dir)?;
+            for entry in fs::read_dir(dir).map_err(io)? {
+                let entry = entry.map_err(io)?;
+                let path = entry.path();
+                let meta = fs::symlink_metadata(&path).map_err(io)?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    skipped += 1;
+                    continue;
+                };
+                if !normal(&meta)
+                    || !valid(&name)
+                    || name.starts_with("~$")
+                    || name.ends_with(".part")
+                {
+                    skipped += 1;
+                    continue;
+                }
+                if meta.is_dir() {
+                    let id = if let Some(c) = cats.iter().find(|c| {
+                        c.parent == parent
+                            && (c.name.to_lowercase() == name.to_lowercase()
+                                || name == format!("~pim-{}", c.id) && !valid(&c.name))
+                    }) {
+                        c.id
+                    } else {
+                        if depth >= 5
+                            || name.chars().count() > 80
+                            || name.starts_with("~pim-")
+                            || name.trim() != name
+                        {
+                            skipped += 1;
+                            continue;
+                        }
+                        let id = Uuid::new_v4();
+                        cats.push(Category { id, name, parent });
+                        validate_categories(&cats, Some(id))?;
+                        id
+                    };
+                    dirs.push((path, Some(id), depth + 1));
+                    continue;
+                }
+                let cat = parent.unwrap_or_default();
+                if !meta.is_file()
+                    || next.files.iter().any(|e| {
+                        e.cat == cat
+                            && e.in_root == parent.is_none()
+                            && e.title.to_lowercase() == name.to_lowercase()
+                    })
+                {
+                    continue;
+                }
+                let mut hash = Sha256::new();
+                let Ok(mut input) = File::open(&path) else {
+                    skipped += 1;
+                    continue;
+                };
+                let mut buf = [0; 65536];
+                loop {
+                    let n = input.read(&mut buf).map_err(io)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&buf[..n]);
+                }
+                next.files.push(Entry {
+                    id: Uuid::new_v4(),
+                    in_root: parent.is_none(),
+                    cat,
+                    title: name,
+                    created: now(),
+                    modified: modified(&meta),
+                    size: meta.len(),
+                    hash: checksum(hash),
+                    trash: false,
+                    missing: false,
+                    changed: false,
+                    path: String::new(),
+                });
+            }
+        }
+        let counts = (
+            next.files.len() - self.storage.files.len(),
+            cats.len() - self.categories.len(),
+            skipped,
+        );
+        if counts.1 > 0 {
+            save(&self.path.join("categories.json"), &cats)?;
+            self.categories = cats;
+        }
+        if counts.0 > 0 {
+            save(&self.storage_path(), &next)?;
+            self.storage = next;
+        }
+        Ok(counts)
+    }
+}
+#[tauri::command]
+pub(super) async fn index_files(app: tauri::AppHandle) -> Result<(usize, usize, usize)> {
+    tauri::async_runtime::spawn_blocking(move || using(app.state(), Profile::index_disk))
+        .await
+        .map_err(|_| "Ошибка индексации")?
 }
 #[tauri::command]
 pub(super) fn file_list(store: State<Store>) -> Result<Storage> {
@@ -700,6 +824,27 @@ mod tests {
         let path = p.path.clone();
         drop(p);
         fs::remove_dir_all(path).unwrap()
+    }
+    #[test]
+    fn index_new_folders_without_moving_or_duplicating_files() {
+        let mut p = setup();
+        let root = p.storage.root.clone();
+        let nested = root.join("Отдел").join("Проект");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("План.txt"), b"plan").unwrap();
+        fs::write(root.join("Входящие.txt"), b"root").unwrap();
+        assert_eq!(p.index_disk().unwrap(), (2, 2, 0));
+        assert_eq!(p.index_disk().unwrap(), (0, 0, 0));
+        let path = p.path.clone();
+        drop(p);
+        let mut p = Profile::open(path).unwrap();
+        assert!(p.list_files().files.iter().all(|f| !f.missing));
+        let item = p.storage.files.iter().find(|f| f.in_root).unwrap();
+        assert_eq!(p.locate(item).unwrap(), root.join("Входящие.txt"));
+        let project = p.categories.iter().find(|c| c.name == "Проект").unwrap().id;
+        assert!(p.storage.files.iter().any(|f| f.cat == project));
+        assert_eq!(fs::read(nested.join("План.txt")).unwrap(), b"plan");
+        cleanup(p)
     }
     #[test]
     fn occupied_destination_keeps_both_files() {
