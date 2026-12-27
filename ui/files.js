@@ -14,7 +14,7 @@ function fileWorkspace(ui){
  async function scan(){
   storage=await invoke('file_list');
   // В индексе файлов время хранится с миллисекундами для проверки изменений.
-  return storage.files.map(f=>({...f,file:true,body:[],missing:f.missing||!!storage.error,modified:f.modified/1000}));
+  return storage.files.map(f=>({...f,filename:f.title,title:f.label||f.title,file:true,body:[],missing:f.missing||!!storage.error,modified:f.modified/1000}));
  }
  function update(deleted){
   $('folderOnDisk').title=storage.error?'Хранилище недоступно':'Открыть папку «'+catName(ui.destination())+'» в Проводнике';
@@ -141,7 +141,7 @@ function fileWorkspace(ui){
   await importFiles(Array.from(e.dataTransfer.files),cat);
  }
  function card(n){
-  const r=$('reader'),mime=n.title.split('.').pop().toLowerCase();
+  const r=$('reader'),mime=(n.filename||n.title).split('.').pop().toLowerCase();
   r.innerHTML=`<div class="cap">Файл · ${esc(catName(n.cat))}</div><h2>${esc(n.title)}</h2>
    <div class="sub">${summary(n)} · ${stamp(n.modified)}</div>
    <div id="filePreview"></div>
@@ -149,7 +149,7 @@ function fileWorkspace(ui){
    <div class="diskPath">${esc(n.path||storage.error)}</div>
    <details><summary>Свойства файла</summary><p>${size(n.size)} · Загружен ${stamp(n.created)}</p>
    <small>SHA-256 при загрузке</small><div class="diskPath">${esc(n.hash)}</div></details><hr>
-   ${n.trash?'':`<label>Имя файла<input id="fileName" value="${esc(n.title)}"></label>
+   ${n.trash?'':`<label>Название<input id="fileLabel" maxlength="250" placeholder="${esc(n.filename)}" value="${esc(n.label||'')}"></label><label>Имя файла<input id="fileName" value="${esc(n.filename)}"></label>
    <label>Категория<select id="fileCategory">${catOptions(n.cat)}</select></label>
    <button id="fileApply" class="primary">Сохранить</button>`}
    <p class="sub">При перемещении в удалённые файл остаётся на диске.</p>
@@ -158,14 +158,14 @@ function fileWorkspace(ui){
   async function change(cat,name,trash){
    if(busy)return;
    try{
-    await invoke('change_file',{id:n.id,cat,name,trash});
+    await invoke('change_file',{id:n.id,cat,name,trash,label:$('fileLabel')?.value.trim()??null});
     await ui.refresh();
     if(!trash)ui.reveal(n.id,cat);
     status(trash?'Карточка перемещена в удалённые':'Файл сохранён');
    }catch(e){status(String(e),true)}
   }
   if(!n.trash)$('fileApply').onclick=()=>change($('fileCategory').value,$('fileName').value.trim(),false);
-  $('fileTrash').onclick=()=>change(n.cat,n.title,!n.trash);
+  $('fileTrash').onclick=()=>change(n.cat,n.filename,!n.trash);
   const target=$('filePreview');
   if(n.missing){target.textContent=storage.error||'Файл не найден. Проверьте путь на диске.';return}
   // Встроенный просмотр не выполняет код загруженных документов.

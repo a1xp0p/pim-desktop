@@ -11,6 +11,9 @@ pub(super) struct Entry {
     in_root: bool,
     id: Uuid,
     cat: Uuid,
+    // На диске остаётся title. Метка меняется без перемещения файла.
+    #[serde(default)]
+    label: String,
     title: String,
     created: i64,
     modified: i64,
@@ -562,6 +565,7 @@ impl Profile {
             in_root: false,
             id,
             cat: u.cat,
+            label: String::new(),
             title: u.name.clone(),
             created: now(),
             modified: modified(&regular(&u.temp)?),
@@ -714,6 +718,16 @@ impl Profile {
         Ok(())
     }
     fn change_entry(&mut self, id: Uuid, cat: Uuid, name: String, trash: bool) -> Result<()> {
+        self.edit_entry(id, cat, name, trash, None)
+    }
+    pub(super) fn edit_entry(
+        &mut self,
+        id: Uuid,
+        cat: Uuid,
+        name: String,
+        trash: bool,
+        label: Option<String>,
+    ) -> Result<()> {
         self.available()?;
         let mut next = self.storage.clone();
         let item = next
@@ -722,6 +736,9 @@ impl Profile {
             .find(|f| f.id == id)
             .ok_or("Карточка не найдена")?;
         let old = self.locate(item)?;
+        if let Some(label) = label {
+            item.label = label;
+        }
         item.trash = trash;
         if item.cat != cat || item.title != name {
             let target = self.destination(cat, &name, Some(id))?;
@@ -818,6 +835,7 @@ impl Profile {
                     id: Uuid::new_v4(),
                     in_root: parent.is_none(),
                     cat,
+                    label: String::new(),
                     title: name,
                     created: now(),
                     modified: modified(&meta),
@@ -896,8 +914,9 @@ pub(super) fn change_file(
     cat: Uuid,
     name: String,
     trash: bool,
+    label: Option<String>,
 ) -> Result<()> {
-    using(store, |p| p.change_entry(id, cat, name, trash))
+    using(store, |p| p.edit_entry(id, cat, name, trash, label))
 }
 #[tauri::command]
 pub(super) async fn set_storage(app: tauri::AppHandle, root: PathBuf) -> Result<()> {

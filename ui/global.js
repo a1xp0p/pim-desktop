@@ -11,7 +11,7 @@ function globalSearch(){
  async function find(q){
   const found=[],has=values=>values.join(' ').toLowerCase().includes(q);
   const add=(type,title,go)=>found.push({type,title,go});
-  for(const t of tasks)if(!t.trash&&has([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],catName(t.cat),personName(t.assignee),personName(t.requester)]))
+  for(const t of tasks)if(!t.trash&&has([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],catName(t.cat),personName(t.assignee),personName(t.requester),...t.attachments.map(f=>f.name)]))
    add('Задачи',t.name,()=>agenda.task(t.id));
   for(const [id,title,type] of notes.find(q))add(type,title,()=>notes.open(id));
   for(const [id,title] of agenda.mail.matches(q))add('Почта',title,()=>agenda.open('mail',id));
@@ -46,7 +46,7 @@ function globalSearch(){
  input.onkeydown=e=>{
   if(e.key==='Escape'){hide();input.value='';e.preventDefault();e.stopPropagation();return}
   if(panel.hidden||!rows.length)return;
-  if(e.key==='Enter')choose(index);
+  if(e.key==='Enter'&&panel.querySelector('button'))choose(index);
   else if(['ArrowDown','ArrowUp'].includes(e.key))mark((index+rows.length+(e.key==='ArrowDown'?1:-1))%rows.length);
   else return;
   e.preventDefault();

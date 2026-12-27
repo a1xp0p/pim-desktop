@@ -19,8 +19,11 @@ function calendarWorkspace(ui){
  }
  function occurs(e,d){
   if(d<e.day||e.until&&d>e.until||e.skip.includes(d))return false;
-  return d===e.day||e.repeat==='day'||e.repeat==='week'&&new Date(e.day).getUTCDay()===new Date(d).getUTCDay()||
-   e.repeat==='month'&&d.slice(8)===e.day.slice(8)||e.repeat==='year'&&d.slice(5)===e.day.slice(5);
+  // День начала ограничивает серию снизу, но сам может не входить в выбранные дни.
+  if(e.repeat==='week')return (e.weekdays?.length?e.weekdays:[new Date(e.day).getUTCDay()]).includes(new Date(d).getUTCDay());
+  if(e.repeat==='month')return +d.slice(8)===+(e.monthDay||e.day.slice(8));
+  if(e.repeat==='year')return d.slice(5)===(e.annual||e.day.slice(5));
+  return d===e.day||e.repeat==='day';
  }
  const formats=new Map();
  function wall(ms,tz){
@@ -51,6 +54,22 @@ function calendarWorkspace(ui){
  const options=(obj,val)=>Object.entries(obj).map(([v,n])=>`<option value="${esc(v)}" ${v===String(val)?'selected':''}>${esc(n)}</option>`).join('');
  const commit=()=>save('calendar',events);
  async function update(next){await save('calendar',next);events=next;render();checkAlarms()}
+ function firstDate(e){
+  let d=e.day;
+  // Максимальный разрыв между 29 февраля при пропуске невисокового столетия.
+  for(let i=0;i<2930&&(!e.until||d<=e.until);i++,d=shift(d,1))if(occurs(e,d))return d;
+  return null
+ }
+ function details(r){
+  const origin=events.find(o=>o.id===r.id)||r;
+  const repeat=r.repeat==='week'?(r.weekdays||[new Date(origin.day).getUTCDay()]).map(i=>days[(i+6)%7]).join(', '):
+   r.repeat==='month'?(r.monthDay||origin.day.slice(8))+' числа':r.repeat==='year'?(r.annual||origin.day.slice(5)).split('-').reverse().join('.'):'';
+  const channel=(id,k)=>channelOptions(people.find(p=>p.id===id))[k||'']||'Канал недоступен';
+  return [r.source||day,r.allDay?'Весь день':r.time+' · '+r.duration+' мин',repeats[r.repeat]+' '+repeat,
+   r.repeat!=='none'?'С '+origin.day+(r.until?' по '+r.until+' включительно':''):'',
+   alarms[r.alarm], 'Мне · '+channel(people[0].id,r.personal||'local'),
+   ...(r.participants||[]).map(id=>personName(id)+' · '+channel(id,r.methods?.[id])),r.text].filter(Boolean).map(t=>'<p class="letterText">'+esc(t)+'</p>').join('')
+ }
  function edit(id,source,single=false,time='09:00',allDay=false){
   const e=events.find(o=>o.id===id);
   const start=(single?source:e?.day)||day;
@@ -62,33 +81,58 @@ function calendarWorkspace(ui){
    <div class="row"><label>Длительность, мин<input name="duration" type="number" min="1" max="1440" required value="${e?.duration||60}"></label>
    <label>Напомнить<select name="alarm">${options(alarms,e?.alarm??15)}</select></label></div>
    ${single?'':`<div class="row"><label>Повтор<select name="repeat">${options(repeats,e?.repeat||'none')}</select></label><label>По дату включительно<input type="date" name="until" value="${e?.until||''}"></label></div>`}
-   <label>Часовой пояс<select name="zone">${options(Object.fromEntries([...new Set([zone,e?.zone||zone,'UTC',...Intl.supportedValuesOf('timeZone')])].map(z=>[z,z])),e?.zone||zone)}</select></label>
+   <div id="repeatOptions"></div>
+   <label>Оповещение для меня<select name="personal">${methodOptions(people[0],e?.personal||'local')}</select></label>
    <label>Категория<select name="cat">${catOptions(e?.cat)}</select></label>
-   <details><summary>Участники</summary>${desk.checkList('participants',e?.participants)}</details>
+   <details><summary>Участники</summary><div id="participants" class="notifyPanel"></div></details>
    <label>Место и описание<textarea name="text" rows="3">${esc(e?.text||'')}</textarea></label>`,
    async v=>{
-    v.allDay=!!v.allDay;
+    v.zone=e?.zone||zone;v.allDay=!!v.allDay;
+    if(v.repeat==='week'){
+     v.weekdays=new FormData(form).getAll('weekday').map(Number);delete v.weekday;
+     if(!v.weekdays.length)throw Error('Выберите дни недели')
+    }
+    if(v.repeat==='year'){
+     v.annual=v.annualMonth+'-'+v.annualDay;delete v.annualMonth;delete v.annualDay;
+     if(iso(new Date('2000-'+v.annual))!=='2000-'+v.annual)throw Error('Проверьте день и месяц')
+    }
     if(v.allDay){v.time='00:00';v.duration=1440;v.zone=zone}
-    v.participants=new FormData(form).getAll('participants');
+    Object.assign(v,participants());
     if(!v.title.trim())throw Error('Введите название');
     if(!v.repeat||v.repeat==='none'){v.repeat='none';v.until=''}
     if(v.until&&v.until<v.day)throw Error('Проверьте конец серии');
-    const ms=instant(v.day,v.time,v.zone);
-    if(wall(ms,v.zone)!==v.day+'T'+v.time)throw Error('В это время часы переводятся. Выберите другое время.');
+    const first=firstDate({...v,skip:single?[]:e?.skip||[]});
+    if(!first)throw Error('В выбранном диапазоне нет повторов');
+    const ms=instant(first,v.time,v.zone);
+    if(wall(ms,v.zone)!==first+'T'+v.time)throw Error('В это время часы переводятся. Выберите другое время.');
     const item={...v,id:single||!e?crypto.randomUUID():e.id,skip:single?[]:e?.skip||[],created:Date.now(),seen:0};
     const next=events.filter(o=>o!==e);
     if(single)next.push({...e,skip:[...e.skip,source]});
     selectedId=item.id;day=wall(ms,zone).slice(0,10);localFilter='';showEvents=true;
     await update([...next,item]);
    });
+  const participants=recipientTable($('participants'),e?.participants,e?.methods,undefined,true);
   const controls=form.elements;
   controls.allDay.onchange=()=>{
-   for(const name of ['time','duration','zone']){
+   for(const name of ['time','duration']){
     controls[name].disabled=controls.allDay.checked;controls[name].closest('label').hidden=controls.allDay.checked
    }
   };
   controls.allDay.onchange();
-  if(!single){const f=form.elements;f.repeat.onchange=()=>f.until.disabled=f.repeat.value==='none';f.repeat.onchange()}
+  if(!single){
+   const f=form.elements,box=$('repeatOptions');
+   const numbers=(n,v)=>Array.from({length:n},(_,i)=>options({[String(i+1).padStart(2,'0')]:i+1},v)).join('');
+   f.repeat.onchange=()=>{
+    f.until.disabled=f.repeat.value==='none';
+    const date=f.day.value||start,annual=e?.annual||date.slice(5);
+    const chosen=e?.weekdays||[new Date(date).getUTCDay()];
+    box.innerHTML=f.repeat.value==='week'?'<div class="buttons">'+days.map((name,i)=>`<label class="personCheck"><input type="checkbox" name="weekday" value="${(i+1)%7}" ${chosen.includes((i+1)%7)?'checked':''}>${name}</label>`).join('')+'</div>':
+     f.repeat.value==='month'?`<label>День месяца<select name="monthDay">${numbers(31,e?.monthDay||date.slice(8))}</select></label>`:
+     f.repeat.value==='year'?`<div class="row"><label>Число<select name="annualDay">${numbers(31,annual.slice(3))}</select></label><label>Месяц<select name="annualMonth">${numbers(12,annual.slice(0,2))}</select></label></div>`:'';
+    if(f.repeat.value!=='none')box.insertAdjacentHTML('beforeend','<small>Время каждого повтора задаёт поле «Начало». Несуществующие даты пропускаются.</small>')
+   };
+   f.repeat.onchange()
+  }
  }
  function tile(r){
   return `<button class="calTile ${r.task?'deadline':''} ${selectedId===r.id&&r.day===day?'chosen':''}" data-pick="${r.id}" data-source="${r.source||''}" data-date="${r.day}" title="${esc(r.title)}">${r.task?'☐':r.allDay?'Весь день':r.carry?'↳':r.time} ${esc(r.title)}</button>`;
@@ -219,14 +263,14 @@ function calendarWorkspace(ui){
  }
  function render(id){
   const found=events.find(e=>e.id===id);
-  if(found){day=wall(instant(found.day,found.time,found.zone),zone).slice(0,10);selectedId=id;showEvents=true}
+  if(found){day=wall(instant(firstDate(found)||found.day,found.time,found.zone),zone).slice(0,10);selectedId=id;showEvents=true}
   const month=fmt(day,{month:'long',year:'numeric'}),first=monday(day.slice(0,8)+'01');
   const grid=Array.from({length:42},(_,i)=>shift(first,i));
   const number=d=>`<button data-date="${d}" class="${day===d?'active':''} ${d===date()?'today':''} ${d.slice(0,7)!==day.slice(0,7)?'muted':''}">${+d.slice(8)}</button>`;
   left.innerHTML=`<div class="cap">Календарь</div><h2>${month}</h2><div class="miniCal">${days.map(x=>`<small>${x}</small>`).join('')}${grid.map(number).join('')}</div>
   <hr>
   <label><input id="eventCheck" type="checkbox" ${showEvents?'checked':''}> События</label><label><input id="taskCheck" type="checkbox" ${showTasks?'checked':''}> Сроки задач</label>
-  <hr><div class="cap">Часовой пояс</div><p class="sub">${zone}</p>`;
+  `;
   top.innerHTML=`<button data-act="prev" title="Назад">‹</button><button data-act="today">Сегодня</button><button data-act="next" title="Вперёд">›</button><div class="switches">${Object.entries({day:'День',week:'Неделя',month:'Месяц'}).map(([k,v])=>`<button data-act="${k}" class="${mode===k?'active':''}">${v}</button>`).join('')}</div><button class="primary" data-act="new">＋ Событие</button>`;
   let html='';
   if(query()){
@@ -270,7 +314,7 @@ function calendarWorkspace(ui){
   if(r){
    right.innerHTML+=`<hr><div class="cap">${r.task?'Срок задачи':esc(catName(r.cat))}</div><h2>${esc(r.title)}</h2>`;
    if(r.task)right.innerHTML+=`<button data-task-link="${r.id}" class="primary">Открыть задачу</button>`;
-   else right.innerHTML+=`<b>${r.allDay?'Весь день':(r.carry?'С предыдущего дня · ':'')+r.time+' · '+r.duration+' мин'}</b><p class="sub">${alarms[r.alarm]}${series?' · '+repeats[r.repeat]:''}${r.zone!==zone?' · '+esc(r.zone):''}</p>${r.participants?.length?'<p>Участники · '+esc(r.participants.map(personName).join(', '))+'</p>':''}<p class="letterText">${esc(r.text)}</p>
+   else right.innerHTML+=`${details(r)}
     ${series?'<button data-act="one">Изменить только этот повтор</button>':''}
     <button class="outline" data-act="edit">${series?'Изменить серию':'Изменить'}</button>
     ${series?'<button data-act="skip">Пропустить этот повтор</button>':''}
@@ -292,6 +336,7 @@ function calendarWorkspace(ui){
      start=clock(minutes(hour)+quarter*15)
     }
     day=d;selectedId=pick||'';selectedSource=el.dataset.source||'';render();
+    if(pick)right.querySelector('hr')?.scrollIntoView({block:'start'});
     if(start||el.dataset.all)edit(null,null,false,start,!!el.dataset.all);
     return
    }
@@ -325,6 +370,10 @@ function calendarWorkspace(ui){
   const alarm=$('alarm'),now=Date.now();
   for(const e of events){
    const when=due(e,now);if(!when)continue;
+   const me=people[0].id;
+   // Ключ привязан к началу повтора, поэтому отсрочка не создаёт второе сообщение.
+   desk.enqueue([...new Set([...(e.participants||[]),me])],{...e.methods,[me]:e.personal||'local'},e.title+' · '+stamp(when/1000),'event:'+e.id+':'+when).catch(ui.report);
+   if(e.personal==='off'||(e.personal&&!['local','sound'].includes(e.personal))){e.seen=when;e.snooze=0;commit().catch(ui.report);continue}
    alarm.innerHTML=`<div class="cap">Напоминание · ${stamp(when/1000)}</div><h2>${esc(e.title)}</h2><p class="letterText">${esc(e.text)}</p><div class="row"><button class="outline">Через 10 мин</button><button class="primary">Готово</button></div>`;
    alarm.oncancel=ev=>ev.preventDefault();
    alarm.onclick=run(async ev=>{
@@ -332,7 +381,7 @@ function calendarWorkspace(ui){
     if(b.classList.contains('primary')){e.seen=when;e.snooze=0}else{e.snooze=Date.now()+600000;e.waiting=when}
     await commit();alarm.close();checkAlarms();
    });
-   alarm.showModal();invoke('alarm_attention').catch(ui.report);return;
+   alarm.showModal();invoke('alarm_attention',{sound:e.personal==='sound'}).catch(ui.report);return;
   }
  }
  return {replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
@@ -342,6 +391,9 @@ function calendarWorkspace(ui){
    if(events.length&&events[0].title!=='Проверка')throw Error('calendar restart');
    const e={title:'Проверка',id:crypto.randomUUID(),day:'2024-02-29',time:'10:00',zone:'UTC',repeat:'year',skip:[],alarm:15,created:0,seen:0};
    if(!occurs(e,'2028-02-29')||occurs(e,'2025-02-28')||!due(e,Date.parse('2024-02-29T09:49Z'))||instant('2026-07-01','10:00','Europe/Berlin')!==Date.parse('2026-07-01T08:00Z'))throw Error('calendar zone');
+   const multi={...e,repeat:'week',weekdays:[1,3],until:'2024-03-06'};
+   if(occurs(multi,e.day)||firstDate(multi)!=='2024-03-04'||!occurs(multi,multi.until)||occurs(multi,'2024-03-11'))throw Error('weekdays');
+   if(!occurs({...multi,repeat:'month',monthDay:'05'},'2024-03-05')||!occurs({...multi,repeat:'year',annual:'03-03'},'2024-03-03'))throw Error('month/year');
    e.skip.push('2028-02-29');if(occurs(e,'2028-02-29'))throw Error('skip');
    await update([e]);if((await invoke('agenda_load',{area:'calendar'}))[0].id!==e.id)throw Error('calendar disk');
    mode='week';render();
@@ -360,15 +412,18 @@ function calendarWorkspace(ui){
    if(events.at(-1).time!=='10:15'||events.at(-1).duration!==75||day!==shift(originalDay,1))throw Error('move');
    day=originalDay;mode='day';await update([e]);
    if(body.querySelectorAll('.hourGrid>small').length!==desk.prefs.last-desk.prefs.first+1)throw Error('day hours');
-   edit();const form=$('agendaDialog').querySelector('form');
-   if(!form.elements.zone.value||!form.elements.cat.value)throw Error('calendar form');
-   form.querySelector('[name=participants]').checked=true;
-   form.elements.namedItem('title').value='Обсуждение проекта';
-   if(!form.checkValidity())throw Error('calendar form validity');
-   form.requestSubmit();
+   const person={id:crypto.randomUUID(),name:'Тестовый контакт',routes:{}};
+   people.push(person);edit();const fresh=$('agendaDialog').querySelector('form');
+   if(fresh.elements.zone||!fresh.elements.cat.value)throw Error('calendar form');
+   $('participants').querySelector('select').value=person.id;
+   $('participants').querySelector('[data-invite]').click();
+   people.pop();
+   fresh.elements.namedItem('title').value='Обсуждение проекта';
+   if(!fresh.checkValidity())throw Error('calendar form validity');
+   fresh.requestSubmit();
    for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(resolve=>setTimeout(resolve,20));
    const stored=await invoke('agenda_load',{area:'calendar'});
-   if(!stored.at(-1).participants?.includes(people[0].id))throw Error('participants');
+   if(!stored.at(-1).participants?.includes(person.id))throw Error('participants');
    if($('agendaDialog').open||stored.at(-1)?.title!=='Обсуждение проекта')throw Error('calendar form save');
   }};
 }

@@ -18,7 +18,14 @@ const LIMIT: usize = 25 * 1024 * 1024;
 
 // Сигнализируем на панели задач, не переводя фокус с другого приложения.
 #[tauri::command]
-pub fn alarm_attention(window: tauri::WebviewWindow) {
+pub fn alarm_attention(window: tauri::WebviewWindow, sound: Option<bool>) {
+    // Соблюдаем настройки системного звука, громкость не меняем.
+    #[cfg(windows)]
+    if sound.unwrap_or(false) {
+        unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0x40);
+        }
+    }
     let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
 }
 
@@ -185,6 +192,74 @@ pub fn get_part(store: State<Store>, id: Uuid) -> Result<tauri::ipc::Response> {
             .map(tauri::ipc::Response::new)
             .map_err(io)
     })
+}
+// Открываем изолированную копию. Не передаём имена из писем командной оболочке
+// и не запускаем исполняемые вложения или ярлыки из импортированного профиля.
+#[tauri::command]
+pub fn open_part(store: State<Store>, id: Uuid, name: String) -> Result<()> {
+    let ext = std::path::Path::new(&name)
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(
+        ext.as_str(),
+        "pdf"
+            | "docx"
+            | "doc"
+            | "xlsx"
+            | "xls"
+            | "pptx"
+            | "ppt"
+            | "odt"
+            | "ods"
+            | "rtf"
+            | "txt"
+            | "md"
+            | "log"
+            | "json"
+            | "csv"
+            | "jpg"
+            | "jpeg"
+            | "bmp"
+            | "png"
+            | "webp"
+            | "gif"
+            | "mp3"
+            | "mp4"
+            | "wav"
+            | "zip"
+            | "7z"
+    ) {
+        return Err("Для безопасности прямое открытие этого типа отключено".into());
+    }
+    let file = using(store, |p| {
+        let folder = p.path.join("preview");
+        fs::create_dir_all(&folder).map_err(io)?;
+        let file = folder.join(format!("{}.{ext}", Uuid::new_v4()));
+        fs::copy(part(&p.path, id), &file).map_err(io)?;
+        Ok(file)
+    })?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<_> = file.as_os_str().encode_wide().chain([0]).collect();
+        // Windows получает полный путь к копии, без аргументов запуска.
+        let code = unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if code as usize > 32 {
+            return Ok(());
+        }
+    }
+    Err("Не удалось открыть вложение".into())
 }
 fn parse(dir: &Path, key: String, raw: &[u8]) -> Result<Value> {
     let msg = MessageParser::default()

@@ -21,9 +21,10 @@ function materialTable(refresh,plain,files){
   add('modified','Изменено',160,true,n=>n.modified,stamp);
   add('created','Создано',160,false,n=>n.created,stamp);
   if(kind==='file'){
+   add('filename','Имя файла',195,true);
    add('size','Размер',98,true,n=>n.size,(_,n)=>files.summary({...n,missing:false,changed:false}));
    add('state','Состояние',125,true,n=>n.missing?'Не найден':n.changed?'Изменён вне PIM':'Доступен');
-   add('ext','Расширение',96,false,n=>n.title.includes('.')?n.title.split('.').pop():'');
+   add('ext','Расширение',96,false,n=>n.filename.includes('.')?n.filename.split('.').pop():'');
    add('path','Путь',270,false);
    add('hash','SHA-256',230,false)
   }

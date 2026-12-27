@@ -280,7 +280,7 @@ function aiWorkspace(){
   }
  });
  $('aiComposer').onsubmit=e=>{e.preventDefault();run(send)()};
- $('aiInput').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();run(send)()}};
+
  panel.oncancel=e=>{e.preventDefault();run(close)()};
  $('aiClose').onclick=run(close);
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));

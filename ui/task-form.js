@@ -4,58 +4,54 @@ function taskForm(root,t,write){
  const field=(k,label,values)=>`<label>${label}${values?
  `<select data-key="${k}">${options(values,t[k])}</select>`:
  `<textarea data-key="${k}" rows="2" ${k==='name'?'maxlength="200" required':''}>${esc(t[k])}</textarea>`}</label>`;
- root.innerHTML=`<div class="buttons taskTabs"><button class="active" data-page="task">Задача</button><button data-page="notify"></button></div>
- <div class="notifyPanel" hidden></div><div class="taskFields">
- ${field('name','Название')}
+ root.innerHTML=`<div class="buttons taskTabs"><button class="active" data-page="task">Задача</button><button data-page="notify"></button><button data-page="result">Результат</button><button data-page="files">Файлы</button><button data-page="history">История</button></div>
+ <div class="notifyPanel" data-tab="notify" hidden></div>
+ <div data-tab="result" hidden>${field('result',t.state===6?'Причина отмены':'Результат')}</div>
+ <div data-tab="files" hidden></div><div data-tab="history" hidden>${t.id?`<div id="events">${history(t)}</div>`:'История появится после создания задачи'}</div>
+ <div class="taskFields" data-tab="task">
+ <label>Название<input data-key="name" maxlength="200" value="${esc(t.name)}" required></label>
  <div class="row"><label>Постановщик<select data-key="requester">${personOptions(t.requester)}</select></label>
  <label>Исполнитель<select data-key="assignee">${personOptions(t.assignee)}</select></label></div>
  <div class="row"><label>Крайний срок<input type="date" min="0001-01-01" max="9999-12-31" data-key="due" value="${esc(t.due)}"></label>${field('priority','Приоритет',levels)}</div>
  <div class="sub">Описание</div><div class="buttons richBar">${richBar()}</div>
  <div data-key="description" class="mailHTML" role="textbox" aria-label="Описание" contenteditable="true"></div>
  <div class="waiting" ${t.state===4?'':'hidden'}>${field('wait','Чего ждём')}</div>
- ${field('result',t.state===6?'Причина отмены':'Результат')}
  <div class="row"><label>Категория<select data-key="cat">${catOptions(t.cat)}</select></label>${field('state','Статус',states)}</div>
  </div>`;
- const notify=root.querySelector('.notifyPanel'),fields=root.querySelector('.taskFields');
+ const notify=root.querySelector('.notifyPanel');
  if(t.id)notify.id='taskNotify';
- function recipients(){
-  const available=people.filter(p=>!t.notify.includes(p.id));
-  root.querySelector('[data-page=notify]').textContent='Оповестить · '+t.notify.length;
-  notify.innerHTML=`<div class="row"><select aria-label="Контакт">${available.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button data-invite ${available.length?'':'disabled'}>＋ Добавить</button></div>
-   <table><thead><tr><th>Контакт</th><th>Действие</th></tr></thead><tbody>${t.notify.map(id=>`<tr><td>${esc(personName(id))}</td><td><button data-exclude="${id}">Убрать</button></td></tr>`).join('')}</tbody></table>`
- }
- recipients();
+ const count=()=>root.querySelector('[data-page=notify]').textContent='Оповестить · '+t.notify.length;
+ count();
+ recipientTable(notify,t.notify,t.methods,(ids,methods)=>{
+  write('notify',ids);write('methods',methods);count();if(t.id)flush()
+ });
+ taskFiles(root.querySelector('[data-tab=files]'),t,write);
  root.onclick=e=>{
-  const d=e.target.closest('button')?.dataset;if(!d)return;
-  if(d.page){
-   fields.hidden=d.page==='notify';notify.hidden=!fields.hidden;
-   root.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===d.page))
-  }
-  if(d.invite!==undefined||d.exclude){
-   const id=notify.querySelector('select').value;
-   write('notify',d.exclude?t.notify.filter(k=>k!==d.exclude):[...new Set([...t.notify,id])]);
-   recipients();if(t.id)flush()
-  }
+  const page=e.target.closest('[data-page]')?.dataset.page;if(!page)return;
+  root.querySelectorAll('[data-tab]').forEach(p=>p.hidden=p.dataset.tab!==page);
+  root.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page))
  };
  root.oninput=e=>{
-  if(e.target.tagName==='TEXTAREA')write(e.target.dataset.key,e.target.value)
+  if(e.target.tagName==='TEXTAREA'||e.target.dataset.key==='name')write(e.target.dataset.key,e.target.value)
  };
  root.onchange=async e=>{
   const el=e.target,k=el.dataset.key;
-  if(!k||el.tagName==='TEXTAREA')return;
+  if(!k||k==='name'||el.tagName==='TEXTAREA')return;
   if(!el.validity.valid){el.reportValidity();return}
   write(k,['priority','state'].includes(k)?Number(el.value):el.value);
   root.querySelector('.waiting').hidden=t.state!==4;
-  if(t.id&&await flush())list()
+  // Chromium присылает change после каждой цифры года. Не пересоздаём поле в фокусе.
+  if(t.id&&k!=='due'&&await flush())list(k!=='state')
  };
  taskEditor(root,t,write)
 }
 function newFields(name){
  return {name,assignee:people[0].id,requester:people[0].id,cat:$('categoryFilter').value||cats[0].id,
- state:0,priority:1,due:'',description:'',rich:'',result:'',wait:'',star:false,trash:false,notify:[]}
+ state:0,priority:1,due:date(5),methods:{},attachments:[],description:'',rich:'',result:'',wait:'',star:false,trash:false,notify:[]}
 }
 async function createTask(fields){
  const saved=await invoke('write_task',{id:null,revision:0,fields});
+ if($('requesterFilter').value!==saved.requester)$('requesterFilter').value='';
  if($('assigneeFilter').value!==saved.assignee)$('assigneeFilter').value='';
  if(!inside(saved.cat,$('categoryFilter').value))$('categoryFilter').value=$('rootFilter').value='';
  tasks.push(saved);selected=saved;
@@ -80,5 +76,15 @@ async function newTaskWindow(){
   try{await createTask(draft);dialog.close()}catch(err){dialog.querySelector('.late').textContent=String(err)}
   finally{dialog.inert=false}
  };
+ // Размер задаётся самому окну, независимо от высоты открытой вкладки.
+ const key=testingMode?'pim.testTaskSize':'pim.taskSize';
+ try{
+  const [w,h]=JSON.parse(localStorage.getItem(key));
+  if(w>0&&h>0){dialog.style.width=w+'px';dialog.style.height=h+'px'}
+ }catch{}
+ const resize=new ResizeObserver(()=>{
+  if(dialog.open&&dialog.offsetWidth)try{localStorage.setItem(key,JSON.stringify([dialog.offsetWidth,dialog.offsetHeight]))}catch{}
+ });
+ dialog.addEventListener('close',()=>resize.disconnect(),{once:true});resize.observe(dialog);
  dialog.showModal();dialog.querySelector('[data-key=name]').focus()
 }

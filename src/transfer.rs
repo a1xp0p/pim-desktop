@@ -327,6 +327,55 @@ mod tests {
         fs::write(p.path.join("records.json"), br#"{"types":[],"items":[]}"#).unwrap();
         let img = format!("images/{}.png", Uuid::new_v4());
         fs::write(p.path.join(&img), b"png").unwrap();
+        // Проверяем содержимое новых реквизитов и общих двоичных вложений,
+        // оставляя оригинал рабочего файла только в исходном каталоге.
+        let storage: Value = parse(&p.path.join("storage.json")).unwrap();
+        let file: Uuid = serde_json::from_value(storage["files"][0]["id"].clone()).unwrap();
+        p.edit_entry(
+            file,
+            Uuid::nil(),
+            "не копировать.txt".into(),
+            false,
+            Some("Метка".into()),
+        )
+        .unwrap();
+        let part = Uuid::new_v4();
+        fs::create_dir_all(p.path.join("mail-parts")).unwrap();
+        let key = format!("mail-parts/{part}");
+        fs::write(p.path.join(&key), b"abc").unwrap();
+        let task = p
+            .upsert(
+                None,
+                0,
+                Fields {
+                    name: "Тест".into(),
+                    notify: vec![Uuid::nil()],
+                    methods: [(Uuid::nil(), "local".into())].into(),
+                    attachments: vec![Attachment {
+                        id: part,
+                        name: "a.txt".into(),
+                        size: 3,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        for (file, value) in [
+            (
+                "calendar.json",
+                json!([{"weekdays":[1,3],"methods":{"me":"local"},"until":"2027-01-31"}]),
+            ),
+            (
+                "mail.json",
+                json!({"accounts":[],"messages":[],"rules":[{"useFrom":true,"useSubject":false}]}),
+            ),
+            (
+                "layout.json",
+                json!({"pim.categoryOrder":"{}","pim.taskSize":"[700,600]"}),
+            ),
+        ] {
+            save(&p.path.join(file), &value).unwrap();
+        }
         let snapshot = export(&p, &base).unwrap();
         assert!(!snapshot.join("Файлы").exists());
         assert!(!snapshot.join("profile.lock").exists());
@@ -335,9 +384,20 @@ mod tests {
         assert_eq!(fs::read(restored.join(&img)).unwrap(), b"png");
         assert!(!restored.join("Файлы/не копировать.txt").exists());
         assert!(restored.join("records.json").exists());
+        assert_eq!(fs::read(restored.join(&key)).unwrap(), b"abc");
+        let copy: Task = parse(&restored.join(format!("tasks/{}.json", task.id))).unwrap();
+        assert_eq!(copy.fields.attachments[0].id, part);
+        assert_eq!(copy.fields.methods[&Uuid::nil()], "local");
+        for name in ["calendar.json", "mail.json", "layout.json"] {
+            assert_eq!(
+                fs::read(p.path.join(name)).unwrap(),
+                fs::read(restored.join(name)).unwrap()
+            );
+        }
         let original: Value = parse(&p.path.join("storage.json")).unwrap();
         let blank: Value = parse(&restored.join("storage.json")).unwrap();
         assert_eq!(blank["files"], original["files"]);
+        assert_eq!(blank["files"][0]["label"], "Метка");
         let connected = import(&p, &snapshot, &p.storage.root).unwrap();
         let attached: Value = parse(&folder(&base, connected).join("storage.json")).unwrap();
         assert_eq!(attached, original);

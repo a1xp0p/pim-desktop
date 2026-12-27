@@ -28,9 +28,20 @@ struct Change {
     trash: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Attachment {
+    id: Uuid,
+    name: String,
+    size: u64,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Fields {
     #[serde(default)]
     notify: Vec<Uuid>,
+    // Старые карточки открываются без вложений и с выбором канала по контакту.
+    #[serde(default)]
+    methods: std::collections::BTreeMap<Uuid, String>,
+    #[serde(default)]
+    attachments: Vec<Attachment>,
     name: String,
     #[serde(default)]
     assignee: Uuid,
@@ -650,6 +661,7 @@ fn main() {
             mail::agenda_save,
             mail::mail_secret,
             mail::mail_part,
+            mail::open_part,
             mail::get_part,
             mail::receive_mail,
             mail::send_mail,

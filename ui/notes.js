@@ -146,7 +146,7 @@ function noteWorkspace(){
  };
  const plain=parts=>parts.map(p=>typeof p==='string'?p:p.image?'':plain(p.children)+(p.tag==='br'||['p','div','li'].includes(p.tag)?' ':'')).join('');
  // Для сервиса разрешены только обычные реквизиты. Ссылки на пароли не раскрываем.
- function matches(n,q){return [n.title,plain(n.body),path(n.cat),...(n.service?Object.keys(services.fields).map(k=>n[k]):[])].join(' ').toLowerCase().includes(q)}
+ function matches(n,q){return [n.title,n.filename,plain(n.body),path(n.cat),...(n.service?Object.keys(services.fields).map(k=>n[k]):[])].join(' ').toLowerCase().includes(q)}
  function searchLinks(q){
   for(const n of data.filter(n=>!n.trash&&matches(n,q))){
    const b=document.createElement('button');b.dataset.note=n.id;b.textContent=(n.custom?n.custom+' · ':n.service?'ИТ-сервис · ':n.file?'Файл · ':'Заметка · ')+n.title;$('matches').append(b);
@@ -160,7 +160,7 @@ function noteWorkspace(){
  function folders(){
   const used=data.filter(n=>!n.trash);
   function node(c){
-   const id=c?.id||'',children=cats.filter(k=>k.parent===(id||null)),closed=collapsed.has(id);
+   const id=c?.id||'',children=siblings(id||null),closed=collapsed.has(id);
    const count=id?used.filter(n=>inside(n.cat,id)).length:used.length;
    const toggle=children.length&&id?`<button class="twisty" data-fold="${id}" aria-label="Раскрыть или свернуть" aria-expanded="${!closed}">${closed?'›':'⌄'}</button>`:id?'<i></i>':'';
    return `<div class="folderRow ${c&&!c.parent?'rootCat':''} ${id===folder&&!deleted?'active':''}">${toggle}<button data-dir="${id}">${icon(id?1:2)}<b>${esc(titleOf(id))}</b><span>${count}</span></button>${id?'<button title="Изменить категорию" class="catEdit" data-editcat="'+id+'">✎</button>':''}</div>`+(closed?'':children.map(node).join(''));
@@ -279,10 +279,6 @@ function noteWorkspace(){
    localFilter='';render();status(trash?'Заметка перемещена в удалённые':'Заметка восстановлена');
   }catch(e){status(String(e),true)}
  }
- function expand(on){
-  $('dataView').classList.toggle('expanded',on);
-  $('expandEditor').textContent=on?'Свернуть':'Развернуть';
- }
  function edit(n){
   releaseImages();editing=true;current=n;changed=false;
   $('reader').hidden=true;$('composer').hidden=false;
@@ -321,7 +317,7 @@ function noteWorkspace(){
  async function finish(){
   if(!editing)return true;
   if(!await saveNote())return false;
-  editing=false;expand(false);
+  editing=false;
   if(current&&!localFilter&&folder&&!(inside(current.cat,folder)&&$('includeChildren').checked))folder=current.cat;
   render();return true;
  }
@@ -369,7 +365,6 @@ function noteWorkspace(){
   const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);
   body.onpaste(e);
  };
- $('noteTitle').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();body.focus()}};
  body.ondrop=e=>e.preventDefault();
  const tools=[
   ['bold','<b>Ж</b>','Полужирный · Ctrl+B'],['italic','<i>К</i>','Курсив · Ctrl+I'],
@@ -390,11 +385,11 @@ function noteWorkspace(){
   mark();
  };
  body.oninput=$('noteTitle').oninput=$('noteCategory').onchange=mark;
- $('expandEditor').onclick=()=>expand(!$('dataView').classList.contains('expanded'));
+
  $('doneNote').onclick=finish;
  $('undoNote').onclick=async()=>{
   if(writing||pending.size)return;
-  clearTimeout(timer);changed=false;editing=false;expand(false);render();
+  clearTimeout(timer);changed=false;editing=false;render();
  };
  $('noteRight').onclick=e=>{if(e.target.tagName==='IMG'&&!editing)preview(e.target)};
  $('noteTree').onclick=async e=>{
@@ -540,7 +535,7 @@ function noteWorkspace(){
   localFilter='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
  }
  return {
-  reload,filterKind,materials:()=>data.filter(n=>!n.custom&&!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
+  reload,filterKind,materials:()=>data.filter(n=>!n.custom&&!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.filename||n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
   folder:()=>folder, currentId:()=>current?.id,
   accept(n){update(n);if(active()){folder=n.cat;deleted=false;kind='all';localFilter='';render()}},
   find:q=>data.filter(n=>!n.trash&&matches(n,q)).map(n=>[n.id,n.title,n.custom||(n.service?'ИТ-сервис':n.file?'Файл':'Заметка')]),

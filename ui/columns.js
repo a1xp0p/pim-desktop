@@ -10,7 +10,7 @@ function setupColumns(refresh,warn,prefix=''){
  const header=el('columns'), table=el('taskTable'), dialog=el('columnDialog');
  let defaults=[
   ['number','№',52],['name','Задача',210],['state','Статус',120],
-  ['due','Срок',99],['assignee','Исполнитель',128],['cat','Категория',123],
+  ['due','Срок',99],['assignee','Исполнитель',128],['requester','Постановщик',128],['cat','Категория',123],
   ['priority','Приоритет',112],['created','Создана',150],['modified','Изменена',150]
  ].map(([key,title,width])=>({key,title,width,visible:true}));
  const copy=items=>items.map(item=>({...item}));
@@ -24,7 +24,7 @@ function setupColumns(refresh,warn,prefix=''){
    key=test?'pim.testDataColumns.v1':'pim.dataColumns.v1';
    el('columnTitle').textContent='Колонки · '+title;
    order={sort:'modified',direction:-1}
-  }else key=test?'pim.testColumns.v1':'pim.taskColumns.v1';
+  }else key=test?'pim.testColumns.v2':'pim.taskColumns.v1';
   config=copy(defaults);
   try{
    const layouts=JSON.parse(localStorage.getItem(key));
@@ -185,7 +185,7 @@ function setupColumns(refresh,warn,prefix=''){
    check(visible[0].key==='name'&&visible[0].width===248&&!visible.some(c=>c.key==='modified'),'restored columns');
   }
   el('configure').click();el('defaultColumns').click();el('columnForm').requestSubmit();
-  check(visible.length===9&&visible[0].key==='number'&&visible[1].width===210,'default layout');
+  check(visible.length===defaults.length&&visible.some(c=>c.key==='requester')&&visible[0].key==='number'&&visible[1].width===210,'default layout');
   const transfer=new DataTransfer();
   const dragEvent=(type,target,x=0)=>target.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:transfer,clientX:x}));
   const destination=header.children[1];
@@ -199,7 +199,7 @@ function setupColumns(refresh,warn,prefix=''){
   width.value='248';width.dispatchEvent(new Event('input',{bubbles:true}));
   el('fieldRows').lastElementChild.querySelector('[type=checkbox]').click();
   el('columnForm').requestSubmit();
-  check(header.children.length===8&&header.firstElementChild.dataset.col==='name','column order and visibility');
+  check(header.children.length===defaults.length-1&&header.firstElementChild.dataset.col==='name','column order and visibility');
   const grip=header.querySelector('.grip');
   grip.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
   check(visible[0].width===256&&Math.abs(table.offsetWidth-el('items').clientWidth)<3,'resize column');

@@ -39,7 +39,7 @@ function agendaWorkspace(){
  }
  async function task(id){
   if(!await notes.switchTo(false))return;
-  view=null;$('rootFilter').value=$('assigneeFilter').value=$('categoryFilter').value='';
+  view=null;$('requesterFilter').value=$('rootFilter').value=$('assigneeFilter').value=$('categoryFilter').value='';
   selected=tasks.find(t=>t.id===id);list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});
  }
  function modal(title,html,submit,label='Сохранить'){
@@ -63,7 +63,7 @@ function agendaWorkspace(){
    }
   }
  }
- return {task,mail,modal,calendar,mailActive:()=>current===mail,open,leave,links,finish,active:()=>!!current,search:()=>current.search(),
+ return {save,task,mail,modal,calendar,mailActive:()=>current===mail,open,leave,links,finish,active:()=>!!current,search:()=>current.search(),
   key(e){if(e.ctrlKey&&['KeyN','KeyF','KeyS'].includes(e.code)){e.preventDefault();if(e.code==='KeyF')$('query').focus();else if(e.code==='KeyN')run(current.create)();else run(current.commit)()}},
   async init(test){testing=test;for(const [area,page] of [['calendar',calendar],['mail',mail]])page.init(await invoke('agenda_load',{area}))},
   async test(){

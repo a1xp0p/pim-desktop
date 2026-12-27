@@ -15,7 +15,7 @@ function desktopWorkspace(){
  const checkList=(name,ids=[])=>people.map(p=>`<label class="personCheck"><input type="checkbox" name="${name}" value="${p.id}" ${ids.includes(p.id)?'checked':''}>${esc(p.name)}</label>`).join('');
  function folders(root,chosen,collapsed,onSelect){
   const node=c=>{
-   const children=cats.filter(k=>k.parent===c.id);
+   const children=siblings(c.id);
    const closed=collapsed.has(c.id);
    return `<div class="folderRow ${!c.parent?'rootCat':''} ${chosen===c.id?'active':''}">${children.length?`<button class="twisty" data-toggle="${c.id}">${closed?'›':'⌄'}</button>`:'<i></i>'}<button data-dir="${c.id}"><b>${esc(c.name)}</b></button>${onSelect?'':`<button class="catEdit" data-editcat="${c.id}" title="Изменить">✎</button>`}</div>`+(closed?'':children.map(x=>node(tree.find(t=>t.id===x.id))).join(''));
   };
@@ -29,7 +29,7 @@ function desktopWorkspace(){
   root.querySelectorAll('.folderRow').forEach(row=>row.style.paddingLeft=14*tree.find(c=>c.id===row.querySelector('[data-dir]').dataset.dir).depth+'px');
   root.onclick=run(async e=>{
    const d=e.target.closest('button')?.dataset;if(!d||!await flush())return;
-   if(d.toggle){if(collapsed.has(d.toggle))collapsed.delete(d.toggle);else collapsed.add(d.toggle);if(onSelect&&collapsed.has(d.toggle)&&inside(chosen,d.toggle))return onSelect(d.toggle);return folders(root,chosen,collapsed,onSelect)}
+   if(d.toggle){if(collapsed.has(d.toggle))collapsed.delete(d.toggle);else collapsed.add(d.toggle);if(onSelect&&collapsed.has(d.toggle)&&inside(chosen,d.toggle))return onSelect(d.toggle);if(onSelect)return onSelect(chosen);return folders(root,chosen,collapsed,onSelect)}
    if(d.editcat)return editCat(d.editcat,root);
    if(onSelect)return onSelect(d.dir);
    $('categoryFilter').value=d.dir===chosen?$('rootFilter').value:d.dir;localFilter='';list();
@@ -42,7 +42,7 @@ function desktopWorkspace(){
  function renameInTree(root,c){
   const button=root.querySelector('[data-dir="'+c.id+'"]');if(!button)return;
   const input=document.createElement('input');input.className='renameCat';input.maxLength=80;
-  input.value=c.name;input.title='Enter — сохранить, Esc — отменить';input.setAttribute('aria-label','Название категории');
+  input.value=c.name;input.title='Ctrl+Enter — сохранить, Esc — отменить';input.setAttribute('aria-label','Название категории');
   let done=false;
   async function commit(cancel){
    if(done)return;done=true;
@@ -102,7 +102,7 @@ function desktopWorkspace(){
   body.innerHTML=`<div class="buttons" id="catTools">
    <button id="setCat" class="primary">＋ Категория</button><button id="childCat">Добавить подкатегорию</button>
    <button id="editCat">Редактировать</button><button id="moveCat">Переместить</button><button id="deleteCat">Удалить</button>
-   </div><div id="settingCats"></div>`;
+   </div><label>Сортировка<select id="categoryMode"><option value="alpha">По алфавиту</option><option value="manual">Вручную · перетащите внутри одной папки</option></select></label><div id="settingCats"></div>`;
   right.innerHTML+='<p>Выберите строку в дереве, затем команду сверху. «＋ Категория» создаёт папку верхнего уровня. Доступно до пяти уровней вложенности.</p><div id="catSummary"></div>';
   const selected=()=>tree.find(c=>c.id===chosenCat);
   function show(){
@@ -110,7 +110,7 @@ function desktopWorkspace(){
    $('moveCat').disabled=$('deleteCat').disabled=system;
    $('childCat').disabled=c.depth>=4;
    $('catSummary').innerHTML=`<div class="cap">Выбрано</div><h3>${esc(c.name)}</h3><p>Уровень · ${c.depth+1}<br>Подкатегорий · ${tree.filter(x=>x.parent===c.id).length}</p>${system?'<p>Основную категорию нельзя переместить или удалить.</p>':''}`;
-   folders($('settingCats'),chosenCat,closedCats,id=>{chosenCat=id;show()})
+   folders($('settingCats'),chosenCat,closedCats,id=>{chosenCat=id;show()});categorySorting(show)
   }
   async function saveCategory(id,name,parent){
    cats=await invoke('category',{id,name:name.trim(),parent,remove:false});
@@ -252,7 +252,7 @@ function desktopWorkspace(){
   right.innerHTML=`<div class="cap">Контакт</div><h2>${esc(p.name)}</h2>${routes(p).map(c=>`<p>${esc(c.name)}<br><b>${esc(p.routes[c.id])}</b></p>`).join('')||'Добавьте способ связи в карточку контакта.'}<button id="editPeer">Изменить контакт</button>`;
   $('editPeer').onclick=run(()=>contact(p.id));
   const history=thread(p);
-  body.innerHTML=`<div id="messages">${history.map((m,i)=>`<article class="${m.incoming?'incoming':'outgoing'} ${m.unread?'unread':''}"><small>${stamp(m.at)} · ${esc(m.label||prefs.channels.find(c=>c.id===m.channel)?.name||'')} ${m.unread?'· Не прочитано':''}</small><div>${esc(m.body)}</div>${m.parts.map((f,j)=>`<button data-file="${i},${j}">↓ ${esc(f.name)}</button>`).join('')}${m.mail?`<button data-open="${m.mail}">Открыть письмо →</button>`:''}${m.queued?'<small>В очереди · адаптер не подключён</small>':''}</article>`).join('')||'<p class="sub">Начните переписку с контактом</p>'}</div>
+  body.innerHTML=`<div id="messages">${history.map((m,i)=>`<article class="${m.incoming?'incoming':'outgoing'} ${m.unread?'unread':''}"><small>${stamp(m.at)} · ${esc(m.label||prefs.channels.find(c=>c.id===m.channel)?.name||'')} ${m.unread?'· Не прочитано':''}</small><div>${esc(m.body)}</div>${m.parts.map((f,j)=>`<button data-file="${i},${j}">↓ ${esc(f.name)}</button>`).join('')}${m.mail?`<button data-open="${m.mail}">Открыть письмо →</button>`:''}${m.queued?(m.notice?'<small>Оповещение в очереди · не отправлено</small>':'<small>В очереди · адаптер не подключён</small>'):''}</article>`).join('')||'<p class="sub">Начните переписку с контактом</p>'}</div>
   <div class="buttons"><select id="route">${options(routes(p),channel)}</select><select id="fromBox" aria-label="Ящик отправителя">${agenda.mail.boxOptions()}</select></div>
   <textarea rows="3" id="talkText" placeholder="Сообщение">${esc(draft.text)}</textarea>
   <div class="buttons" id="attachList">${draft.parts.map((f,i)=>`<button data-detach="${i}">× ${esc(f.name)}</button>`).join('')}</div>
@@ -323,6 +323,14 @@ function desktopWorkspace(){
   const parent=cats.find(c=>c.name===name).id;
   cats=await invoke('category',{id:null,name:'Вложенная',parent,remove:false});
   tree=ordered();settings('categories');
+  // Проверяем ручной порядок и возврат к нему после сортировки по алфавиту.
+  const mode=$('categoryMode');mode.value='manual';mode.onchange();
+  const root=$('settingCats'),from=root.querySelector('[data-dir="'+parent+'"]'),to=root.querySelector('[data-dir="'+cats[0].id+'"]');
+  const transfer=new DataTransfer();
+  for(const [el,type] of [[from,'dragstart'],[to,'dragover'],[to,'drop']])el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:transfer,clientY:0}));
+  if(tree[0].id!==parent)throw Error('manual category order');
+  mode.value='alpha';mode.onchange();mode.value='manual';mode.onchange();
+  if(tree[0].id!==parent)throw Error('restore category order');
   $('settingCats').querySelector('[data-dir="'+parent+'"]').click();
   await new Promise(ok=>setTimeout(ok,20));
   $('moveCat').click();
@@ -353,13 +361,29 @@ function desktopWorkspace(){
   if(!talk.messages.at(-1)?.queued||!$('messages').innerText.includes('Проверка очереди'))throw Error('local delivery');
   await notes.switchTo(false)
  }
+ // Повторная проверка напоминания не должна создавать дубликаты в очереди.
+ async function enqueue(ids=[],methods={},body,key){
+  const messages=[];
+  for(const id of ids){
+   const p=byId(id);if(!p)continue;
+   const channel=methods[id]||(p===people[0]?'local':p.routes.preferred||routes(p)[0]?.id);
+   if((channel==='local'||channel==='sound')&&p===people[0]&&ids.length&&!key.startsWith('event:')){
+    status(body);await invoke('alarm_attention',{sound:channel==='sound'})
+   }
+   if(!channel||channel==='off'||channel==='local'||channel==='sound'||talk.messages.some(m=>m.notice===key&&m.contact===id))continue;
+   messages.push({id:crypto.randomUUID(),contact:id,channel,address:p.routes[channel]||'',at:Math.floor(Date.now()/1000),body,parts:[],queued:true,notice:key})
+  }
+  if(!messages.length)return;
+  talk.messages.push(...messages);
+  await agenda.save('talk',talk);if(section==='talk')refreshMessages()
+ }
  function refreshMessages(){
   if(!who||!$('talkText'))return roster();
   const field=$('talkText'),focused=document.activeElement===field,start=field.selectionStart,end=field.selectionEnd;
   roster();if(focused&&$('talkText')){$('talkText').focus();$('talkText').setSelectionRange(start,end)}
  }
  return {
-  messages:q=>talk.messages.filter(m=>[m.body,...m.parts.map(f=>f.name)].join(' ').toLowerCase().includes(q)),
+  enqueue,messages:q=>talk.messages.filter(m=>[m.body,...m.parts.map(f=>f.name)].join(' ').toLowerCase().includes(q)),
   async jump(id,message){
    search=filter='';who=id;await open('talk');
    if(section==='talk'&&message){
