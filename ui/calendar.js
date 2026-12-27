@@ -78,7 +78,7 @@ function calendarWorkspace(ui){
     const item={...v,id:single||!e?crypto.randomUUID():e.id,skip:single?[]:e?.skip||[],created:Date.now(),seen:0};
     const next=events.filter(o=>o!==e);
     if(single)next.push({...e,skip:[...e.skip,source]});
-    selectedId=item.id;day=wall(ms,zone).slice(0,10);$('query').value='';showEvents=true;
+    selectedId=item.id;day=wall(ms,zone).slice(0,10);localFilter='';showEvents=true;
     await update([...next,item]);
    });
   const controls=form.elements;
@@ -281,7 +281,7 @@ function calendarWorkspace(ui){
   left.onclick=top.onclick=right.onclick=body.onclick=run(async e=>{
    const el=e.target.closest('button,[data-date]');if(!el)return;
    const {act,date:d,pick,hour,find,taskLink}=el.dataset;
-   if(find){$('query').value='';return render(find)}
+   if(find){localFilter='';return render(find)}
    if(taskLink)return ui.task(taskLink);
    if(d){
     let start=hour;
@@ -301,7 +301,7 @@ function calendarWorkspace(ui){
    if(act==='today')day=date();
    if(['day','week','month'].includes(act))mode=act;
    if(act==='next'||act==='prev'){const n=act==='next'?1:-1;day=mode==='month'?moveMonth(day,n):shift(day,n*(mode==='day'?1:7))}
-   $('query').value='';render();
+   localFilter='';render();
   });
  }
  // Проверяем последний наступивший повтор каждой серии. После сна не показываем сотни старых окон.

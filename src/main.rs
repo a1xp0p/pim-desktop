@@ -14,6 +14,7 @@ mod files;
 mod mail;
 mod notes;
 mod transfer;
+mod updates;
 use notes::Note;
 type Result<T> = std::result::Result<T, String>;
 fn now() -> i64 {
@@ -596,6 +597,15 @@ fn open_web_link(address: String) -> Result<()> {
     Err("Не удалось открыть браузер".into())
 }
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--apply-update")
+    {
+        if updates::replace().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             let testing = std::env::args_os().any(|arg| arg == "--self-test");
@@ -656,6 +666,9 @@ fn main() {
             files::set_storage,
             notes::write_note,
             open_web_link,
+            updates::latest_release,
+            updates::prepare_update,
+            updates::install_update,
             notes::store_image,
             notes::load_image,
             person,

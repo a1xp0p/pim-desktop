@@ -32,14 +32,14 @@ function agendaWorkspace(){
   if(!ready||!await flush()||!await notes.finish()||!await finish())return;
   if(!await desk.leave())return;
   current=area==='calendar'?calendar:mail;
-  $('query').value='';$('tasksView').hidden=$('dataView').hidden=$('bin').hidden=true;
+  localFilter='';$('tasksView').hidden=$('dataView').hidden=$('bin').hidden=true;
   $('agenda').hidden=false;
   document.querySelectorAll('nav button').forEach(el=>el.classList.toggle('active',el.id===area+'Nav'));
   layout.use(area);status('Локальный профиль');current.render(id);
  }
  async function task(id){
   if(!await notes.switchTo(false))return;
-  view=null;$('assigneeFilter').value=$('categoryFilter').value='';
+  view=null;$('rootFilter').value=$('assigneeFilter').value=$('categoryFilter').value='';
   selected=tasks.find(t=>t.id===id);list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});
  }
  function modal(title,html,submit,label='Сохранить'){
@@ -52,7 +52,7 @@ function agendaWorkspace(){
    Promise.resolve().then(()=>submit(values)).then(()=>dialog.close()).catch(report).finally(()=>form.inert=false)};
   dialog.onclose=()=>{if(!dialog.open)dialog.replaceChildren()};dialog.showModal();return form;
  }
- const ui={left,body,right,top,save,open,task,modal,run,report,testing:()=>testing,query:()=>$('query').value.trim().toLowerCase()};
+ const ui={left,body,right,top,save,open,task,modal,run,report,testing:()=>testing,query:()=>localFilter.trim().toLowerCase()};
  const calendar=calendarWorkspace(ui),mail=mailWorkspace(ui);
  $('calendarNav').onclick=run(()=>open('calendar'));
  $('mailNav').onclick=run(()=>open('mail'));

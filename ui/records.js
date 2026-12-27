@@ -168,9 +168,9 @@ function recordWorkspace(){
    design(type);
    if(!$('schemaRows').querySelector('[data-remove]').disabled)throw Error('record field protected');
    $('agendaDialog').close();
-   $('query').value='Проверка-123';await notes.search();
+   localFilter='Проверка-123';await notes.search();
    if(!$('noteList').innerText.includes('Пример записи'))throw Error('record search')
-  }finally{$('query').value='';notes.filterKind('all');await save(before);await notes.switchTo(false)}
+  }finally{localFilter='';notes.filterKind('all');await save(before);await notes.switchTo(false)}
  }
  return {manager,card,test,typeOf,display,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
   list:()=>db.items.map(n=>{

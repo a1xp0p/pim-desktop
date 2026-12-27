@@ -18,7 +18,7 @@ function mailWorkspace(ui){
  let pollTimer,polling=false;
  const imgURLs=[];
  const release=()=>{for(const u of imgURLs)URL.revokeObjectURL(u);imgURLs.length=0};
- function switchFolder(f,id=''){folder=f;selectedId=id;onlyUnread=false;$('query').value='';render()}
+ function switchFolder(f,id=''){folder=f;selectedId=id;onlyUnread=false;localFilter='';render()}
  const field=(title,key,value='',type='text',extra='required')=>`<label>${title}<input type="${type}" name="${key}" value="${esc(value)}" ${extra}></label>`;
  function settings(a){
   const form=modal(a?'Настройки ящика':'Подключить ящик',`
@@ -334,7 +334,7 @@ function mailWorkspace(ui){
    if(d.rename)return folderForm(custom().find(x=>x.id===d.rename));
    if(d.delete)return removeFolder(custom().find(x=>x.id===d.delete));
    if(d.folder)return switchFolder(d.folder);
-   if(d.msg){$('query').value='';return render(d.msg)}
+   if(d.msg){localFilter='';return render(d.msg)}
    if(d.file!==undefined)return download(m.parts[+d.file]);
    if(d.remove!==undefined){const [part]=m.parts.splice(+d.remove,1);if(part.inline)m.html=safeBody(m.html,m.parts);await commit();return detail(m)}
    const items=folder==='contacts'?people:data.rules;
@@ -390,6 +390,7 @@ function mailWorkspace(ui){
    if(safe.includes('javascript:')||!safe.includes('href="https://')||!safe.includes('data-remote')||safe.includes(' src='))throw Error('html links');
    const m=active(),f=$('mailCompose').elements;f.subject.value='Проверка <b>';f.subject.dispatchEvent(new Event('input',{bubbles:true}));await finish();
    if((await invoke('agenda_load',{area:'mail'})).messages[0].subject!==m.subject||!body.innerText.includes('<b>'))throw Error('draft');
+   if(!(await lookup.find('проверка <b>')).some(r=>r.type==='Почта'&&r.title===m.subject))throw Error('global mail search');
    const editor=$('mailText'),range=document.createRange(),selection=getSelection();
    editor.focus();range.selectNodeContents(editor);selection.removeAllRanges();selection.addRange(range);
    const canvas=document.createElement('canvas'),transfer=new DataTransfer();

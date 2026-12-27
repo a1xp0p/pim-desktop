@@ -61,7 +61,7 @@ function row(t){
 function list(keep=false){
  if(!inside($('categoryFilter').value,$('rootFilter').value))$('rootFilter').value='';
  desk.taskTree();
- const q=$('query').value.trim().toLowerCase();
+ const q=localFilter.trim().toLowerCase();
  const by=$('assigneeFilter').value,cat=$('categoryFilter').value;
  const matches=s=>s.toLowerCase().includes(q);
  const visible=tasks.filter(t=>(!by||t.assignee===by)&&(!cat||inside(t.cat,cat))&&
@@ -244,7 +244,7 @@ async function filter(next){
   if(chosen.has(next))chosen.delete(next);else chosen.add(next);
   view=chosen.size===states.length?null:chosen
  }
- $('query').value='';
+ localFilter='';
  list();
 }
 $('filters').onclick=e=>{
@@ -326,10 +326,13 @@ $('catChoice').onchange=fillCategory;
 $('catForm').onsubmit=e=>{e.preventDefault();category(false)};
 $('remove').onclick=()=>category(true);
 $('cancel').onclick=()=>$('categories').close();
-$('query').oninput=async()=>{if(!ready||assistant.active()||desk.active())return;if(agenda.active())return agenda.search();if(notes.active())return notes.search();if(await flush())list()};
+// Внутренний отбор списка не должен скрывать совпадения из других разделов.
+let localFilter='';
+const lookup=globalSearch(),updates=updatePanel();
 $('retry').onclick=async()=>{if(await flush())list()};
 document.addEventListener('keydown',e=>{
  if(document.querySelector('dialog[open]'))return;
+ if(e.ctrlKey&&e.code==='KeyF'){e.preventDefault();$('query').focus();$('query').select();return}
  if(assistant.active()||desk.active())return;
  if(agenda.active())return agenda.key(e);
  if(notes.active())return notes.key(e);
@@ -372,8 +375,9 @@ async function start(){
   ready=true;
   document.querySelector('main').inert=false;
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
+  if(!profile.self_test)updates.check(true);
   if(profile.self_test){
-   try {await smoke();await notes.test();await agenda.test();await assistant.test();await desk.test();await services.test();await records.test();await invoke('finish_test',{message:'OK'})}
+   try {await smoke();await notes.test();await lookup.test();await agenda.test();await assistant.test();await desk.test();await services.test();await records.test();await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }
@@ -427,9 +431,9 @@ async function smoke(){
  check(view.size===5&&!view.has(0)&&!view.has(1),'multiple states');
  await filter(1);await filter(0);
  await newTaskWindow();check($('newTask').querySelector('[data-key=requester]').value===people[0].id,'full form');$('newTask').close();
- $('query').value='Проверка';list();
+ localFilter='Проверка';list();
  check($('items').querySelector('[data-task]'),'global search');
- $('query').value='';view=null;list();
+ localFilter='';view=null;list();
  const toggle=$('collapse'),before=$('left').hidden;
  toggle.click();check($('left').hidden!==before,'collapse');toggle.click();
  const handle=document.querySelectorAll('.split')[1];
@@ -450,9 +454,9 @@ async function smoke(){
  check((await invoke('load')).tasks.find(t=>t.id===id).notify.includes(people[0].id),'notify list');
  selected=tasks.find(t=>t.id===id);
  change('assignee',personId);check(await flush(),'assign');
- $('query').value='Test '+id;list();
+ localFilter='Test '+id;list();
  check($('items').querySelector('[data-task]')&&$('matches').children.length===1,'person search');
- $('query').value='';redrawFilters();
+ localFilter='';redrawFilters();
  $('assigneeFilter').value=personId;
  $('categoryFilter').value=cats[0].id;
  list();
@@ -477,7 +481,7 @@ async function smoke(){
  }
  change('assignee',people[0].id);check(await flush(),'unassign');
  people=await invoke('person',{id:personId,name:'',remove:true});
- redrawFilters();$('query').value='';view=null;list();
+ redrawFilters();localFilter='';view=null;list();
  const tr=$('rows').querySelector('[data-task="'+id+'"]');
  const transfer=new DataTransfer();
  const drag=target=>({target,dataTransfer:transfer,preventDefault(){}});

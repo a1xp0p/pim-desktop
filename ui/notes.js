@@ -18,7 +18,7 @@ function noteWorkspace(){
   current=data.find(n=>n.id===(picked.has(id)?id:[...picked].at(-1)))||null
  }
  function filterKind(value){
-  kind=value;deleted=false;$('query').value='';render()
+  kind=value;deleted=false;localFilter='';render()
  }
  $('clearPick').onclick=()=>{picked.clear();anchor='';current=null;showList(true);read()};
  $('noteList').onkeydown=async e=>{
@@ -56,7 +56,7 @@ function noteWorkspace(){
    if(!failure){
     picked.clear();anchor='';current=null;
     if(target){
-     folder=target;deleted=false;$('query').value='';
+     folder=target;deleted=false;localFilter='';
      for(let id=target;id;id=cats.find(c=>c.id===id)?.parent)collapsed.delete(id)
     }
    }
@@ -113,7 +113,7 @@ function noteWorkspace(){
   destination:()=>folder||cats[0].id,active,finish,render,refresh,
   preview,attach,session:()=>session,
   reveal(id,cat,trash=false){
-   deleted=trash;folder=cat;kind='all';$('query').value='';
+   deleted=trash;folder=cat;kind='all';localFilter='';
    current=data.find(n=>n.id===id);render();
    $('noteList').querySelector('.selected')?.scrollIntoView({block:'nearest'});
   }
@@ -145,7 +145,8 @@ function noteWorkspace(){
   return parts.join(' / ');
  };
  const plain=parts=>parts.map(p=>typeof p==='string'?p:p.image?'':plain(p.children)+(p.tag==='br'||['p','div','li'].includes(p.tag)?' ':'')).join('');
- function matches(n,q){return [n.title,plain(n.body),path(n.cat)].join(' ').toLowerCase().includes(q)}
+ // Для сервиса разрешены только обычные реквизиты. Ссылки на пароли не раскрываем.
+ function matches(n,q){return [n.title,plain(n.body),path(n.cat),...(n.service?Object.keys(services.fields).map(k=>n[k]):[])].join(' ').toLowerCase().includes(q)}
  function searchLinks(q){
   for(const n of data.filter(n=>!n.trash&&matches(n,q))){
    const b=document.createElement('button');b.dataset.note=n.id;b.textContent=(n.custom?n.custom+' · ':n.service?'ИТ-сервис · ':n.file?'Файл · ':'Заметка · ')+n.title;$('matches').append(b);
@@ -173,7 +174,7 @@ function noteWorkspace(){
  }
  const table=materialTable(()=>showList(true),plain,files);
  function showList(keep=false){
-  const q=$('query').value.trim().toLowerCase();
+  const q=localFilter.trim().toLowerCase();
   const branch=n=>!folder||($('includeChildren').checked?inside(n.cat,folder):n.cat===folder);
   const items=data.filter(n=>kind==='all'||(n.custom?n.type:n.service?'service':n.file?'file':'note')===kind).filter(n=>q?!n.trash&&matches(n,q):deleted?n.trash:!n.trash&&branch(n));
   table.render(items,kind,testing);
@@ -275,7 +276,7 @@ function noteWorkspace(){
    const saved=await invoke('write_note',{edit:{...n,trash}});
    update(saved);
    if(!trash){deleted=false;folder=n.cat}
-   $('query').value='';render();status(trash?'Заметка перемещена в удалённые':'Заметка восстановлена');
+   localFilter='';render();status(trash?'Заметка перемещена в удалённые':'Заметка восстановлена');
   }catch(e){status(String(e),true)}
  }
  function expand(on){
@@ -321,7 +322,7 @@ function noteWorkspace(){
   if(!editing)return true;
   if(!await saveNote())return false;
   editing=false;expand(false);
-  if(current&&!$('query').value&&folder&&!(inside(current.cat,folder)&&$('includeChildren').checked))folder=current.cat;
+  if(current&&!localFilter&&folder&&!(inside(current.cat,folder)&&$('includeChildren').checked))folder=current.cat;
   render();return true;
  }
  function preview(img){
@@ -406,7 +407,7 @@ function noteWorkspace(){
    folders();return;
   }
   if(!await finish())return;
-  folder=b.dataset.dir;deleted=false;$('query').value='';render();
+  folder=b.dataset.dir;deleted=false;localFilter='';render();
  };
  $('noteList').onclick=async e=>{
   const b=e.target.closest('tr[data-id],[data-related]');
@@ -426,12 +427,12 @@ function noteWorkspace(){
  $('includeChildren').onchange=async()=>{if(await finish())render()};
  $('newNote').onclick=async()=>{
   if(!await finish())return;
-  deleted=false;kind='all';$('query').value='';render();edit(null);showList(true);
+  deleted=false;kind='all';localFilter='';render();edit(null);showList(true);
  };
  $('editCats').onclick=()=>desk.categories();
  async function switchTo(on){
   if(!ready||!await flush()||!await finish()||!await desk.leave()||!await agenda.leave())return false;
-  $('query').value='';
+  localFilter='';
   $('tasksView').hidden=on;$('dataView').hidden=!on;
   $('tasksNav').classList.toggle('active',!on);$('dataNav').classList.toggle('active',on);
   $('bin').title=on?'Восстановление материалов':'Восстановление задач';
@@ -444,10 +445,11 @@ function noteWorkspace(){
  async function open(id){
   if(!await switchTo(true))return;
   kind='all';current=data.find(n=>n.id===id);if(!current)return;folder=current.cat;deleted=false;render();
+  $('noteList').querySelector('[data-id="'+id+'"]')?.scrollIntoView({block:'nearest'});
  }
  async function trash(){
   if(!await finish())return;
-  deleted=!deleted;$('query').value='';render();
+  deleted=!deleted;localFilter='';render();
  }
  function key(e){
   if(!e.ctrlKey)return;
@@ -535,11 +537,12 @@ function noteWorkspace(){
    await refresh();
   }
   await switchTo(false);
-  $('query').value='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
+  localFilter='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
  }
  return {
   reload,filterKind,materials:()=>data.filter(n=>!n.custom&&!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
   folder:()=>folder, currentId:()=>current?.id,
-  accept(n){update(n);if(active()){folder=n.cat;deleted=false;kind='all';$('query').value='';render()}},
+  accept(n){update(n);if(active()){folder=n.cat;deleted=false;kind='all';localFilter='';render()}},
+  find:q=>data.filter(n=>!n.trash&&matches(n,q)).map(n=>[n.id,n.title,n.custom||(n.service?'ИТ-сервис':n.file?'Файл':'Заметка')]),
   switchTo,init,active,finish,render,trash,search,searchLinks,key,open,test,refresh,busy:()=>changing||files.busy()};
 }

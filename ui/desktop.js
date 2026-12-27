@@ -3,7 +3,7 @@
 // В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
 function desktopWorkspace(){
  const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
- const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',profile:'Профиль'};
+ const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',profile:'Профиль',updates:'Обновления'};
  const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
  let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
@@ -32,7 +32,7 @@ function desktopWorkspace(){
    if(d.toggle){if(collapsed.has(d.toggle))collapsed.delete(d.toggle);else collapsed.add(d.toggle);if(onSelect&&collapsed.has(d.toggle)&&inside(chosen,d.toggle))return onSelect(d.toggle);return folders(root,chosen,collapsed,onSelect)}
    if(d.editcat)return editCat(d.editcat,root);
    if(onSelect)return onSelect(d.dir);
-   $('categoryFilter').value=d.dir===chosen?$('rootFilter').value:d.dir;$('query').value='';list();
+   $('categoryFilter').value=d.dir===chosen?$('rootFilter').value:d.dir;localFilter='';list();
   });
  }
  const folded=new Set();
@@ -187,6 +187,7 @@ function desktopWorkspace(){
   };
   $('hubTitle').textContent=pages[key];
   right.innerHTML='<div class="cap">Настройки</div><h2>'+pages[key]+'</h2>';
+  if(key==='updates'){updates.mount(body,right);return}
   if(key==='ai'||key==='tools'){
    right.innerHTML+='<p>Профили моделей и правила помощника сохраняются на этом компьютере. Ключи находятся в диспетчере учётных данных Windows.</p>';
    return run(assistant.configure)(key,body);
@@ -297,7 +298,7 @@ function desktopWorkspace(){
  }
  async function open(key){
   if(!ready||!await flush()||!await notes.finish()||!await leave()||!await agenda.leave())return;
-  $('query').value='';$('dataView').hidden=$('tasksView').hidden=$('bin').hidden=true;hub.hidden=false;section=key;
+  localFilter='';$('dataView').hidden=$('tasksView').hidden=$('bin').hidden=true;hub.hidden=false;section=key;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.id===(key==='talk'?'talkNav':'settings')));
   hub.dataset.section=key;layout.use(key);status(key==='talk'?'Переписка':'Настройки PIM');
   if(key==='talk')renderTalk();else settings(page)
@@ -335,6 +336,7 @@ function desktopWorkspace(){
   for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
   if($('agendaDialog').open||cats.some(c=>c.id===parent||c.parent===parent))throw Error('branch deletion '+$('agendaError')?.textContent);
   settings('calendar');if(!$('timing'))throw Error('settings');
+  settings('updates');if(!$('checkUpdate')||!$('applyUpdate').hidden)throw Error('update controls');
   settings('ai');for(let i=0;i<50&&!$('providerTabs');i++)await new Promise(ok=>setTimeout(ok,20));
   if(!$('providerTabs')||!body.contains($('aiModal')))throw Error('AI settings tree');
   $('providerTabs').querySelector('[data-preset="LM Studio"]').click();
@@ -356,7 +358,17 @@ function desktopWorkspace(){
   const field=$('talkText'),focused=document.activeElement===field,start=field.selectionStart,end=field.selectionEnd;
   roster();if(focused&&$('talkText')){$('talkText').focus();$('talkText').setSelectionRange(start,end)}
  }
- return {categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly,
+ return {
+  messages:q=>talk.messages.filter(m=>[m.body,...m.parts.map(f=>f.name)].join(' ').toLowerCase().includes(q)),
+  async jump(id,message){
+   search=filter='';who=id;await open('talk');
+   if(section==='talk'&&message){
+    const index=thread(byId(id)).indexOf(message);
+    const el=$('messages').querySelectorAll('article')[index];
+    if(el){el.scrollIntoView({block:'center'});el.style.outline='2px solid #cb8731'}
+   }
+  },
+  categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly,
  async init(){
   Object.assign(prefs,await invoke('agenda_load',{area:'preferences'}));
   talk=await invoke('agenda_load',{area:'talk'})||talk;

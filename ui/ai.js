@@ -284,7 +284,10 @@ function aiWorkspace(){
  panel.oncancel=e=>{e.preventDefault();run(close)()};
  $('aiClose').onclick=run(close);
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));
- return {active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
+ return {
+  async find(q){await init();return db.chats.filter(c=>[c.title,...c.messages.map(m=>m.content)].join(' ').toLowerCase().includes(q))},
+  async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
+  active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
   await open();if(panel.hidden||tools.length!==8)throw Error('ai tools');
   const first=items.find(d=>d.kind==='task');add(first.id);
   const req=await request();if(req.scope.length!==1||req.scope[0].id!==first.id)throw Error('ai scope');

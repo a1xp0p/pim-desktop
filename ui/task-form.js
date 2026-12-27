@@ -61,7 +61,7 @@ async function createTask(fields){
  tasks.push(saved);selected=saved;
  if(view==='trash')view=null;
  if(view)view.add(saved.state);
- $('query').value='';$('titleInput').value='';
+ localFilter='';$('titleInput').value='';
  list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});
  status('Создана задача № '+saved.number)
 }

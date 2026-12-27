@@ -53,7 +53,7 @@ dialog button{justify-content:center}
 .empty h2{color:#193548}
 #items .item{border-radius:0}
 header{gap:16px}
-header #query{margin:0 0 0 auto;min-width:155px;max-width:380px;color:#193548;padding:7px 12px}
+header #query{margin:0;flex:1;min-width:135px;max-width:720px;color:#193548;padding:7px 12px}
 #filters button{padding-block:11px}
 #sort{margin-left:auto}
 #collapse{font-size:22px;line-height:1;padding:8px;color:#466076}
@@ -136,3 +136,10 @@ tbody tr{background:white}
 .columnLabels{color:var(--dim);font-size:12px}
 .columnActions{margin-top:16px}
 :is(#defaultColumns,#data-defaultColumns){margin-right:auto}
+#hits{position:fixed;top:53px;z-index:5000;background:white;color:#193548;max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px #152f4030;padding:6px}
+#hits button{width:100%;text-align:left;padding:9px;display:grid;grid-template-columns:110px 1fr}
+#hits button.active{background:#e5f3f1;color:#154642}
+#hits span,#hits small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hits small,#hits p{color:#52727a}
+#hits p{margin:7px 10px;font-size:13px}
+#updateInfo{white-space:pre-wrap;overflow-wrap:anywhere}
