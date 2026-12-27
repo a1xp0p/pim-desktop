@@ -58,7 +58,7 @@ pub(super) fn check_category(p: &mut Profile, key: Uuid) -> Result<()> {
 fn area_path(p: &Profile, area: &str) -> Result<PathBuf> {
     if !matches!(
         area,
-        "calendar" | "mail" | "services" | "talk" | "preferences" | "records"
+        "calendar" | "mail" | "services" | "talk" | "preferences" | "records" | "links"
     ) {
         return Err("Неизвестный раздел".into());
     }
@@ -166,10 +166,10 @@ pub fn mail_secret(account: Account, password: Option<String>) -> Result<()> {
     Err("Требуется хранилище Windows".into())
 }
 // Имена вложений из писем недоверенные. На диске используем только собственные UUID.
-fn part(dir: &Path, id: Uuid) -> PathBuf {
+pub(super) fn part(dir: &Path, id: Uuid) -> PathBuf {
     dir.join("mail-parts").join(id.to_string())
 }
-fn store_part(dir: &Path, bytes: &[u8]) -> Result<Uuid> {
+pub(super) fn store_part(dir: &Path, bytes: &[u8]) -> Result<Uuid> {
     if bytes.len() > LIMIT {
         return Err("Вложение больше 25 МБ".into());
     }

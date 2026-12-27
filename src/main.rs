@@ -9,10 +9,13 @@ use std::{
 use tauri::{Manager, State};
 use uuid::Uuid;
 mod ai;
+mod connectors;
 mod data;
 mod files;
 mod mail;
 mod notes;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod telegram;
 mod transfer;
 mod updates;
 use notes::Note;
@@ -83,6 +86,10 @@ struct Category {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Person {
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    cat: Uuid,
     #[serde(default)]
     routes: std::collections::BTreeMap<String, String>,
     id: Uuid,
@@ -242,6 +249,8 @@ impl Profile {
             read(&file, &mut recovered)?
         } else {
             vec![Person {
+                description: String::new(),
+                cat: Uuid::nil(),
                 routes: Default::default(),
                 id: Uuid::nil(),
                 name: "Я".into(),
@@ -387,6 +396,7 @@ impl Profile {
     fn person(&mut self, id: Option<Uuid>, name: String, remove: bool) -> Result<Vec<Person>> {
         self.contact(id, name, remove, None)
     }
+    #[cfg(test)]
     fn contact(
         &mut self,
         id: Option<Uuid>,
@@ -394,6 +404,20 @@ impl Profile {
         remove: bool,
         routes: Option<std::collections::BTreeMap<String, String>>,
     ) -> Result<Vec<Person>> {
+        self.edit_contact(id, name, remove, routes, None, None)
+    }
+    fn edit_contact(
+        &mut self,
+        id: Option<Uuid>,
+        name: String,
+        remove: bool,
+        routes: Option<std::collections::BTreeMap<String, String>>,
+        description: Option<String>,
+        cat: Option<Uuid>,
+    ) -> Result<Vec<Person>> {
+        if cat.is_some_and(|id| !self.categories.iter().any(|c| c.id == id)) {
+            return Err("Категория не найдена".into());
+        }
         let mut people = self.people.clone();
         let name_for_routes = name.trim().to_owned();
         let name = name.trim().to_owned();
@@ -436,17 +460,24 @@ impl Profile {
                     .name = name;
             } else {
                 people.push(Person {
+                    description: String::new(),
+                    cat: Uuid::nil(),
                     routes: Default::default(),
                     id: Uuid::new_v4(),
                     name,
                 });
             }
         }
-        if !remove
-            && let Some(routes) = routes
-            && let Some(person) = people.iter_mut().find(|p| p.name == name_for_routes)
-        {
-            person.routes = routes
+        if !remove && let Some(person) = people.iter_mut().find(|p| p.name == name_for_routes) {
+            if let Some(v) = routes {
+                person.routes = v
+            }
+            if let Some(v) = cat {
+                person.cat = v
+            }
+            if let Some(v) = description {
+                person.description = v
+            }
         }
         save(&self.path.join("people.json"), &people)?;
         self.people = people.clone();
@@ -464,6 +495,9 @@ impl Profile {
         let name = name.trim().to_string();
         if remove {
             mail::check_category(self, key)?;
+            if self.people.iter().any(|p| p.cat == key) {
+                return Err("Категория используется контактами".into());
+            }
             if self.notes.iter().any(|note| note.cat == key) {
                 return Err("Категория используется заметками, включая удалённые".into());
             }
@@ -520,13 +554,17 @@ fn write_task(
 }
 #[tauri::command]
 fn person(
+    description: Option<String>,
+    cat: Option<Uuid>,
     store: State<Store>,
     routes: Option<std::collections::BTreeMap<String, String>>,
     id: Option<Uuid>,
     name: String,
     remove: bool,
 ) -> Result<Vec<Person>> {
-    using(store, |p| p.contact(id, name, remove, routes))
+    using(store, |p| {
+        p.edit_contact(id, name, remove, routes, description, cat)
+    })
 }
 // Секрет привязан к случайному идентификатору учётной записи, а не к изменяемому URL.
 #[tauri::command]
@@ -608,6 +646,14 @@ fn open_web_link(address: String) -> Result<()> {
     Err("Не удалось открыть браузер".into())
 }
 fn main() {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--telegram-host")
+    {
+        telegram::host();
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|a| a == "--apply-update")
@@ -645,6 +691,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load,
+            connectors::channel_request,
             data::change_selection,
             data::remove_branch,
             transfer::profile_transfer,

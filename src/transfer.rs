@@ -17,6 +17,7 @@ const ROOT: &[&str] = &[
     "talk.json",
     "preferences.json",
     "ai.json",
+    "links.json",
 ];
 const DIRS: &[(&str, &str)] = &[
     ("tasks", ".json"),
@@ -247,7 +248,7 @@ fn import(p: &Profile, src: &Path, work: &Path) -> Result<Uuid> {
             }
         }
     }
-    for name in ["services", "calendar"] {
+    for name in ["services", "calendar", "links"] {
         let path = dir.join(format!("{name}.json"));
         if path.exists() {
             parse::<Vec<Value>>(&path)?;
@@ -376,6 +377,21 @@ mod tests {
         ] {
             save(&p.path.join(file), &value).unwrap();
         }
+        p.edit_contact(
+            Some(Uuid::nil()),
+            "Я".into(),
+            false,
+            None,
+            Some("Тест импорта".into()),
+            Some(Uuid::nil()),
+        )
+        .unwrap();
+        save(&p.path.join("links.json"), &json!([{"a":task.id,"b":file}])).unwrap();
+        save(
+            &p.path.join("ai.json"),
+            &json!({"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[],"models":[]}),
+        )
+        .unwrap();
         let snapshot = export(&p, &base).unwrap();
         assert!(!snapshot.join("Файлы").exists());
         assert!(!snapshot.join("profile.lock").exists());
@@ -388,7 +404,14 @@ mod tests {
         let copy: Task = parse(&restored.join(format!("tasks/{}.json", task.id))).unwrap();
         assert_eq!(copy.fields.attachments[0].id, part);
         assert_eq!(copy.fields.methods[&Uuid::nil()], "local");
-        for name in ["calendar.json", "mail.json", "layout.json"] {
+        for name in [
+            "calendar.json",
+            "mail.json",
+            "layout.json",
+            "links.json",
+            "ai.json",
+            "people.json",
+        ] {
             assert_eq!(
                 fs::read(p.path.join(name)).unwrap(),
                 fs::read(restored.join(name)).unwrap()

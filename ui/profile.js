@@ -1,7 +1,7 @@
 'use strict';
 // WebView хранит геометрию отдельно от бизнес-данных. Переносим только известные ключи PIM.
 let profileBusy=false;
-const layoutKeys=['categoryOrder','taskSize','taskPanels','dataPanels','agendaPanels','aiPanels','taskColumns.v1','dataColumns.v1','dataFolders','panels.calendar','panels.mail','panels.settings','panels.talk'].map(k=>'pim.'+k);
+const layoutKeys=['eventSize','categoryOrder','taskSize','taskPanels','dataPanels','agendaPanels','aiPanels','taskColumns.v1','dataColumns.v1','dataFolders','panels.calendar','panels.mail','panels.settings','panels.talk'].map(k=>'pim.'+k);
 function restoreView(profile){
  if(profile.self_test||!profile.layout)return;
  try{
@@ -38,7 +38,7 @@ async function profileSettings(body,right){
   const path=$(action==='export'?'exportDir':'importDir').value.trim().replace(/^"|"$/g,'');
   const work=$('workDir').value.trim().replace(/^"|"$/g,'');
   async function perform(){
-   if(profileBusy||notes.busy()||!await flush()||!await notes.finish()||!await agenda.finish()||!await assistant.finish())throw Error('Завершите текущие операции');
+   if(profileBusy||desk.busy()||notes.busy()||!await flush()||!await notes.finish()||!await agenda.finish()||!await assistant.finish())throw Error('Завершите текущие операции');
    profileBusy=true;document.body.inert=true;
    try{
     status('Проверка и копирование профиля…');

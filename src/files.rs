@@ -53,7 +53,7 @@ impl Drop for Upload {
 }
 
 // Не даём имени файла превратиться в путь, поток NTFS или имя устройства Windows.
-fn valid(name: &str) -> bool {
+pub(super) fn valid(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or("").trim().to_uppercase();
     !name.is_empty()
         && !name.ends_with(['.', ' '])

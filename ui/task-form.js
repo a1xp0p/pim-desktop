@@ -53,7 +53,7 @@ async function createTask(fields){
  const saved=await invoke('write_task',{id:null,revision:0,fields});
  if($('requesterFilter').value!==saved.requester)$('requesterFilter').value='';
  if($('assigneeFilter').value!==saved.assignee)$('assigneeFilter').value='';
- if(!inside(saved.cat,$('categoryFilter').value))$('categoryFilter').value=$('rootFilter').value='';
+ if(!inside(saved.cat,$('categoryFilter').value))$('categoryFilter').value='';
  tasks.push(saved);selected=saved;
  if(view==='trash')view=null;
  if(view)view.add(saved.state);

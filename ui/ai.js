@@ -1,7 +1,8 @@
 'use strict';
 function aiWorkspace(){
  const panel=$('aiPanel'),modal=$('aiModal'),layout=panelLayout($('aiWorkspace'),$('aiLeft'),$('aiFold'));
- const labels={task:'Задача',note:'Заметка',file:'Файл',mail:'Письмо'};
+ const extras=aiExtras();
+ const labels={person:'Контакт',event:'Событие',service:'ИТ-сервис',record:'Запись',task:'Задача',note:'Заметка',file:'Файл',mail:'Письмо'};
  const presets={
   'OpenAI':'https://api.openai.com/v1/responses','Chat Completions':'https://api.openai.com/v1/chat/completions',
   DeepSeek:'https://api.deepseek.com/chat/completions','Ollama':'http://127.0.0.1:11434/v1/chat/completions','LM Studio':'http://127.0.0.1:1234/v1/chat/completions'};
@@ -100,13 +101,15 @@ function aiWorkspace(){
   }
  }
  function permissions(){
-  popup('Инструменты ИИ',`<p>Чтение ограничено материалами справа. Для каждой записи требуется ваше подтверждение.</p>
+  const form=popup('Инструменты ИИ',`<h3>Мои инструменты</h3><div id="aiTemplates"></div><button type="button" class="outline" id="newAiTool">＋ Инструмент</button><h3>Встроенные инструменты</h3><p>Чтение ограничено материалами справа. Для каждой записи требуется ваше подтверждение.</p>
     ${tools.map((t,i)=>`<label class="aiCheck"><input type="checkbox" name="${t.name}" ${db.allowed.includes(t.name)?'checked':''}><span>${t.description}<small>${i<2?'Чтение':'Предложение'} · ${t.name}</small></span></label>`).join('')}
     <label>Правила для всех диалогов<textarea name="rules" maxlength="4000" rows="4" placeholder="Например, указывай источник каждого вывода">${esc(db.rules)}</textarea></label>
     <small>Если модель не поддерживает вызов функций, отключите все инструменты.</small>`,async form=>{
+     db.templates=templates();
      db.allowed=tools.filter(t=>form.elements[t.name].checked).map(t=>t.name);db.rules=form.elements.rules.value;
      await save();context();
     });
+  const templates=templateEditor(form.querySelector('#aiTemplates'),db.templates);
  }
  function materialList(){
   const q=$('aiSearch').value.toLowerCase(),kind=$('aiKind').value;
@@ -114,16 +117,28 @@ function aiWorkspace(){
   $('aiList').innerHTML=filtered.slice(0,60).map(d=>`<button data-add="${d.id}">＋ ${esc(d.title||'Без темы')}</button>`).join('')||'<small>Нет доступных материалов</small>';
  }
  function context(){
-  $('aiSelected').innerHTML=scope.map(id=>`<button data-drop="${id}" title="Убрать из контекста">× ${labels[entry(id).kind]} · ${esc(entry(id).title||'Без темы')}</button>`).join('')||'<small>Материалы не выбраны</small>';
+  extras.update(db.templates||[],chat.stats);
+  $('aiSelected').innerHTML=scope.map(id=>`<span><button data-goto="${id}" title="Открыть карточку">${labels[entry(id).kind]} · ${esc(entry(id).title||'Без темы')}</button><button data-drop="${id}" title="Убрать из контекста">×</button></span>`).join('')||'<small>Материалы не выбраны</small>';
   $('aiCatalog').textContent='Инструменты ИИ · '+db.allowed.length;
-  $('aiHint').textContent=$('aiDirect').checked?'Модель получит текст выбранных объектов, до 12 000 знаков на каждый. Без вложений и снимков.':'Сначала только названия и ID. При разрешённом чтении модель может запросить текст.';
+  $('aiHint').textContent=$('aiDirect').checked?'Модель получит текст выбранных объектов, до 12 000 знаков на каждый. Вложения объектов исключены. Файлы, добавленные вручную, отправляются отдельно.':'Сначала только названия и ID. При разрешённом чтении модель может запросить текст.';
   $('aiCurrent').disabled=!entry(currentId());
   materialList();
  }
- const currentId=()=>desk.active()?null:agenda.active()?agenda.mailActive()?agenda.mail.currentId():null:notes.active()?notes.currentId():selected?.id;
+ const currentId=()=>desk.active()?null:agenda.active()?agenda.mailActive()?agenda.mail.currentId():agenda.calendar.currentId():notes.active()?notes.currentId():selected?.id;
  function collect(){
   items=tasks.filter(t=>!t.trash).map(t=>({id:t.id,kind:'task',title:t.name,revision:t.revision,text:[states[t.state],catName(t.cat),personName(t.assignee),'Срок: '+t.due,t.description,t.wait,t.result].join('\n')}));
-  items.push(...notes.materials(),...agenda.mail.materials());scope=scope.filter(entry);
+  items.push(...notes.materials(),...agenda.mail.materials());
+  const push=(d,kind,title,text)=>items.push({id:d.id,kind,title,text,revision:0});
+  for(const e of agenda.calendar.entries())push(e,'event',e.title,[e.day,e.time,e.duration+' мин',e.repeat,e.until,e.text,...(e.participants||[]).map(personName)].filter(Boolean).join('\n'));
+  for(const p of people)push(p,'person',p.name,[catName(p.cat),p.description].join('\n'));
+  // Учётные записи, пароли и локальные пути в контекст не попадают.
+  for(const n of notes.entries())if(!n.trash&&!entry(n.id)){
+   if(n.service)push(n,'service',n.title,[n.purpose,n.vendor,n.state,n.environment].filter(Boolean).join('\n'));
+   if(n.custom)push(n,'record',n.title,n.body.join('\n'));
+   if(n.file)push(n,'record',n.title,'Карточка файла · '+n.size+' байт. Содержимое не прикреплено.')
+  }
+  for(const m of agenda.mail.entries())if(m.folder!=='trash'&&!entry(m.id))push(m,'mail',m.subject||'Без темы',[m.to,m.body].join('\n'));
+  scope=scope.filter(entry);
  }
  function add(id){
   if(!entry(id)||scope.includes(id))return;
@@ -155,7 +170,7 @@ function aiWorkspace(){
   $('aiDestination').textContent=active()?new URL(active().url).host+' · до 32 сообщений':'Нет подключения';
  }
  function reset(c){
-  chat=c||blank();scope=[];$('aiInput').value='';$('aiSearch').value='';info('');render();
+  extras.clear();chat=c||blank();scope=[];$('aiInput').value='';$('aiSearch').value='';info('');render();
   if(chat.messages.length)info('Материалы выбираются заново. Предыдущие ответы остаются в истории.');
  }
  async function init(){
@@ -173,7 +188,7 @@ function aiWorkspace(){
   const again=document.createElement('button');again.textContent=key==='tools'?'Изменить инструменты':'Настроить профиль';
   again.onclick=()=>key==='tools'?permissions():settings(chat.model);host.append(again);again.click();
  }
- function hide(){detach();panel.hidden=true;document.body.classList.remove('aiShown');scope=[];$('aiNav').classList.remove('active')}
+ function hide(){extras.clear();detach();panel.hidden=true;document.body.classList.remove('aiShown');scope=[];$('aiNav').classList.remove('active')}
  async function open(where){
   if(!panel.hidden)return close();
   if(!ready||desk.busy()||notes.busy()||!await flush()||!await notes.finish()||!await agenda.finish())return;
@@ -222,19 +237,25 @@ function aiWorkspace(){
  }
  async function request(){
   const history=chat.messages.slice(-32).map(({role,content})=>({role,content}));
-  return {model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:db.rules,allowed:db.allowed};
+  return {model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed};
  }
  async function send(){
   if(!active()||pending||busy)return;
-  const content=$('aiInput').value.trim();if(!content)return;
+  const template=extras.selected(db.templates||[]);
+  const content=$('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':extras.names().length?'Проанализируй вложения':'');if(!content)return;
   busy=true;$('aiWorkspace').inert=true;info('Ожидание ответа…');
   try{
    const req=await request();
    req.history=req.history.slice(-31);req.history.push({role:'user',content});
    $('aiStop').hidden=false;
+   const start=performance.now();
    const result=await invoke('ai_ask',{request:req});
+   chat.stats={...result.usage,model:req.model.model,ms:performance.now()-start,calls:result.log.length,items:scope.length,files:req.files.length};
    if(!chat.messages.length)chat.title=Array.from(content).slice(0,55).join('');
    chat.messages.push({role:'user',content},{role:'assistant',content:result.text||'Подготовлено предложение для проверки.'});
+   for(const id of scope)record(labels[entry(id).kind]+' · '+entry(id).title,{kind:entry(id).kind,item:entry(id)});
+   for(const name of extras.names())record('Вложение · '+name);
+   extras.clear();
    for(const k of result.log)record('Вызов · '+k);
    chat.at=Math.floor(Date.now()/1000);
    db.chats=[chat,...db.chats.filter(c=>c!==chat)];db.last=chat.model;
@@ -261,11 +282,12 @@ function aiWorkspace(){
  $('aiList').onclick=e=>add(e.target.closest('button')?.dataset.add);
  $('aiKind').onchange=materialList;$('aiSearch').oninput=materialList;
  $('aiDirect').onchange=context;
- $('aiSelected').onclick=e=>{scope=scope.filter(id=>id!==e.target.closest('button')?.dataset.drop);context()};
+ $('aiSelected').onclick=async e=>{const id=e.target.closest('button')?.dataset.goto;if(id){await close();if(panel.hidden)await objects.jump(id);return}scope=scope.filter(id=>id!==e.target.closest('button')?.dataset.drop);context()};
  $('aiPreview').onclick=run(async()=>{
   const r=await request();
   popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p><p>История · до 31 предыдущего сообщения из этого диалога, текущий вопрос и правила. ${esc($('aiHint').textContent)}</p>
    <div class="aiPlain">${esc([r.rules,...r.history.slice(-31).map(t=>t.content),$('aiInput').value].filter(Boolean).join('\n\n'))}</div>
+   ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${esc(d.text)}</div>`).join('')}`);
  });
  $('aiConversation').onclick=run(async e=>{
@@ -274,9 +296,7 @@ function aiWorkspace(){
   if('setup' in d)return settings();
   if(d.prompt){$('aiInput').value=d.prompt;$('aiInput').focus()}
   if(d.open){await close();if(!panel.hidden)return;
-   if(d.type==='task')return agenda.task(d.open);
-   if(d.type==='note')return notes.open(d.open);
-   return agenda.open('mail',d.open);
+   return objects.jump(d.open);
   }
  });
  $('aiComposer').onsubmit=e=>{e.preventDefault();run(send)()};
@@ -285,19 +305,32 @@ function aiWorkspace(){
  $('aiClose').onclick=run(close);
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));
  return {
+  async forObject(id){
+   if(!panel.hidden||!await finish())return;
+   await open();if(panel.hidden)return;
+   if(!entry(id))throw Error('Материал недоступен');
+   if(!$('aiInput').value.trim())reset();
+   $('aiKind').value=entry(id).kind;add(id);$('aiInput').focus()
+  },
   async find(q){await init();return db.chats.filter(c=>[c.title,...c.messages.map(m=>m.content)].join(' ').toLowerCase().includes(q))},
   async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
   active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
   await open();if(panel.hidden||tools.length!==8)throw Error('ai tools');
   const first=items.find(d=>d.kind==='task');add(first.id);
   const req=await request();if(req.scope.length!==1||req.scope[0].id!==first.id)throw Error('ai scope');
+  const files=new DataTransfer();files.items.add(new File(['fixture'],'sample.txt'));$('aiPickFiles').files=files.files;$('aiPickFiles').onchange();
+  if((await request()).files[0].data!=='fixture')throw Error('AI file');extras.clear();
   settings();if(!$('aiPreset'))throw Error('ai setup');
   const f=modal.firstChild;
   if(f.elements.url.value!==presets.OpenAI||!f.elements.url.checkValidity())throw Error('OpenAI address');
   $('aiPreset').value='Ollama';$('aiPreset').onchange({target:$('aiPreset')});
   if(!f.elements.label.value||!f.elements.url.value.includes('11434'))throw Error('ai preset');
   f.elements.model.value='example';modal.close();
-  permissions();if(!modal.querySelector('[name="draft_reply"]'))throw Error('ai permission');modal.close();
-  await save();await close();
+  permissions();if(!modal.querySelector('[name="draft_reply"]'))throw Error('ai permission');
+  $('newAiTool').click();
+  if(!$('aiTemplates').querySelector('textarea'))throw Error('AI templates');modal.close();
+  await save();await close();await assistant.forObject(first.id);
+  if(!$('aiSelected').querySelector('[data-goto]')||(await request()).scope[0]?.id!==first.id)throw Error('AI object link');
+  await close();
  }};
 }

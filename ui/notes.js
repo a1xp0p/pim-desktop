@@ -244,7 +244,8 @@ function noteWorkspace(){
   }
   return result;
  }
- function read(){
+ function read(){showRecord();if(current&&!current.trash)objects.panel($('reader'),current.id)}
+ function showRecord(){
   releaseImages();const n=current,r=$('reader');
   $('composer').hidden=true;r.hidden=false;$('noteRight').scrollTop=0;
   if(n?.custom){records.card(n);return}
@@ -535,7 +536,7 @@ function noteWorkspace(){
   localFilter='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
  }
  return {
-  reload,filterKind,materials:()=>data.filter(n=>!n.custom&&!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.filename||n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
+  reload,filterKind,entries:()=>data,materials:()=>data.filter(n=>!n.custom&&!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.filename||n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
   folder:()=>folder, currentId:()=>current?.id,
   accept(n){update(n);if(active()){folder=n.cat;deleted=false;kind='all';localFilter='';render()}},
   find:q=>data.filter(n=>!n.trash&&matches(n,q)).map(n=>[n.id,n.title,n.custom||(n.service?'ИТ-сервис':n.file?'Файл':'Заметка')]),

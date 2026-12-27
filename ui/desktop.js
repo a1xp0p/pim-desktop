@@ -19,20 +19,14 @@ function desktopWorkspace(){
    const closed=collapsed.has(c.id);
    return `<div class="folderRow ${!c.parent?'rootCat':''} ${chosen===c.id?'active':''}">${children.length?`<button class="twisty" data-toggle="${c.id}">${closed?'›':'⌄'}</button>`:'<i></i>'}<button data-dir="${c.id}"><b>${esc(c.name)}</b></button>${onSelect?'':`<button class="catEdit" data-editcat="${c.id}" title="Изменить">✎</button>`}</div>`+(closed?'':children.map(x=>node(tree.find(t=>t.id===x.id))).join(''));
   };
-  const filter=$('rootFilter'),roots=tree.filter(c=>!c.parent);
-  if(root.id==='taskTree'){
-   const current=filter.value;
-   filter.innerHTML='<option value="">Все категории</option>'+options(roots,current);
-   filter.onchange=async()=>{if(await flush()){$('categoryFilter').value=filter.value;list()}};
-  }
-  root.innerHTML=roots.filter(c=>root.id!=='taskTree'||!filter.value||c.id===filter.value).map(node).join('');
+  root.innerHTML=tree.filter(c=>!c.parent).map(node).join('');
   root.querySelectorAll('.folderRow').forEach(row=>row.style.paddingLeft=14*tree.find(c=>c.id===row.querySelector('[data-dir]').dataset.dir).depth+'px');
   root.onclick=run(async e=>{
    const d=e.target.closest('button')?.dataset;if(!d||!await flush())return;
    if(d.toggle){if(collapsed.has(d.toggle))collapsed.delete(d.toggle);else collapsed.add(d.toggle);if(onSelect&&collapsed.has(d.toggle)&&inside(chosen,d.toggle))return onSelect(d.toggle);if(onSelect)return onSelect(chosen);return folders(root,chosen,collapsed,onSelect)}
    if(d.editcat)return editCat(d.editcat,root);
    if(onSelect)return onSelect(d.dir);
-   $('categoryFilter').value=d.dir===chosen?$('rootFilter').value:d.dir;localFilter='';list();
+   $('categoryFilter').value=d.dir===chosen?'':d.dir;localFilter='';list();
   });
  }
  const folded=new Set();
@@ -79,7 +73,7 @@ function desktopWorkspace(){
    // Считываем также уже сохранённые изменения после возможного сбоя диска.
    // Старый кэш событий и почты не должен вернуть ссылки на удалённую ветку.
    const profile=await invoke('load');
-   tasks=profile.tasks;selected=tasks.find(t=>t.id===selected?.id);
+   tasks=profile.tasks;people=profile.people;selected=tasks.find(t=>t.id===selected?.id);
    cats=profile.categories;tree=ordered();redrawFilters();list();
    agenda.calendar.replaceEvents(await invoke('agenda_load',{area:'calendar'})||[]);
    agenda.mail.replaceRules((await invoke('agenda_load',{area:'mail'}))?.rules||[]);
@@ -157,10 +151,10 @@ function desktopWorkspace(){
  async function contact(id,seed={},done){
   if(!await flush()||!await agenda.finish())return;
   const p=byId(id)||seed;
-  agenda.modal(id?'Изменить контакт':'Добавить контакт',`<label>Имя<input name="title" value="${esc(p.name||'')}" required maxlength="80" ${id===people[0].id?'readonly':''}></label>${prefs.channels.map(c=>`<label>${esc(c.name)}<input name="${c.id}" value="${esc(p.routes?.[c.id]||'')}" type="${c.id==='email'?'email':'text'}"></label>`).join('')}<label>Предпочтительный канал<select name="preferred"><option value="">Первый доступный</option>${options(prefs.channels,p.routes?.preferred)}</select></label>`,async v=>{
-   const {title,...routes}=v;
+  agenda.modal(id?'Изменить контакт':'Добавить контакт',`<label>Имя<input name="title" value="${esc(p.name||'')}" required maxlength="80" ${id===people[0].id?'readonly':''}></label><label>Категория<select name="cat">${catOptions(p.cat||cats[0].id)}</select></label><label>Описание<textarea name="description" rows="3">${esc(p.description||'')}</textarea></label>${prefs.channels.map(c=>`<label>${esc(c.name)}<input name="${c.id}" value="${esc(p.routes?.[c.id]||'')}" type="${c.id==='email'?'email':'text'}"></label>`).join('')}<label>Предпочтительный канал<select name="preferred"><option value="">Первый доступный</option>${options(prefs.channels,p.routes?.preferred)}</select></label>`,async v=>{
+   const {title,description,cat,...routes}=v;
    if(routes.preferred&&!routes[routes.preferred]?.trim())throw Error('Заполните адрес предпочтительного канала');
-   people=await invoke('person',{id:id||null,name:title.trim(),remove:false,routes});
+   people=await invoke('person',{id:id||null,name:title.trim(),remove:false,description,cat,routes});
    who=people.find(p=>p.name===title.trim()).id;channel='';redrawFilters();list();
    if(section==='talk')renderTalk();if(done)done();
   });
@@ -171,13 +165,7 @@ function desktopWorkspace(){
    people=await invoke('person',{id,name:'',remove:true});who='';redrawFilters();list();if(section==='talk')renderTalk();if(done)done()
   },'Удалить');
  }
- function channels(c){
-  agenda.modal('Канал связи',`<label>Название<input name="name" required value="${esc(c?.name||'')}"></label><label>Способ доставки<select name="method"><option value="queue">Очередь интеграции</option><option value="email" ${c?.method==='email'?'selected':''}>E-Mail через SMTP</option></select></label>`,async v=>{
-   if(!v.name.trim()||prefs.channels.some(x=>x!==c&&x.name.toLowerCase()===v.name.trim().toLowerCase()))throw Error('Введите уникальное название');
-   if(c)Object.assign(c,v);else prefs.channels.push({...v,id:crypto.randomUUID()});
-   await save();settings('talk')
-  });
- }
+ const transport=messageChannels(prefs,()=>talk,save,()=>{if(section==='talk')refreshMessages()},contact);
  function settings(key){
   assistant.detach();page=key;body.innerHTML='';right.innerHTML='';body.onclick=right.onclick=null;
   left.innerHTML='<h2>Настройки</h2>'+Object.entries(pages).map(([k,label])=>`<button data-page="${k}" class="${k===key?'active':''} ${k==='tools'?'nested':''}">${k==='ai'?'⌄ ':''}${label}</button>`).join('');
@@ -212,12 +200,9 @@ function desktopWorkspace(){
    })()};
   }
   if(key==='talk'){
-   right.innerHTML+='<p>Для E-Mail выберите настроенный ящик при отправке. Другие каналы сохраняют исходящие сообщения локально до подключения адаптера.</p>';
-   body.innerHTML='<h3>Каналы связи</h3>'+prefs.channels.map(c=>`<div class="buttons"><button data-channel="${c.id}">${esc(c.name)} · ${c.method==='email'?'SMTP':'Очередь'}</button>${c.id!=='email'?`<button data-remove="${c.id}">Удалить</button>`:''}</div>`).join('')+'<button data-channel="">＋ Канал</button>';
-   body.onclick=run(async e=>{
-    const d=e.target.closest('button')?.dataset;if(!d)return;
-    if(d.remove){if(people.some(p=>p.routes?.[d.remove])||talk.messages.some(m=>m.channel===d.remove))throw Error('Канал используется');prefs.channels=prefs.channels.filter(c=>c.id!==d.remove);await save();settings(key)}
-    else channels(prefs.channels.find(c=>c.id===d.channel));
+   transport.mount(body,right,()=>settings('talk'),async id=>{
+    if(people.some(p=>p.routes?.[id])||talk.messages.some(m=>m.channel===id)||talk.unmatched?.some(m=>m.channel===id))throw Error('Канал используется');
+    prefs.channels=prefs.channels.filter(c=>c.id!==id);await save();settings(key)
    })
   }
  }
@@ -226,22 +211,28 @@ function desktopWorkspace(){
   return [...talk.messages.filter(m=>m.contact===p.id),...agenda.mail.correspondence(addresses)].sort((a,b)=>a.at-b.at)
  }
  function renderTalk(){
-  left.innerHTML=`<input id="findContact" type="search" placeholder="Поиск контактов" value="${esc(search)}"><div class="buttons"><button data-person="new">＋ Добавить</button><button data-person="edit">Изменить</button><button data-person="remove">Удалить</button></div><select id="channelFilter"><option value="">Все каналы</option>${options(prefs.channels,filter)}</select><div id="roster"></div>`;
+  left.innerHTML=`<input id="findContact" type="search" placeholder="Поиск контактов" value="${esc(search)}"><div class="buttons"><button data-person="new">＋ Добавить</button><button data-sync title="Получить сообщения">↻</button><button data-person="edit">Изменить</button><button data-person="remove">Удалить</button></div><select id="channelFilter"><option value="">Все каналы</option>${options(prefs.channels,filter)}</select><div id="roster"></div>`;
   $('channelFilter').onchange=e=>{filter=e.target.value;roster()};
   $('findContact').oninput=e=>{search=e.target.value;roster()};
   left.onclick=run(async e=>{
    const d=e.target.closest('button')?.dataset;if(!d)return;
+   if('sync'in d)return transport.sync(true);
    if(d.person==='new')return contact();
    if(!who)return;
    if(d.person==='edit')return contact(who);
    if(d.person==='remove')return removeContact(who);
-   if(d.who){who=d.who;channel='';await agenda.mail.mark(thread(byId(who)));roster()}
+   if(d.who){who=d.who;channel='';
+    if(talk.messages.some(m=>m.unread&&m.contact===who)){
+     for(const m of talk.messages)if(m.contact===who)m.unread=false;
+     await agenda.save('talk',talk)
+    }
+    await agenda.mail.mark(thread(byId(who)));roster()}
   });
   roster()
  }
  const drafts=new Map();
  function roster(){
-  const rows=people.filter(p=>(!filter||p.routes[filter])&&[p.name,...Object.values(p.routes)].join(' ').toLowerCase().includes(search.toLowerCase()));
+  const rows=people.filter(p=>(!filter||p.routes[filter])&&[p.name,p.description,catName(p.cat),...Object.values(p.routes)].join(' ').toLowerCase().includes(search.toLowerCase()));
   if(!rows.some(p=>p.id===who))who=rows.find(p=>p!==people[0])?.id||rows[0]?.id||'';
   $('roster').innerHTML=rows.map(p=>{const n=thread(p).filter(m=>m.unread).length;return `<button data-who="${p.id}" class="${who===p.id?'active':''} ${n?'unread':''}">${esc(p.name)}<span>${n||''}</span></button>`}).join('');
   body.onclick=right.onclick=null;
@@ -249,7 +240,8 @@ function desktopWorkspace(){
   if(!p){body.innerHTML='<p>Нет подходящих контактов</p>';right.innerHTML='';return}
   channel=filter||routes(p).find(c=>c.id===channel)?.id||routes(p).find(c=>c.id===p.routes.preferred)?.id||routes(p)[0]?.id||'';
   const draft=drafts.get(who)||{text:'',parts:[]};drafts.set(who,draft);
-  right.innerHTML=`<div class="cap">Контакт</div><h2>${esc(p.name)}</h2>${routes(p).map(c=>`<p>${esc(c.name)}<br><b>${esc(p.routes[c.id])}</b></p>`).join('')||'Добавьте способ связи в карточку контакта.'}<button id="editPeer">Изменить контакт</button>`;
+  right.innerHTML=`<div class="cap">Контакт</div><h2>${esc(p.name)}</h2><small>${esc(catName(p.cat))}</small><p class="letterText">${esc(p.description||'')}</p>${routes(p).map(c=>`<p>${esc(c.name)}<br><b>${esc(p.routes[c.id])}</b></p>`).join('')||'Добавьте способ связи в карточку контакта.'}<button id="editPeer">Изменить контакт</button>`;
+  objects.panel(right,p.id);
   $('editPeer').onclick=run(()=>contact(p.id));
   const history=thread(p);
   body.innerHTML=`<div id="messages">${history.map((m,i)=>`<article class="${m.incoming?'incoming':'outgoing'} ${m.unread?'unread':''}"><small>${stamp(m.at)} · ${esc(m.label||prefs.channels.find(c=>c.id===m.channel)?.name||'')} ${m.unread?'· Не прочитано':''}</small><div>${esc(m.body)}</div>${m.parts.map((f,j)=>`<button data-file="${i},${j}">↓ ${esc(f.name)}</button>`).join('')}${m.mail?`<button data-open="${m.mail}">Открыть письмо →</button>`:''}${m.queued?(m.notice?'<small>Оповещение в очереди · не отправлено</small>':'<small>В очереди · адаптер не подключён</small>'):''}</article>`).join('')||'<p class="sub">Начните переписку с контактом</p>'}</div>
@@ -287,8 +279,14 @@ function desktopWorkspace(){
     // Только явная отправка через настроенный адаптер. Очередь не выдаём за доставку.
     if(route.method==='email'&&testingMode)throw Error('SMTP отключён для самопроверки');
     if(route.method==='email')await agenda.mail.deliver(msg,$('fromBox').value);
-    else {const next={messages:[...talk.messages,msg]};await agendaSave('talk',next);talk=next}
-    drafts.delete(p.id);roster();status(route.method==='email'?'Принято сервером SMTP':'Сообщение сохранено локально в очереди')
+    else {
+     if(transport.external(route)){
+      if(testingMode)throw Error('Сеть отключена в тестовом профиле');
+      await transport.send(route,msg)
+     }
+     talk.messages.push(msg);await agenda.save('talk',talk)
+    }
+    drafts.delete(p.id);roster();status(route.method==='email'?'Принято сервером SMTP':!msg.queued?'Сообщение принято сервисом':'Сообщение сохранено локально в очереди')
    }finally{readOnly=hub.inert=false}
   })
  }
@@ -351,6 +349,13 @@ function desktopWorkspace(){
   if(!$('aiModal').firstChild.elements.url.value.includes('127.0.0.1:1234'))throw Error('LM Studio URL');
   $('providerTabs').querySelector('[data-preset=DeepSeek]').click();
   if($('aiModal').firstChild.elements.model.value!=='deepseek-flash')throw Error('model preset');
+  settings('talk');body.querySelector('[data-channel=""]').click();
+  const channelForm=$('agendaDialog').querySelector('form');
+  for(const method of ['bot','bitrix','native']){
+   channelForm.elements.method.value=method;channelForm.elements.method.onchange();
+   if(!channelForm.elements[method==='native'?'apiHash':'secret']||!channelForm.elements.enabled.checked)throw Error('channel settings')
+  }
+  $('agendaDialog').close();
   await open('talk');
   const p=people.at(-1);await contact(p.id);
   const form=$('agendaDialog').querySelector('form');form.elements.telegram.value='demo';form.elements.preferred.value='telegram';form.requestSubmit();
@@ -359,6 +364,10 @@ function desktopWorkspace(){
   $('talkText').value='Проверка очереди';$('talkText').dispatchEvent(new Event('input'));
   await $('sendTalk').onclick();
   if(!talk.messages.at(-1)?.queued||!$('messages').innerText.includes('Проверка очереди'))throw Error('local delivery');
+  // Повторная выдача той же записи API не должна создавать вторую копию в профиле.
+  const incoming={remote:crypto.randomUUID(),peer:'demo',at:1,body:'Тест входящего',incoming:true};
+  for(let i=0;i<2;i++)await transport.merge({id:'telegram',method:'bot'},'fixture',{rows:[incoming],offset:10});
+  if(talk.messages.filter(m=>m.remoteIds?.includes(incoming.remote)&&m.contact===p.id).length!==1)throw Error('duplicate incoming');
   await notes.switchTo(false)
  }
  // Повторная проверка напоминания не должна создавать дубликаты в очереди.
@@ -392,7 +401,7 @@ function desktopWorkspace(){
     if(el){el.scrollIntoView({block:'center'});el.style.outline='2px solid #cb8731'}
    }
   },
-  categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly,
+  transport,categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly||transport.busy(),
  async init(){
   Object.assign(prefs,await invoke('agenda_load',{area:'preferences'}));
   talk=await invoke('agenda_load',{area:'talk'})||talk;

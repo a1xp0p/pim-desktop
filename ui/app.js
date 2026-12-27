@@ -61,7 +61,7 @@ function row(t){
  return `<tr tabindex="0" draggable="${!t.trash}" data-task="${t.id}" class="${selected===t?'selected':''}">${html}</tr>`;
 }
 function list(keep=false){
- if(!inside($('categoryFilter').value,$('rootFilter').value))$('rootFilter').value='';
+ $('activeTasks').setAttribute('aria-pressed',String(view instanceof Set&&view.size===5&&[0,1,2,3,4].every(n=>view.has(n))&&!$('categoryFilter').value));
  desk.taskTree();
  const q=localFilter.trim().toLowerCase();
  const from=$('requesterFilter').value,by=$('assigneeFilter').value,cat=$('categoryFilter').value;
@@ -95,9 +95,14 @@ $('columns').onclick=async e=>{
 $('requesterFilter').onchange=$('assigneeFilter').onchange=$('categoryFilter').onchange=async()=>{
  if(await flush()){list();$('items').scrollTop=0}
 };
+$('activeTasks').onclick=async()=>{
+ if(!await flush())return;
+ view=new Set([0,1,2,3,4]);localFilter='';
+ $('categoryFilter').value=$('assigneeFilter').value=$('requesterFilter').value='';list()
+};
 $('resetFilters').onclick=async()=>{
  if(!await flush())return;
- view=null;$('requesterFilter').value=$('assigneeFilter').value=$('categoryFilter').value=$('rootFilter').value='';list();
+ view=null;$('requesterFilter').value=$('assigneeFilter').value=$('categoryFilter').value='';list();
 };
 function clearDrag(){
  draggingId='';
@@ -164,7 +169,7 @@ function card(){
  (t.trash?`<h2>${esc(t.name)}</h2><p>${states[t.state]}</p><button class="primary" data-action="trash">Восстановить</button>`:
  `<div class="editTask"></div><div class="row taskActions"><button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button><button data-action="trash">В корзину</button></div>
  ${t.state===5?'<button data-action="summary">Создать заметку с итогом</button>':''}`);
- if(!t.trash)taskForm(box.querySelector('.editTask'),t,change)
+ if(!t.trash){taskForm(box.querySelector('.editTask'),t,change);objects.panel(box,t.id)}
 }
 
 // Сохраняем изменения последовательно, чтобы запоздавший ответ не затёр новый ввод.
@@ -370,6 +375,7 @@ async function start(){
   testingMode=profile.self_test;
   tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
   await agenda.init(profile.self_test);
+  await objects.init();
   await desk.migrate(agenda.mail.previousContacts());
   await agenda.mail.migrated();
   agenda.mail.schedule();
@@ -377,7 +383,7 @@ async function start(){
   ready=true;
   document.querySelector('main').inert=false;
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
-  if(!profile.self_test)updates.check(true);
+  if(!profile.self_test){updates.check(true);desk.transport.start()}
   if(profile.self_test){
    try {await smoke();await notes.test();await lookup.test();await agenda.test();await assistant.test();await desk.test();await services.test();await records.test();await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
@@ -436,6 +442,8 @@ async function smoke(){
  view=null;await filter(0);await filter(1);
  check(view.size===5&&!view.has(0)&&!view.has(1),'multiple states');
  await filter(1);await filter(0);
+ await $('activeTasks').onclick();
+ check(view.size===5&&!view.has(5)&&!view.has(6)&&!$('categoryFilter').value,'active tasks');view=null;list();
  await newTaskWindow();check($('newTask').querySelector('[data-key=requester]').value===people[0].id,'full form');
  const dlg=$('newTask'),height=dlg.offsetHeight;
  dlg.querySelector('[data-key=name]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
@@ -525,5 +533,6 @@ async function smoke(){
  check(saved.state===2&&!saved.trash&&saved.star&&saved.description==='Проверка'&&saved.history.length===5,'restore');
 }
 let testingMode=false;
+const objects=objectLinks();
 const records=recordWorkspace(),services=serviceWorkspace(),desk=desktopWorkspace();
 start();

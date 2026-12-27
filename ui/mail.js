@@ -268,7 +268,8 @@ function mailWorkspace(ui){
   };
   $('mailFiles').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';operate(async()=>{for(const f of files){await attach(f,false);await commit()}})}
  }
- function detail(m){
+ function detail(m){showDetail(m);if(m&&m.folder!=='trash')objects.panel(right,m.id)}
+ function showDetail(m){
   release();
   if(!m){right.innerHTML='<div class="cap">Просмотр</div><h2>Письмо</h2><p class="sub">Выберите письмо или создайте новое.</p>';return}
   if(m.folder==='draft')return editMessage(m);
@@ -408,7 +409,7 @@ function mailWorkspace(ui){
   },
   async mark(rows){const ids=new Set(rows.filter(x=>x.unread).map(x=>x.mail));if(!ids.size)return;for(const m of data.messages)if(ids.has(m.id))m.read=true;await commit()},
   materials:()=>data.messages.filter(m=>m.remote&&m.folder!=='trash').map(m=>({id:m.id,kind:'mail',title:m.subject,text:'От: '+m.from+'\n'+Array.from(m.body.slice(0,24000)).slice(0,12000).join(''),revision:0})),
-  currentId:()=>selectedId,accept(m){data.messages.unshift(m)},
+  entries:()=>data.messages,currentId:()=>selectedId,accept(m){data.messages.unshift(m)},
   init(state){data=state||{accounts:[],contacts:[],messages:[],rules:[]};data.folders??=[];data.removed??=[];box=data.accounts[0]?.id||''},render,finish,commit,busy:()=>busy,create:()=>operate(()=>create()),
   closeDraft:()=>operate(async()=>{
    await commit();selectedId='';right.innerHTML='<p class="sub">Черновик сохранён</p>';list()
@@ -463,6 +464,13 @@ function mailWorkspace(ui){
    await Promise.resolve();
    for(let i=0;i<150&&busy;i++)await new Promise(ok=>setTimeout(ok,20));
    if(!source.read)throw Error('read inbox');
+   const targetTask=tasks[0].id;
+   source.task=targetTask;
+   if(!objects.related(targetTask).has(source.id))throw Error('mail to task link');
+   delete source.task;await objects.change(source.id,targetTask,false);
+   if(!objects.related(targetTask).has(source.id)||!objects.related(source.id).has(targetTask))throw Error('link directions');
+   await objects.change(source.id,targetTask,true);
+   if(objects.related(source.id).has(targetTask))throw Error('unlink');
    rule(null,source);
    const fieldsRule=$('agendaDialog').firstChild.elements;
    fieldsRule.subject.value='';fieldsRule.useSubject.checked=true;fieldsRule.task.checked=false;

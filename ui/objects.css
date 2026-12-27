@@ -1,0 +1,20 @@
+#activeTasks{font-weight:bold;margin:0 0 8px}
+#activeTasks[aria-pressed=true],.objectBar button.active{background:#e2efed;color:#14514c}
+#agendaDialog.eventForm:has(#participants){box-sizing:border-box;resize:both;overflow:auto;width:min(640px,95vw);height:min(820px,91vh);min-width:min(420px,95vw);min-height:320px;max-width:96vw;max-height:95vh}
+.objectBar{margin:0 0 10px;flex:none}
+.objectBar>.buttons{display:flex;gap:4px;align-items:center}
+aside .objectBar button,#detail .objectBar button{width:auto;margin:0;padding:7px;font-size:13px;border-radius:6px;overflow-wrap:anywhere}
+aside .objectBar [data-assist],#detail .objectBar [data-assist]{margin-left:auto;background:#15394a;color:#ffdc92}
+.objectBar input,.objectBar select{width:100%;margin-bottom:8px;padding:8px;border:1px solid var(--line);border-radius:7px}
+.objectBar .row [data-unlink]{flex:none}
+.objectBar .linkOptions button,.objectBar [data-jump]{display:block;text-align:left;width:100%}
+:has(>.objectBar.showLinks)>:not(.objectBar){display:none!important}
+#detail:has(>.objectBar.showLinks){overflow:auto}
+.linksList{margin-top:12px}
+#aiUsage{font-size:13px;padding:10px 0;white-space:pre-line;color:#52686f}
+#aiTemplates textarea{width:100%}
+#aiTemplates fieldset{border:1px solid var(--line);margin:8px 0;min-width:0}
+#aiFilesList button{overflow-wrap:anywhere}
+#aiWorkspace #aiAttachments,#aiWorkspace #aiTemplate{margin:2px 0 6px}
+#hubBody .connector{border-top:1px solid var(--line);padding:10px 0}
+#hubBody .connector button{margin-top:8px}

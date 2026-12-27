@@ -142,6 +142,17 @@ impl Profile {
             .collect();
         validate_categories(&keep, None)?;
         let dirs = self.check_branch(&ids)?;
+        // Сначала переназначаем контакты, чтобы при прерывании удаления не осталось битых ссылок.
+        if self.people.iter().any(|p| ids.contains(&p.cat)) {
+            let mut people = self.people.clone();
+            for p in &mut people {
+                if ids.contains(&p.cat) {
+                    p.cat = Uuid::nil()
+                }
+            }
+            save(&self.path.join("people.json"), &people)?;
+            self.people = people;
+        }
         self.change_materials(Scope::Branch(ids), Some(Uuid::nil()))?;
         // Дерево меняем последним. До этого момента даже при сбое все ссылки
         // разрешаются. Удаляем исключительно пустые каталоги, от листьев к корню.

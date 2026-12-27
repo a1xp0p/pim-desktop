@@ -17,7 +17,7 @@ function globalSearch(){
   for(const [id,title] of agenda.mail.matches(q))add('Почта',title,()=>agenda.open('mail',id));
   for(const [id,title] of agenda.calendar.matches(q))add('Календарь',title,()=>agenda.open('calendar',id));
   for(const c of cats)if(has([c.name]))add('Категории',c.name,()=>desk.categories(c.id));
-  for(const p of people)if(has([p.name,...Object.values(p.routes)]))add('Контакты',p.name,()=>desk.jump(p.id));
+  for(const p of people)if(has([p.name,p.description,catName(p.cat),...Object.values(p.routes)]))add('Контакты',p.name,()=>desk.jump(p.id));
   for(const m of desk.messages(q))add('Сообщения',personName(m.contact)+' · '+m.body.slice(0,120),()=>desk.jump(m.contact,m));
   // Недоступная история ИИ не должна скрывать найденные документы и письма.
   try{for(const c of await assistant.find(q))add('Диалоги ИИ',c.title,()=>assistant.jump(c))}

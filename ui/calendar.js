@@ -111,6 +111,8 @@ function calendarWorkspace(ui){
     selectedId=item.id;day=wall(ms,zone).slice(0,10);localFilter='';showEvents=true;
     await update([...next,item]);
    });
+  // Запоминаем размер только формы события. Диалог используется и в других разделах.
+  rememberEventSize(form.closest('dialog'));
   const participants=recipientTable($('participants'),e?.participants,e?.methods,undefined,true);
   const controls=form.elements;
   controls.allDay.onchange=()=>{
@@ -320,6 +322,7 @@ function calendarWorkspace(ui){
     ${series?'<button data-act="skip">Пропустить этот повтор</button>':''}
     <button class="late" data-act="delete">${series?'Удалить серию':'Удалить событие'}</button>`;
   }
+  if(r)objects.panel(right,r.id);
   $('taskCheck').onchange=e=>{showTasks=e.target.checked;render()};
   $('eventCheck').onchange=e=>{showEvents=e.target.checked;render()};
   left.onclick=top.onclick=right.onclick=body.onclick=run(async e=>{
@@ -384,7 +387,7 @@ function calendarWorkspace(ui){
    alarm.showModal();invoke('alarm_attention',{sound:e.personal==='sound'}).catch(ui.report);return;
   }
  }
- return {replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
+ return {entries:()=>events,currentId:()=>selectedId,replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
   matches,render,search:()=>render(),create:()=>edit(),commit,finish:()=>true,
   async test(){
    if(!body.querySelector('.calGrid'))throw Error('month');
@@ -414,6 +417,7 @@ function calendarWorkspace(ui){
    if(body.querySelectorAll('.hourGrid>small').length!==desk.prefs.last-desk.prefs.first+1)throw Error('day hours');
    const person={id:crypto.randomUUID(),name:'Тестовый контакт',routes:{}};
    people.push(person);edit();const fresh=$('agendaDialog').querySelector('form');
+   if(!fresh.closest('dialog').classList.contains('eventForm'))throw Error('event size');
    if(fresh.elements.zone||!fresh.elements.cat.value)throw Error('calendar form');
    $('participants').querySelector('select').value=person.id;
    $('participants').querySelector('[data-invite]').click();

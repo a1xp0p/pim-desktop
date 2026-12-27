@@ -39,7 +39,7 @@ function agendaWorkspace(){
  }
  async function task(id){
   if(!await notes.switchTo(false))return;
-  view=null;$('requesterFilter').value=$('rootFilter').value=$('assigneeFilter').value=$('categoryFilter').value='';
+  view=null;$('requesterFilter').value=$('assigneeFilter').value=$('categoryFilter').value='';
   selected=tasks.find(t=>t.id===id);list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});
  }
  function modal(title,html,submit,label='Сохранить'){
