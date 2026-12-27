@@ -17,7 +17,7 @@ function rememberEventSize(dialog){
 function objectLinks(){
  let edges=[];
  const labels={task:'Задача',event:'Событие',mail:'Письмо',note:'Заметка',file:'Файл',service:'ИТ-сервис',record:'Запись',person:'Контакт'};
- // Каталог собираем в момент открытия вкладки, чтобы видеть переименованные и восстановленные записи.
+ // Снимок каталога нужен для названий сохранённых связей и поиска по текущим объектам.
  function catalog(){
   return [
    ...tasks.filter(t=>!t.trash).map(t=>({id:t.id,title:t.name,kind:'task'})),
@@ -62,15 +62,21 @@ function objectLinks(){
    box.classList.toggle('showLinks',open);
    box.innerHTML=`<div class="buttons"><button data-card class="${open?'':'active'}">Карточка</button><button data-links class="${open?'active':''}">Связи · ${linked.size}</button><button data-assist title="Открыть в новом диалоге">${$('aiNav').querySelector('.wand').outerHTML} ИИ</button></div>`;
    if(!open)return;
-   const items=catalog(),byId=new Map(items.map(o=>[o.id,o]));
+   // Без сохранённых связей откладываем сбор каталога до первого запроса.
+   let items=linked.size?catalog():null;
+   const byId=new Map((items||[]).filter(o=>linked.has(o.id)).map(o=>[o.id,o]));
    box.innerHTML+=`<div class="linksList">${[...linked].map(k=>`<div class="row"><button data-jump="${esc(k)}" ${byId.has(k)?'':'disabled'}>${byId.has(k)?title(byId.get(k)):'Объект недоступен'}</button><button data-unlink="${esc(k)}" title="Убрать связь">×</button></div>`).join('')||'<p class="sub">Нет связей</p>'}</div>
-   <h3>Добавить связь</h3><select aria-label="Вид объекта"><option value="">Все виды</option>${Object.entries(labels).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select><input type="search" placeholder="Поиск по названию"><div class="linkOptions"></div>`;
-   const query=box.querySelector('input'),kind=box.querySelector('select');
+   <h3>Добавить связь</h3><select aria-label="Вид объекта"><option value="">Все виды</option>${Object.entries(labels).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select><input type="search" aria-label="Поиск по названию" placeholder="Введите часть названия"><div class="linkOptions" hidden></div>`;
+   const query=box.querySelector('input'),kind=box.querySelector('select'),results=box.querySelector('.linkOptions');
    function filter(){
     const q=query.value.trim().toLowerCase();
-    box.lastElementChild.innerHTML=items.filter(o=>o.id!==id&&!linked.has(o.id)&&(!kind.value||o.kind===kind.value)&&o.title.toLowerCase().includes(q)).map(o=>`<button data-bind="${esc(o.id)}">＋ ${title(o)}</button>`).join('')||'Нет совпадений'
+    // Выбор вида только сужает поиск. Пустая строка не должна раскрывать весь профиль.
+    results.hidden=!q;
+    if(!q){results.replaceChildren();return}
+    items??=catalog();
+    results.innerHTML=items.filter(o=>o.id!==id&&!linked.has(o.id)&&(!kind.value||o.kind===kind.value)&&o.title.toLowerCase().includes(q)).map(o=>`<button data-bind="${esc(o.id)}">＋ ${title(o)}</button>`).join('')||'Нет совпадений'
    }
-   query.oninput=kind.onchange=filter;filter()
+   query.oninput=kind.onchange=filter
   }
   box.onclick=async e=>{
    e.stopPropagation();

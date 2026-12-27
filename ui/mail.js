@@ -467,10 +467,25 @@ function mailWorkspace(ui){
    const targetTask=tasks[0].id;
    source.task=targetTask;
    if(!objects.related(targetTask).has(source.id))throw Error('mail to task link');
+   // Вкладка показывает уже связанную почту, а кандидатов — только по тексту.
+   const linksHost=document.createElement('div');
+   objects.panel(linksHost,targetTask);
+   linksHost.querySelector('[data-links]').click();
+   if(!linksHost.querySelector('[data-jump="'+source.id+'"]')||linksHost.querySelector('[data-bind]'))throw Error('linked mail');
    delete source.task;await objects.change(source.id,targetTask,false);
    if(!objects.related(targetTask).has(source.id)||!objects.related(source.id).has(targetTask))throw Error('link directions');
    await objects.change(source.id,targetTask,true);
    if(objects.related(source.id).has(targetTask))throw Error('unlink');
+   linksHost.querySelector('[data-links]').click();
+   const kind=linksHost.querySelector('select'),search=linksHost.querySelector('input'),results=linksHost.querySelector('.linkOptions');
+   kind.value='mail';kind.onchange();
+   if(!results.hidden||results.childNodes.length)throw Error('empty link filter');
+   search.value=source.subject.toUpperCase();search.oninput();
+   if(results.hidden||!results.querySelector('[data-bind="'+source.id+'"]'))throw Error('link search');
+   kind.value='task';kind.onchange();
+   if(results.querySelector('[data-bind="'+source.id+'"]'))throw Error('link kind');
+   search.value='   ';search.oninput();
+   if(!results.hidden||results.childNodes.length)throw Error('clear link search');
    rule(null,source);
    const fieldsRule=$('agendaDialog').firstChild.elements;
    fieldsRule.subject.value='';fieldsRule.useSubject.checked=true;fieldsRule.task.checked=false;
