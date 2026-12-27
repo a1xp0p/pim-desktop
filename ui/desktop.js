@@ -3,7 +3,7 @@
 // В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
 function desktopWorkspace(){
  const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
- const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ'};
+ const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',profile:'Профиль'};
  const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
  let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
@@ -55,7 +55,7 @@ function desktopWorkspace(){
   }
   form.onsubmit=e=>{e.preventDefault();submit(false)};
   if(c)form.querySelector('[data-child]').onclick=async()=>{await editCat('',root);root.querySelector('.catInline select').value=id};
-  if(form.querySelector('[data-remove]'))form.querySelector('[data-remove]').onclick=()=>agenda.modal('Удалить категорию?',esc(c.name),()=>submit(true),'Удалить');
+  if(form.querySelector('[data-remove]'))form.querySelector('[data-remove]').onclick=()=>agenda.modal('Удалить категорию?',esc(c.name)+'<p>Файлы из «Удалённых» останутся в корзине и перейдут в основную категорию. Для совпадающих имён будет использован уникальный номер.</p>',()=>submit(true),'Удалить');
  }
  // Диалог доступен из нескольких разделов. Ранее назначенные задачи сохраняют UUID.
  async function contact(id,seed={},done){
@@ -100,6 +100,8 @@ function desktopWorkspace(){
    body.innerHTML=`<button class="outline" id="setOption">${data?'Хранение файлов':'Настроить столбцы таблицы'}</button>`;
    $('setOption').onclick=()=>$(data?'storageSettings':'configure').click();
   }
+  if(key==='profile')return run(profileSettings)(body,right);
+  if(key==='data')records.manager(body.appendChild(document.createElement('div')));
   if(key==='categories'){
    body.innerHTML='<button id="setCat">＋ Категория</button><div id="settingCats"></div>';
    folders($('settingCats'),'',new Set());

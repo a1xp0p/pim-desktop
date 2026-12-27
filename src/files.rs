@@ -26,10 +26,10 @@ pub(super) struct Entry {
 }
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub(super) struct Storage {
-    root: PathBuf,
+    pub(super) root: PathBuf,
     files: Vec<Entry>,
     #[serde(default, skip_deserializing)]
-    error: String,
+    pub(super) error: String,
 }
 pub(super) struct Upload {
     token: Uuid,
@@ -92,7 +92,7 @@ fn directory(root: &Path, cats: &[Category], id: Uuid) -> Result<PathBuf> {
         .rev()
         .fold(root.to_owned(), |p, c| p.join(c)))
 }
-fn normal(meta: &fs::Metadata) -> bool {
+pub(super) fn normal(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -104,7 +104,7 @@ fn normal(meta: &fs::Metadata) -> bool {
 }
 // Проверяем каждую папку до создания следующей. Ссылки и точки соединения
 // могли бы незаметно перенаправить запись за пределы хранилища.
-fn check_dir(path: &Path) -> Result<()> {
+pub(super) fn check_dir(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.is_dir() || !normal(&meta) {
         return Err(format!("Недопустимый каталог: {}", path.display()));
@@ -324,8 +324,69 @@ impl Profile {
         let _ = fs::remove_file(log);
         Ok(())
     }
-    pub(super) fn sync_categories(&self, next: &[Category], id: Uuid) -> Result<()> {
+    // Удалённые карточки остаются восстанавливаемыми. Каждый перенос выполняем
+    // через журнал: после прерывания можно повторно запросить удаление категории.
+    fn release_category(&mut self, id: Uuid) -> Result<()> {
         self.available()?;
+        let dir = directory(&self.storage.root, &self.categories, id)?;
+        ensure(&self.storage.root, &dir)?;
+        let entries: Vec<_> = self
+            .storage
+            .files
+            .iter()
+            .filter(|e| e.cat == id)
+            .cloned()
+            .collect();
+        for item in fs::read_dir(&dir).map_err(io)? {
+            let path = item.map_err(io)?.path();
+            let entry = entries.iter().find(|e| dir.join(&e.title) == path).ok_or(
+                "На диске остались неучтённые файлы или подпапки. Проверьте папку в Проводнике.",
+            )?;
+            if !entry.trash {
+                return Err("Категория содержит активные файлы".into());
+            }
+            regular(&path)?;
+        }
+        for e in entries {
+            let old = self.locate(&e)?;
+            let mut title = e.title.clone();
+            if self.destination(Uuid::nil(), &title, Some(e.id)).is_err() {
+                let ext = old
+                    .extension()
+                    .and_then(|v| v.to_str())
+                    .filter(|v| v.len() < 32)
+                    .unwrap_or("bin");
+                title = format!("{}.{ext}", e.id);
+                self.destination(Uuid::nil(), &title, Some(e.id))?;
+            }
+            if old.try_exists().map_err(io)? {
+                if !e.trash {
+                    return Err("Файл снова появился на диске".into());
+                }
+                self.change_entry(e.id, Uuid::nil(), title, true)?;
+            } else {
+                // Проводник уже удалил файл. Сохраняем индекс и хеш в корзине,
+                // не создаём фиктивный пустой файл взамен отсутствующего.
+                let mut next = self.storage.clone();
+                let x = next
+                    .files
+                    .iter_mut()
+                    .find(|x| x.id == e.id)
+                    .ok_or("Запись не найдена")?;
+                x.cat = Uuid::nil();
+                x.title = title;
+                x.trash = true;
+                save(&self.storage_path(), &next)?;
+                self.storage = next;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn sync_categories(&mut self, next: &[Category], id: Uuid) -> Result<()> {
+        self.available()?;
+        if !next.iter().any(|c| c.id == id) {
+            self.release_category(id)?
+        }
         let root = &self.storage.root;
         let persist = || save(&self.path.join("categories.json"), &next);
         let old = self.categories.iter().find(|c| c.id == id);
@@ -345,9 +406,6 @@ impl Profile {
                 Ok(())
             }
             (Some(_), None) => {
-                if self.storage.files.iter().any(|f| f.cat == id) {
-                    return Err("Категория используется файлами, включая удалённые".into());
-                }
                 let dir = directory(root, &self.categories, id)?;
                 ensure(root, &dir)?;
                 // remove_dir удаляет исключительно пустую папку, включая проверку скрытых файлов.
@@ -587,7 +645,7 @@ impl Profile {
 // Индексируем только по команде. Ничего не перемещаем, не удаляем и не переходим по ссылкам.
 // Категории сохраняем первыми: после сбоя повторный проход безопасно подхватит пропущенные файлы.
 impl Profile {
-    fn index_disk(&mut self) -> Result<(usize, usize, usize)> {
+    pub(super) fn index_disk(&mut self) -> Result<(usize, usize, usize)> {
         self.available()?;
         let mut cats = self.categories.clone();
         let mut next = self.storage.clone();
@@ -805,7 +863,7 @@ pub(super) fn preview_file(store: State<Store>, id: Uuid) -> Result<Response> {
         fs::read(path).map(Response::new).map_err(io)
     })
 }
-fn checksum(hash: Sha256) -> String {
+pub(super) fn checksum(hash: Sha256) -> String {
     use std::fmt::Write;
     hash.finalize()
         .iter()
@@ -824,6 +882,51 @@ mod tests {
         let path = p.path.clone();
         drop(p);
         fs::remove_dir_all(path).unwrap()
+    }
+    #[test]
+    fn explorer_removed_file_no_longer_blocks_category() {
+        let mut p = setup();
+        let cat = p.edit_category(None, "Архив".into(), None, false).unwrap()[1].id;
+        let path = directory(&p.storage.root, &p.categories, cat)
+            .unwrap()
+            .join("пример.txt");
+        fs::write(&path, b"test").unwrap();
+        p.index_disk().unwrap();
+        fs::remove_file(path).unwrap();
+        p.edit_category(Some(cat), String::new(), None, true)
+            .unwrap();
+        let entry = p.list_files().files.remove(0);
+        assert!(entry.trash && entry.missing && entry.cat.is_nil());
+        cleanup(p)
+    }
+    #[test]
+    fn deleted_files_release_category_without_overwriting() {
+        let mut p = setup();
+        let cat = p.edit_category(None, "Старая".into(), None, false).unwrap()[1].id;
+        for folder in [Uuid::nil(), cat] {
+            let token = p.begin(folder, "Тест.txt".into(), 1).unwrap();
+            p.append(token, &[u8::from(folder == cat)]).unwrap();
+            let id = p.finish_file(token).unwrap();
+            if folder == cat {
+                p.change_entry(id, cat, "Тест.txt".into(), true).unwrap()
+            }
+        }
+        let extra = directory(&p.storage.root, &p.categories, cat)
+            .unwrap()
+            .join("вне индекса");
+        fs::write(&extra, b"x").unwrap();
+        assert!(
+            p.edit_category(Some(cat), String::new(), None, true)
+                .is_err()
+        );
+        fs::remove_file(extra).unwrap();
+        p.edit_category(Some(cat), String::new(), None, true)
+            .unwrap();
+        for item in p.list_files().files {
+            assert!(item.cat.is_nil());
+            assert_eq!(fs::read(item.path).unwrap(), [u8::from(item.trash)]);
+        }
+        cleanup(p)
     }
     #[test]
     fn index_new_folders_without_moving_or_duplicating_files() {

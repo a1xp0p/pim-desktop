@@ -12,6 +12,7 @@ mod ai;
 mod files;
 mod mail;
 mod notes;
+mod transfer;
 use notes::Note;
 type Result<T> = std::result::Result<T, String>;
 fn now() -> i64 {
@@ -493,9 +494,7 @@ fn using<T>(store: State<Store>, f: impl FnOnce(&mut Profile) -> Result<T>) -> R
 }
 #[tauri::command]
 fn load(store: State<Store>) -> Result<serde_json::Value> {
-    using(store, |p| {
-        serde_json::to_value(p).map_err(|e| e.to_string())
-    })
+    using(store, |p| transfer::with_layout(p))
 }
 #[tauri::command]
 fn write_task(
@@ -599,12 +598,13 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             let testing = std::env::args_os().any(|arg| arg == "--self-test");
+            let base = app.path().app_local_data_dir()?;
             let path = if testing {
-                app.path().app_local_data_dir()?.join("self-test")
+                Ok(base.join("self-test"))
             } else {
-                app.path().app_local_data_dir()?.join("profile")
+                transfer::active(&base)
             };
-            let profile = Profile::open(path).map(|mut p| {
+            let profile = path.and_then(Profile::open).map(|mut p| {
                 p.self_test = testing;
                 p
             });
@@ -623,6 +623,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load,
+            transfer::profile_transfer,
             write_task,
             ai::ai_load,
             ai::ai_save,

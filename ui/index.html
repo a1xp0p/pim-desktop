@@ -29,7 +29,8 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
 <div id="kinds"><button data-kind="all" class="active">Все</button><button data-kind="note">Заметки</button><button data-kind="file">Файлы</button><button data-kind="service">ИТ-сервисы</button><button id="indexDisk" title="Индексировать папку хранилища">Индексировать</button><button id="rescan" title="Проверить файлы на диске">↻</button></div>
 <div id="dropZone"><b>Перетащите файлы из Проводника</b><button id="folderOnDisk" title="Открыть каталог загрузки в Проводнике"></button></div>
 <div class="row noteTools"><label><input id="includeChildren" type="checkbox" checked>С подкатегориями</label><button id="noteSort">Изменено ↓</button></div>
-<div id="noteCount"></div><div id="noteList"></div></section>
+<div class="buttons recordTools"><select id="recordType" aria-label="Тип записи"></select><button id="addRecord">＋ Запись</button><button id="configureType">Поля</button><button id="newType">＋ Тип</button></div>
+<div class="buttons"><div id="noteCount"></div><button hidden id="clearPick">Снять выделение</button></div><div id="noteList"></div></section>
 <aside id="noteRight"><div id="reader"></div>
 <div id="composer" hidden>
 <div class="row noteBar"><button id="expandEditor" class="outline">Развернуть</button><button id="doneNote" class="primary">Готово</button></div>
@@ -102,4 +103,4 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
 <div class="columnActions"><button type="button" id="defaultColumns">Сбросить</button><button type="button" id="cancelColumns">Отмена</button><button class="primary">Применить</button></div>
 </form>
 </dialog>
-<dialog id="newTask"></dialog><script src="task-form.js"></script><script src="rich.js"></script><script src="columns.js"></script><script src="layout.js"></script><script src="files.js"></script><script src="notes.js"></script><script src="calendar.js"></script><script src="mail.js"></script><script src="agenda.js"></script><script src="ai.js"></script><script src="desktop.js"></script><script src="services.js"></script><script src="app.js"></script></html>
+<dialog id="newTask"></dialog><script src="task-form.js"></script><script src="rich.js"></script><script src="columns.js"></script><script src="layout.js"></script><script src="files.js"></script><script src="notes.js"></script><script src="calendar.js"></script><script src="mail.js"></script><script src="agenda.js"></script><script src="ai.js"></script><script src="desktop.js"></script><script src="records.js"></script><script src="profile.js"></script><script src="services.js"></script><script src="app.js"></script></html>

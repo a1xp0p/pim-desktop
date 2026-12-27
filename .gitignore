@@ -4,6 +4,8 @@
 /dist/
 /build/
 /test-profile/
+/PIM-*-*/
+**/pim-profile.json
 .env*
 *.key
 *.pem

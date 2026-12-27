@@ -2,7 +2,31 @@
 function noteWorkspace(){
  let data=[],folder='',current=null,deleted=false,reverse=false,testing=false,collapsed=new Set();
  // Карточки файлов и заметки используют единые дерево, фильтры и поиск.
- let kind='all';
+ let kind='all',anchor='',visible=[],context='';
+ const picked=new Set();
+ // Привязываем выделение к UUID. Сортировка и обновление индекса меняют порядок строк.
+ function selectRow(id,ctrl,shift){
+  const first=visible.indexOf(anchor),last=visible.indexOf(id);
+  if(!ctrl&&!shift)picked.clear();
+  if(shift&&first>=0){
+   if(!ctrl)picked.clear();
+   for(const key of visible.slice(Math.min(first,last),Math.max(first,last)+1))picked.add(key)
+  }else{
+   if(ctrl&&picked.has(id))picked.delete(id);else picked.add(id);
+   anchor=id
+  }
+  current=data.find(n=>n.id===(picked.has(id)?id:[...picked].at(-1)))||null
+ }
+ function filterKind(value){
+  kind=value;deleted=false;$('query').value='';render()
+ }
+ $('clearPick').onclick=()=>{picked.clear();anchor='';current=null;showList(true);read()};
+ $('noteList').onkeydown=async e=>{
+  if(e.ctrlKey&&e.code==='KeyA'){
+   e.preventDefault();if(!await finish())return;
+   visible.forEach(id=>picked.add(id));showList(true)
+  }
+ };
  const active=()=>!$('dataView').hidden;
  const files=fileWorkspace({
   destination:()=>folder||cats[0].id,active,finish,render,refresh,
@@ -16,8 +40,8 @@ function noteWorkspace(){
  async function refresh(){
   // Сохраняем выбранный UUID: обновление диска возвращает новые объекты карточек.
   const entries=await files.scan();
-  data=data.filter(n=>!n.file&&!n.service).concat(entries,services.list());
-  if(current?.service)current=data.find(n=>n.id===current.id);
+  data=data.filter(n=>!n.file&&!n.service&&!n.custom).concat(entries,services.list(),records.list());
+  if(current?.custom||current?.service)current=data.find(n=>n.id===current.id);
   if(current?.file)current=data.find(n=>n.id===current.id);
   if(folder&&!cats.some(c=>c.id===folder))folder='';
   render();
@@ -43,7 +67,7 @@ function noteWorkspace(){
  function matches(n,q){return [n.title,plain(n.body),path(n.cat)].join(' ').toLowerCase().includes(q)}
  function searchLinks(q){
   for(const n of data.filter(n=>!n.trash&&matches(n,q))){
-   const b=document.createElement('button');b.dataset.note=n.id;b.textContent=(n.service?'ИТ-сервис · ':n.file?'Файл · ':'Заметка · ')+n.title;$('matches').append(b);
+   const b=document.createElement('button');b.dataset.note=n.id;b.textContent=(n.custom?n.custom+' · ':n.service?'ИТ-сервис · ':n.file?'Файл · ':'Заметка · ')+n.title;$('matches').append(b);
   }
  }
  async function init(profile){
@@ -64,18 +88,30 @@ function noteWorkspace(){
  function showList(keep=false){
   const q=$('query').value.trim().toLowerCase();
   const branch=n=>!folder||($('includeChildren').checked?inside(n.cat,folder):n.cat===folder);
-  const items=data.filter(n=>kind==='all'||(n.service?'service':n.file?'file':'note')===kind).filter(n=>q?!n.trash&&matches(n,q):deleted?n.trash:!n.trash&&branch(n))
+  const items=data.filter(n=>kind==='all'||(n.custom?n.type:n.service?'service':n.file?'file':'note')===kind).filter(n=>q?!n.trash&&matches(n,q):deleted?n.trash:!n.trash&&branch(n))
    .sort((a,b)=>(b.modified-a.modified||b.created-a.created||a.title.localeCompare(b.title,'ru'))*(reverse?-1:1));
-  if(!keep&&!items.includes(current))current=items[0]||null;
+  const next=JSON.stringify([q,folder,kind,deleted,$('includeChildren').checked]);
+  if(next!==context){picked.clear();anchor='';context=next}
+  visible=items.map(n=>n.id);
+  const valid=new Set(visible);
+  for(const id of picked)if(!valid.has(id))picked.delete(id);
+  if(!keep&&!items.includes(current))current=items.find(n=>picked.has(n.id))||items[0]||null;
+  if(current&&valid.has(current.id)&&!picked.has(current.id)){
+   picked.clear();picked.add(current.id);anchor=current.id
+  }
+  $('recordType').value=Array.from($('recordType').options).some(o=>o.value===kind)?kind:'';
+  $('configureType').disabled=!$('recordType').value;
   const parent=cats.find(c=>c.id===folder)?.parent;
   $('notePath').textContent='Данные'+(!q&&!deleted&&parent?' / '+path(parent):'');
   $('noteHeading').textContent=q?'Результаты':deleted?'Удалённые':titleOf(folder);
   $('includeChildren').disabled=!!q||deleted||!folder;
   $('bin').classList.toggle('active',deleted&&!q);
   $('noteCount').textContent='Материалы · '+items.length;
+  if(picked.size>1)$('noteCount').textContent+=' · Выбрано '+picked.size;
+  $('clearPick').hidden=picked.size<2;
   files.update(kind,deleted);
   $('kinds').querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('active',b.dataset.kind===kind));
-  $('noteList').innerHTML=items.map(n=>`<button class="item ${n===current?'selected':''}" data-id="${n.id}"><span class="noteIcon ${n.file?'fileIcon':''}">${n.file?files.icon:icon(0)}</span><div><b>${esc(n.title)}</b><div class="sub">${n.service?'ИТ-сервис':n.file?files.summary(n):'Заметка'} · ${esc(catName(n.cat))}</div></div><time>${stamp(n.modified)}</time></button>`).join('')||
+  $('noteList').innerHTML=items.map(n=>`<button class="item ${picked.has(n.id)?'selected':''}" data-id="${n.id}"><span class="noteIcon ${n.file?'fileIcon':''}">${n.file?files.icon:icon(0)}</span><div><b>${esc(n.title)}</b><div class="sub">${n.custom?esc(n.custom):n.service?'ИТ-сервис':n.file?files.summary(n):'Заметка'} · ${esc(catName(n.cat))}</div></div><time>${stamp(n.modified)}</time></button>`).join('')||
    `<div class="empty">${q?'Ничего не найдено':deleted?'Здесь нет удалённых заметок':'Нет материалов по выбранному отбору'}</div>`;
   if(q){
    const linked=tasks.filter(t=>!t.trash&&[t.number,t.name,t.description,t.result,t.wait,personName(t.assignee),catName(t.cat)].join(' ').toLowerCase().includes(q));
@@ -124,6 +160,7 @@ function noteWorkspace(){
  function read(){
   releaseImages();const n=current,r=$('reader');
   $('composer').hidden=true;r.hidden=false;$('noteRight').scrollTop=0;
+  if(n?.custom){records.card(n);return}
   if(n?.service){services.card(n);return}
   if(n?.file){files.card(n);return}
   if(!n){r.innerHTML='<div class="cap">Содержание</div><h2>Данные</h2><p class="sub">Выберите материал, создайте заметку или перетащите файлы в категорию. В редактор можно вставить снимок экрана с помощью Ctrl+V.</p>';return}
@@ -291,7 +328,9 @@ function noteWorkspace(){
    await switchTo(false);view=null;$('assigneeFilter').value=$('categoryFilter').value='';
    selected=tasks.find(t=>t.id===b.dataset.related);list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});return;
   }
-  current=data.find(n=>n.id===b.dataset.id);render();
+  selectRow(b.dataset.id,e.ctrlKey||e.metaKey,e.shiftKey);
+  showList(true);read();
+  $('noteList').querySelector('[data-id="'+b.dataset.id+'"]')?.focus({preventScroll:true});
  };
  $('kinds').onclick=async e=>{
   if(!e.target.dataset.kind||!await finish())return;
@@ -371,11 +410,18 @@ function noteWorkspace(){
   await move(data.find(n=>n.id===note.id),false);
   check(current.id===note.id&&!current.trash,'restore');
   await files.test(check);
+  kind='all';folder='';deleted=false;render();
+  if(visible.length>=2){
+   selectRow(visible[0],false,false);selectRow(visible[1],true,false);showList(true);
+   check($('noteList').querySelectorAll('.selected').length===2,'Ctrl');
+   selectRow(visible[0],false,false);selectRow(visible.at(-1),false,true);
+   check(picked.size===visible.length,'Shift');picked.clear()
+  }
   await switchTo(false);
   $('query').value='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
  }
  return {
-  materials:()=>data.filter(n=>!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
+  filterKind,materials:()=>data.filter(n=>!n.custom&&!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
   folder:()=>folder, currentId:()=>current?.id,
   accept(n){update(n);if(active()){folder=n.cat;deleted=false;kind='all';$('query').value='';render()}},
   switchTo,init,active,finish,render,trash,search,searchLinks,key,open,test,refresh,busy:files.busy};

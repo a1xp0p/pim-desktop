@@ -1,0 +1,363 @@
+//! Перенос профиля. Рабочая папка не входит в обход, даже когда лежит внутри профиля.
+use super::*;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::Read;
+
+const ROOT: &[&str] = &[
+    "categories.json",
+    "people.json",
+    "storage.json",
+    "layout.json",
+    "records.json",
+    "calendar.json",
+    "services.json",
+    "mail.json",
+    "talk.json",
+    "preferences.json",
+    "ai.json",
+];
+const DIRS: &[(&str, &str)] = &[
+    ("tasks", ".json"),
+    ("documents", ".json"),
+    ("images", ".png"),
+    ("mail-parts", ""),
+];
+
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    format: u32,
+    version: String,
+    files: BTreeMap<String, String>,
+}
+
+// Только известные имена и канонические UUID. Путь из манифеста нельзя
+// использовать для доступа к родительской папке или потоку NTFS.
+fn allowed(key: &str) -> bool {
+    if ROOT.contains(&key) {
+        return true;
+    }
+    DIRS.iter().any(|(dir, ext)| {
+        key.strip_prefix(&format!("{dir}/"))
+            .and_then(|s| s.strip_suffix(ext))
+            .is_some_and(|s| Uuid::parse_str(s).is_ok_and(|id| id.to_string() == s))
+    })
+}
+fn local(dir: &Path) -> Result<()> {
+    if !dir.is_absolute()
+        || dir
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Укажите полный путь к существующей локальной папке".into());
+    }
+    #[cfg(windows)]
+    if !matches!(dir.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
+    {
+        return Err("Нужна папка на локальном диске Windows".into());
+    }
+    for path in dir.ancestors() {
+        files::check_dir(path)?
+    }
+    Ok(())
+}
+fn input(path: &Path) -> Result<File> {
+    let meta = fs::symlink_metadata(path).map_err(io)?;
+    if !meta.is_file() || !files::normal(&meta) {
+        return Err("Ссылки в профиле не поддерживаются".into());
+    }
+    File::open(path).map_err(io)
+}
+fn parse<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    serde_json::from_reader(input(path)?).map_err(|e| format!("Ошибка в {}: {e}", path.display()))
+}
+// Вложения читаем частями. Сверяем запись повторным чтением с диска.
+fn digest(mut src: File, mut dst: Option<File>) -> Result<String> {
+    let mut hash = Sha256::new();
+    let mut buf = vec![0; 128 * 1024];
+    loop {
+        let n = src.read(&mut buf).map_err(io)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+        if let Some(file) = &mut dst {
+            file.write_all(&buf[..n]).map_err(io)?
+        }
+    }
+    if let Some(file) = dst {
+        file.sync_all().map_err(io)?
+    }
+    Ok(files::checksum(hash))
+}
+fn copy(src: &Path, dst: &Path, key: &str) -> Result<String> {
+    if !allowed(key) {
+        return Err(format!("Недопустимый элемент профиля: {key}"));
+    }
+    if let Some((dir, _)) = key.split_once('/') {
+        files::check_dir(&src.join(dir))?;
+        let folder = dst.join(dir);
+        if !folder.exists() {
+            fs::create_dir(&folder).map_err(io)?
+        }
+        files::check_dir(&folder)?;
+    }
+    let target = dst.join(key);
+    let hash = digest(
+        input(&src.join(key))?,
+        Some(File::create_new(&target).map_err(io)?),
+    )?;
+    if digest(input(&target)?, None)? != hash {
+        return Err(format!("Ошибка копирования {key}"));
+    }
+    if key.ends_with(".json") {
+        parse::<Value>(&target)?;
+    }
+    Ok(hash)
+}
+fn export(p: &Profile, parent: &Path) -> Result<PathBuf> {
+    local(parent)?;
+    let dest = fs::canonicalize(parent).map_err(io)?;
+    for forbidden in [&p.path, &p.storage.root] {
+        if forbidden.exists() && dest.starts_with(fs::canonicalize(forbidden).map_err(io)?) {
+            return Err("Выберите каталог вне профиля и рабочей папки".into());
+        }
+    }
+    if p.upload.is_some() || p.path.join("storage-move.json").exists() {
+        return Err("Завершите операции с файлами перед экспортом".into());
+    }
+    let dir = parent.join(format!("PIM-{}-{}", now(), Uuid::new_v4().simple()));
+    fs::create_dir(&dir).map_err(io)?;
+    let mut files = BTreeMap::new();
+    for &name in ROOT {
+        if p.path.join(name).try_exists().map_err(io)? {
+            files.insert(name.into(), copy(&p.path, &dir, name)?);
+        }
+    }
+    // У нового профиля единственный контакт «Я» ещё может быть только в памяти.
+    if !files.contains_key("people.json") {
+        let path = dir.join("people.json");
+        save(&path, &p.people)?;
+        files.insert("people.json".into(), digest(input(&path)?, None)?);
+    }
+    for &(name, ext) in DIRS {
+        let folder = p.path.join(name);
+        if !folder.try_exists().map_err(io)? {
+            continue;
+        }
+        files::check_dir(&folder)?;
+        for entry in fs::read_dir(folder).map_err(io)? {
+            let leaf = entry
+                .map_err(io)?
+                .file_name()
+                .into_string()
+                .map_err(|_| "Неверное имя")?;
+            if !leaf.ends_with(ext) {
+                continue;
+            }
+            let key = format!("{name}/{leaf}");
+            if allowed(&key) {
+                files.insert(key.clone(), copy(&p.path, &dir, &key)?);
+            }
+        }
+    }
+    // Незаконченный экспорт без манифеста нельзя принять за готовую копию.
+    let manifest = Manifest {
+        format: 1,
+        version: env!("CARGO_PKG_VERSION").into(),
+        files,
+    };
+    save(&dir.join("pim-profile.json"), &manifest)?;
+    Ok(dir)
+}
+fn folder(base: &Path, id: Uuid) -> PathBuf {
+    if id.is_nil() {
+        base.join("profile")
+    } else {
+        base.join(format!("profile-{id}"))
+    }
+}
+fn selection(base: &Path) -> Result<(Uuid, Option<Uuid>)> {
+    let path = base.join("active-profile.json");
+    if path.try_exists().map_err(io)? {
+        parse(&path)
+    } else {
+        Ok((Uuid::nil(), None))
+    }
+}
+pub(super) fn active(base: &Path) -> Result<PathBuf> {
+    let (id, previous) = selection(base)?;
+    let dir = folder(base, id);
+    if previous.is_some() && !dir.join("categories.json").exists() {
+        return Err("Не найден выбранный профиль. Проверьте active-profile.json".into());
+    }
+    Ok(dir)
+}
+// Проверяем независимую копию до переключения. Путь хранилища из чужого
+// storage.json никогда не используем: берём каталог, выбранный на этом ПК.
+fn import(p: &Profile, src: &Path, work: &Path) -> Result<Uuid> {
+    local(src)?;
+    let m: Manifest = parse(&src.join("pim-profile.json"))?;
+    if m.format != 1 || ROOT[..3].iter().any(|k| !m.files.contains_key(*k)) {
+        return Err("Неполный или несовместимый профиль PIM".into());
+    }
+    let id = Uuid::new_v4();
+    let dir = folder(p.path.parent().ok_or("Нет папки профиля")?, id);
+    fs::create_dir(&dir).map_err(io)?;
+    for (key, expected) in m.files {
+        if copy(src, &dir, &key)? != expected {
+            return Err(format!(
+                "Не совпадает SHA-256: {key}. Профиль не переключён"
+            ));
+        }
+    }
+    let index = dir.join("storage.json");
+    let mut storage: files::Storage = parse(&index)?;
+    storage.root = if work.as_os_str().is_empty() {
+        let root = dir.join("Файлы");
+        fs::create_dir(&root).map_err(io)?;
+        root
+    } else {
+        local(work)?;
+        let root = fs::canonicalize(work).map_err(io)?;
+        if root.starts_with(fs::canonicalize(src).map_err(io)?)
+            || fs::canonicalize(src).map_err(io)?.starts_with(&root)
+        {
+            return Err("Папка экспорта не должна пересекаться с рабочей папкой".into());
+        }
+        work.to_owned()
+    };
+    replace(
+        &index,
+        &serde_json::to_vec_pretty(&storage).map_err(|e| e.to_string())?,
+    )?;
+    for (name, fields) in [
+        ("mail", &["accounts", "messages", "rules"][..]),
+        ("talk", &["messages"]),
+        ("records", &["types", "items"]),
+        ("preferences", &[]),
+        ("ai", &[]),
+    ] {
+        let path = dir.join(format!("{name}.json"));
+        if path.exists() {
+            let data: Value = parse(&path)?;
+            if !data.is_object() || fields.iter().any(|k| !data[*k].is_array()) {
+                return Err(format!("Проверьте {name}.json"));
+            }
+        }
+    }
+    for name in ["services", "calendar"] {
+        let path = dir.join(format!("{name}.json"));
+        if path.exists() {
+            parse::<Vec<Value>>(&path)?;
+        }
+    }
+    let check = Profile::open(dir)?;
+    if !check.storage.error.is_empty() {
+        return Err(check.storage.error);
+    }
+    Ok(id)
+}
+#[tauri::command]
+pub(super) async fn profile_transfer(
+    app: tauri::AppHandle,
+    action: String,
+    path: String,
+    work: String,
+    layout: Value,
+) -> Result<Value> {
+    let restart = action == "import" || action == "previous";
+    let result = using(app.state(), |p| {
+        let base = p.path.parent().ok_or("Нет каталога приложения")?;
+        let (current, previous) = selection(base)?;
+        if p.self_test || folder(base, current) != p.path {
+            return Err("Профиль изменён. Перезапустите PIM".into());
+        }
+        if restart || action == "export" {
+            save(&p.path.join("layout.json"), &layout)?;
+        }
+        match action.as_str() {
+            "info" => Ok(
+                json!({"path":p.path,"work":p.storage.root,"previous":previous.map(|id|folder(base,id))}),
+            ),
+            "export" => Ok(json!(export(p, Path::new(&path))?)),
+            "import" | "previous" => {
+                let id = if action == "import" {
+                    import(p, Path::new(&path), Path::new(&work))?
+                } else {
+                    let id = previous.ok_or("Нет предыдущего профиля")?;
+                    let dir = folder(base, id);
+                    files::check_dir(&dir)?;
+                    input(&dir.join("categories.json"))?;
+                    Profile::open(dir)?;
+                    id
+                };
+                save(&base.join("active-profile.json"), &(id, Some(current)))?;
+                Ok(Value::Null)
+            }
+            _ => Err("Неизвестная операция".into()),
+        }
+    })?;
+    if restart {
+        app.restart()
+    }
+    Ok(result)
+}
+// Геометрия применяется один раз при смене профиля, а не при каждом запуске.
+pub(super) fn with_layout(p: &Profile) -> Result<Value> {
+    let mut profile = serde_json::to_value(p).map_err(|e| e.to_string())?;
+    let path = p.path.join("layout.json");
+    if !p.self_test && path.exists() {
+        profile["layout"] = parse(&path)?;
+        profile["layoutId"] = json!(p.path.file_name().and_then(|s| s.to_str()));
+    }
+    Ok(profile)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn profile_roundtrip_and_integrity() {
+        let base = std::env::temp_dir().join(format!("pim-transfer-{}", Uuid::new_v4()));
+        let mut p = Profile::open(active(&base).unwrap()).unwrap();
+        let sentinel = p.storage.root.join("не копировать.txt");
+        fs::write(&sentinel, b"private").unwrap();
+        assert_eq!(p.index_disk().unwrap().0, 1);
+        fs::write(p.path.join("records.json"), br#"{"types":[],"items":[]}"#).unwrap();
+        let img = format!("images/{}.png", Uuid::new_v4());
+        fs::write(p.path.join(&img), b"png").unwrap();
+        let snapshot = export(&p, &base).unwrap();
+        assert!(!snapshot.join("Файлы").exists());
+        assert!(!snapshot.join("profile.lock").exists());
+        let id = import(&p, &snapshot, Path::new("")).unwrap();
+        let restored = folder(&base, id);
+        assert_eq!(fs::read(restored.join(&img)).unwrap(), b"png");
+        assert!(!restored.join("Файлы/не копировать.txt").exists());
+        assert!(restored.join("records.json").exists());
+        let original: Value = parse(&p.path.join("storage.json")).unwrap();
+        let blank: Value = parse(&restored.join("storage.json")).unwrap();
+        assert_eq!(blank["files"], original["files"]);
+        let connected = import(&p, &snapshot, &p.storage.root).unwrap();
+        let attached: Value = parse(&folder(&base, connected).join("storage.json")).unwrap();
+        assert_eq!(attached, original);
+        save(
+            &base.join("active-profile.json"),
+            &(connected, Some(Uuid::nil())),
+        )
+        .unwrap();
+        assert_eq!(active(&base).unwrap(), folder(&base, connected));
+        save(
+            &base.join("active-profile.json"),
+            &(Uuid::nil(), Some(connected)),
+        )
+        .unwrap();
+        fs::write(snapshot.join("records.json"), b"{}").unwrap();
+        assert!(import(&p, &snapshot, Path::new("")).is_err());
+        assert_eq!(active(&base).unwrap(), p.path);
+        assert_eq!(fs::read(sentinel).unwrap(), b"private");
+        assert!(!allowed("tasks/../../people.json"));
+        drop(p);
+        fs::remove_dir_all(base).unwrap()
+    }
+}

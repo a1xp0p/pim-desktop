@@ -352,14 +352,15 @@ async function start(){
   await win.onCloseRequested(async e=>{
    e.preventDefault();
    // Не прерываем копирование посередине файла при закрытии окна.
-   if(desk.busy()||!await assistant.finish())return;
+   if(profileBusy||desk.busy()||!await assistant.finish())return;
    if(notes.busy()){status('Дождитесь окончания копирования файлов');return}
    if($('quick').inert||$('catForm').inert)return;
    if(await agenda.finish()&&await flush()&&await notes.finish())await win.destroy();
   });
   const profile=await invoke('load');
+  if(restoreView(profile))return;
   columnLayout.load(profile.self_test);
-  await services.init();await desk.init();
+  await records.init();await services.init();await desk.init();
   await notes.init(profile);
   tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
   testingMode=profile.self_test;
@@ -372,7 +373,7 @@ async function start(){
   document.querySelector('main').inert=false;
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
   if(profile.self_test){
-   try {await smoke();await notes.test();await agenda.test();await assistant.test();await desk.test();await services.test();await invoke('finish_test',{message:'OK'})}
+   try {await smoke();await notes.test();await agenda.test();await assistant.test();await desk.test();await services.test();await records.test();await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }
@@ -495,5 +496,5 @@ async function smoke(){
  check(saved.state===2&&!saved.trash&&saved.star&&saved.description==='Проверка'&&saved.history.length===5,'restore');
 }
 let testingMode=false;
-const services=serviceWorkspace(),desk=desktopWorkspace();
+const records=recordWorkspace(),services=serviceWorkspace(),desk=desktopWorkspace();
 start();

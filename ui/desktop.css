@@ -122,3 +122,19 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 .weekGhost{position:fixed;z-index:30;background:#15554fe0;color:white;pointer-events:none;border-radius:6px;padding:5px;font-size:12px;min-height:22px}
 #weekNow[hidden],#weekPointer[hidden]{display:none}
 #agenda .weekScale small:first-child{transform:none}
+
+/* Выбранный тип и добавление остаются рядом даже в узкой рабочей области. */
+#kinds,.recordTools{flex-wrap:wrap}
+.recordTools{margin:4px 0 6px;flex-shrink:0}
+.recordTools select{max-width:330px;font-size:14px}
+.recordTools button,#clearPick{border:1px solid var(--line);font-size:13px}
+#noteList .item.selected{background:#e2f0ec;box-shadow:inset 3px 0 #34796f}
+#noteList .item{user-select:none}
+#noteCount{flex:1}
+#fieldRows fieldset{margin:10px 0;border:1px solid var(--line);padding:10px;border-radius:8px;min-width:0}
+#fieldRows button{padding:5px}
+#fieldRows .personCheck{margin-right:auto}
+#typeManager,.transfer{max-width:700px}
+.typeLine{border-bottom:1px solid var(--line);justify-content:space-between;margin:9px 0}
+.transfer .letterText{overflow-wrap:anywhere;user-select:text}
+.transfer hr{margin-block:24px}

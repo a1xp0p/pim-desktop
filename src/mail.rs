@@ -24,13 +24,15 @@ pub fn alarm_attention(window: tauri::WebviewWindow) {
 
 // Проверка нужна только при удалении. Содержимое писем не загружаем в основной профиль задач.
 pub(super) fn check_category(p: &mut Profile, key: Uuid) -> Result<()> {
-    for area in ["calendar", "mail", "services"] {
+    for area in ["calendar", "mail", "services", "records"] {
         let path = area_path(p, area)?;
         if !path.try_exists().map_err(io)? {
             continue;
         }
         let data: Value = read(&path, &mut p.recovered)?;
-        let rows = if area != "mail" {
+        let rows = if area == "records" {
+            &data["items"]
+        } else if area != "mail" {
             &data
         } else {
             &data["rules"]
@@ -39,7 +41,7 @@ pub(super) fn check_category(p: &mut Profile, key: Uuid) -> Result<()> {
             .as_array()
             .is_some_and(|v| v.iter().any(|r| r["cat"] == key.to_string()))
         {
-            return Err("Категория используется событием или правилом почты".into());
+            return Err("Категория используется событием, правилом почты или карточкой данных. Проверьте также удалённые записи.".into());
         }
     }
     Ok(())
@@ -49,7 +51,7 @@ pub(super) fn check_category(p: &mut Profile, key: Uuid) -> Result<()> {
 fn area_path(p: &Profile, area: &str) -> Result<PathBuf> {
     if !matches!(
         area,
-        "calendar" | "mail" | "services" | "talk" | "preferences"
+        "calendar" | "mail" | "services" | "talk" | "preferences" | "records"
     ) {
         return Err("Неизвестный раздел".into());
     }
