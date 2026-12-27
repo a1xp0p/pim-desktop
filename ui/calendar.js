@@ -38,6 +38,7 @@ function calendarWorkspace(ui){
   const out=[];
   if(showTasks)for(const t of tasks)if(!t.trash&&t.state<5&&t.due===d)out.push({id:t.id,title:t.name,task:true,time:'',day:d});
   if(showEvents)for(const e of events){
+   if(e.allDay){if(occurs(e,d))out.push({...e,source:d,time:'',day:d});continue}
    for(const source of e.zone===zone?[d]:[shift(d,-2),shift(d,-1),d,shift(d,1),shift(d,2)]){
     if(!occurs(e,source))continue;
     const local=wall(instant(source,e.time,e.zone),zone);
@@ -50,11 +51,12 @@ function calendarWorkspace(ui){
  const options=(obj,val)=>Object.entries(obj).map(([v,n])=>`<option value="${esc(v)}" ${v===String(val)?'selected':''}>${esc(n)}</option>`).join('');
  const commit=()=>save('calendar',events);
  async function update(next){await save('calendar',next);events=next;render();checkAlarms()}
- function edit(id,source,single=false,time='09:00'){
+ function edit(id,source,single=false,time='09:00',allDay=false){
   const e=events.find(o=>o.id===id);
   const start=(single?source:e?.day)||day;
   const form=ui.modal(e?single?'Изменить один повтор':'Изменить событие':'Новое событие',`
    <label>Название<input name="title" maxlength="160" required autofocus value="${esc(e?.title||'')}"></label>
+   <label class="personCheck"><input name="allDay" type="checkbox" ${(e?.allDay??allDay)?'checked':''}> Весь день</label>
    <div class="row"><label>Дата<input type="date" name="day" required min="1900-01-01" max="9998-12-31" value="${start}"></label>
    <label>Начало<input type="time" name="time" required value="${e?.time||time}"></label></div>
    <div class="row"><label>Длительность, мин<input name="duration" type="number" min="1" max="1440" required value="${e?.duration||60}"></label>
@@ -65,6 +67,8 @@ function calendarWorkspace(ui){
    <details><summary>Участники</summary>${desk.checkList('participants',e?.participants)}</details>
    <label>Место и описание<textarea name="text" rows="3">${esc(e?.text||'')}</textarea></label>`,
    async v=>{
+    v.allDay=!!v.allDay;
+    if(v.allDay){v.time='00:00';v.duration=1440;v.zone=zone}
     v.participants=new FormData(form).getAll('participants');
     if(!v.title.trim())throw Error('Введите название');
     if(!v.repeat||v.repeat==='none'){v.repeat='none';v.until=''}
@@ -77,11 +81,79 @@ function calendarWorkspace(ui){
     selectedId=item.id;day=wall(ms,zone).slice(0,10);$('query').value='';showEvents=true;
     await update([...next,item]);
    });
+  const controls=form.elements;
+  controls.allDay.onchange=()=>{
+   for(const name of ['time','duration','zone']){
+    controls[name].disabled=controls.allDay.checked;controls[name].closest('label').hidden=controls.allDay.checked
+   }
+  };
+  controls.allDay.onchange();
   if(!single){const f=form.elements;f.repeat.onchange=()=>f.until.disabled=f.repeat.value==='none';f.repeat.onchange()}
  }
  function tile(r){
-  return `<button class="calTile ${r.task?'deadline':''} ${selectedId===r.id&&r.day===day?'chosen':''}" data-pick="${r.id}" data-date="${r.day}" title="${esc(r.title)}">${r.task?'☐':r.time} ${esc(r.title)}</button>`;
+  return `<button class="calTile ${r.task?'deadline':''} ${selectedId===r.id&&r.day===day?'chosen':''}" data-pick="${r.id}" data-source="${r.source||''}" data-date="${r.day}" title="${esc(r.title)}">${r.task?'☐':r.allDay?'Весь день':r.carry?'↳':r.time} ${esc(r.title)}</button>`;
  }
+
+ // В неделе одна минута всегда занимает одну и ту же долю высоты.
+ // Поэтому события не растягивают часовые строки в соседних колонках.
+ const minutes=time=>Number(time.slice(0,2))*60+Number(time.slice(3));
+ const clock=n=>[Math.floor(n/60),n%60].map(x=>String(x).padStart(2,'0')).join(':');
+ let weekScroll=null,selectedSource='';
+ function weekRows(d){
+  const today=rows(d);
+  // Длинная встреча после полуночи остаётся тем же экземпляром серии.
+  for(const r of rows(shift(d,-1))){
+   if(r.task||r.allDay)continue;
+   const rest=minutes(r.time)+Number(r.duration)-1440;
+   if(rest>0)today.push({...r,day:d,carry:rest});
+  }
+  return today;
+ }
+ function blocks(items){
+  const meetings=items.filter(r=>!r.task&&!r.allDay).map(r=>{
+   const start=r.carry?0:minutes(r.time);
+   return {r,start,end:Math.min(1440,start+(r.carry||Number(r.duration)))};
+  }).sort((a,b)=>a.start-b.start||b.end-a.end);
+  // Только пересекающиеся отрезки делят ширину дня. При касании границ
+  // следующая встреча может занять всю колонку.
+  let ends=[],until=0;
+  for(const item of meetings){
+   if(item.start>=until){ends=[]}
+   const free=ends.findIndex(n=>n<=item.start);
+   item.lane=free<0?ends.length:free;
+   ends[item.lane]=item.end;until=Math.max(until,item.end);
+   item.lanes=ends;
+  }
+  return meetings.map(({r,start,end,lane,lanes})=>{
+   const label=(r.carry?'↳ ':'')+clock(start)+'–'+clock(end);
+   const chosen=day===r.day&&selectedId===r.id&&(!selectedSource||selectedSource===r.source);
+   return `<button type="button" class="weekEvent ${chosen?'chosen':''}" data-date="${r.day}" data-pick="${r.id}" data-source="${r.source}"
+    title="${label} · ${esc(r.title)}" aria-label="${label} · ${esc(r.title)}"
+    data-start="${start}" data-length="${end-start}" data-lane="${lane}" data-count="${lanes.length}">
+    <span>${esc(r.title)}</span><time>${r.carry?'↳ ':''}${clock(start)}</time></button>`
+  }).join('')
+ }
+ function weekView(){
+  const dates=Array.from({length:7},(_,i)=>shift(monday(day),i));
+  const title=new Intl.DateTimeFormat('ru-RU',{year:'numeric',month:'short',day:'numeric'}).formatRange(new Date(dates[0]+'T12:00'),new Date(dates[6]+'T12:00'));
+  const columns=dates.map(weekRows);
+  const mark=(d,i)=>(i>4?' weekend':'')+(d===day?' picked':'')+(d===date()?' current':'');
+  const hours=Array.from({length:24},(_,i)=>clock(60*i));
+  return `<h2 class="weekRange">${title}</h2><div id="weekScroll">
+   <div class="weekHead">
+    <div class="weekGrid weekDates"><i></i>${dates.map((d,i)=>`<button data-date="${d}" class="${mark(d,i)}" title="${full(d)}">${days[i]} <b>${+d.slice(8)}</b></button>`).join('')}</div>
+    <div class="weekGrid weekAll"><small>Весь<br>день</small>${dates.map((d,i)=>`<div class="${mark(d,i)}" data-date="${d}" data-all="1" title="Событие на весь день">${columns[i].filter(r=>r.task||r.allDay).map(tile).join('')}</div>`).join('')}</div>
+   </div>
+   <div class="weekGrid weekTime"><div class="weekScale">${hours.map(h=>`<small>${h}</small>`).join('')}<i id="weekPointer"></i></div>
+    ${dates.map((d,i)=>`<div class="weekDay ${mark(d,i)}" data-date="${d}">${hours.map(h=>`<div class="weekSlot" data-date="${d}" data-hour="${h}" title="${full(d)} · ${h}"></div>`).join('')}${blocks(columns[i])}${d===date()?'<i id="weekNow"></i>':''}</div>`).join('')}
+   </div></div>`
+ }
+ function updateClock(){
+  const line=$('weekNow');if(!line)return;
+  const now=new Date(),pos=(now.getHours()*60+now.getMinutes())/14.4+'%';
+  line.style.top=pos;$('weekPointer').style.top=pos;
+ }
+
  function render(id){
   const found=events.find(e=>e.id===id);
   if(found){day=wall(instant(found.day,found.time,found.zone),zone).slice(0,10);selectedId=id;showEvents=true}
@@ -98,15 +170,34 @@ function calendarWorkspace(ui){
    html='<h2>Результаты поиска</h2>'+ (matches(query()).map(([k,t])=>`<button data-find="${k}">${esc(t)}</button>`).join('')||'Событий не найдено');
   }else if(mode==='month'){
    html=`<h2>${month}</h2><div class="calGrid">${days.map(n=>`<strong>${n}</strong>`).join('')}${grid.map(d=>`<div data-date="${d}" class="calCell ${day===d?'picked':''}">${number(d)}${rows(d).map(tile).join('')}</div>`).join('')}</div>`;
+  }else if(mode==='week'){
+   html=weekView()
   }else{
-   const dates=mode==='week'?Array.from({length:7},(_,i)=>shift(monday(day),i)):[day];
-   const columns=dates.map(rows),start=mode==='week'?0:desk.prefs.first,end=mode==='week'?24:desk.prefs.last;
-   html=`<h2>${mode==='week'?month:full(day)}</h2><div id="hours"><div class="hourGrid" style="--days:${dates.length}"><b></b>${dates.map(d=>`<button data-date="${d}" class="${day===d?'active':''}">${days[(new Date(d).getUTCDay()+6)%7]} ${+d.slice(8)}</button>`).join('')}
-    ${['Срок',...Array.from({length:end-start},(_,i)=>String(start+i).padStart(2,'0')+':00')].map((h,i)=>`<small>${h}</small>`+dates.map((d,j)=>`<div data-date="${d}" data-hour="${i?h:'09:00'}">${columns[j].filter(r=>r.task?!i:i&&r.time.slice(0,2)===h.slice(0,2)).map(tile).join('')}</div>`).join('')).join('')}</div></div>`;
+   const dates=[day];
+   const columns=dates.map(rows),start=desk.prefs.first,end=desk.prefs.last;
+   html=`<h2>${full(day)}</h2><div id="hours"><div class="hourGrid"><b></b>${dates.map(d=>`<button data-date="${d}" class="${day===d?'active':''}">${days[(new Date(d).getUTCDay()+6)%7]} ${+d.slice(8)}</button>`).join('')}
+    ${['Весь день',...Array.from({length:end-start},(_,i)=>String(start+i).padStart(2,'0')+':00')].map((h,i)=>`<small>${h}</small>`+dates.map((d,j)=>`<div data-date="${d}" data-hour="${i?h:'09:00'}">${columns[j].filter(r=>r.task||r.allDay?!i:i&&r.time.slice(0,2)===h.slice(0,2)).map(tile).join('')}</div>`).join('')).join('')}</div></div>`;
   }
   const pos=$('hours')?.scrollTop;
-  body.innerHTML=html;if($('hours'))$('hours').scrollTop=pos??(mode==='day'?0:rows(day).find(r=>r.time)?.time<'08:00'?0:350);
-  const list=rows(day).filter(x=>mode!=='day'||x.task||(+x.time.slice(0,2)>=desk.prefs.first&&+x.time.slice(0,2)<desk.prefs.last)),r=list.find(x=>x.id===selectedId)||list[0];
+  if($('weekScroll'))weekScroll=$('weekScroll').scrollTop;
+  body.innerHTML=html;
+  if($('hours'))$('hours').scrollTop=pos??0;
+  if($('weekScroll')){
+   const scroller=$('weekScroll');
+   // В собранном WebView атрибут style может блокироваться политикой CSP.
+   // Задаём координаты через свойства DOM, сохраняя ограничения приложения.
+   for(const block of scroller.querySelectorAll('.weekEvent')){
+    const {start,length,lane,count}=block.dataset;
+    block.style.top=100*start/1440+'%';
+    block.style.height=100*length/1440+'%';
+    block.style.left=100*lane/count+'%';
+    block.style.width=100/count+'%';
+   }
+   scroller.scrollTop=weekScroll??(7*body.querySelector('.weekSlot').offsetHeight-12);
+   scroller.onscroll=()=>weekScroll=scroller.scrollTop;
+   updateClock();
+  }
+  const list=(mode==='week'?weekRows(day):rows(day)).filter(x=>mode!=='day'||x.task||x.allDay||(+x.time.slice(0,2)>=desk.prefs.first&&+x.time.slice(0,2)<desk.prefs.last)),r=list.find(x=>x.id===selectedId&&(!selectedSource||selectedSource===x.source))||list.find(x=>x.id===selectedId)||list[0];
   const series=r&&!r.task&&r.repeat!=='none';
   right.innerHTML=`<div class="cap">${day===date()?'Сегодня':day.split('-').reverse().join('.')}</div><h2>${full(day)}</h2>
    ${list.map(tile).join('')||'<p class="sub">На этот день ничего не запланировано.</p>'}
@@ -114,7 +205,7 @@ function calendarWorkspace(ui){
   if(r){
    right.innerHTML+=`<hr><div class="cap">${r.task?'Срок задачи':esc(catName(r.cat))}</div><h2>${esc(r.title)}</h2>`;
    if(r.task)right.innerHTML+=`<button data-task-link="${r.id}" class="primary">Открыть задачу</button>`;
-   else right.innerHTML+=`<b>${r.time} · ${r.duration} мин</b><p class="sub">${alarms[r.alarm]}${series?' · '+repeats[r.repeat]:''}${r.zone!==zone?' · '+esc(r.zone):''}</p>${r.participants?.length?'<p>Участники · '+esc(r.participants.map(personName).join(', '))+'</p>':''}<p class="letterText">${esc(r.text)}</p>
+   else right.innerHTML+=`<b>${r.allDay?'Весь день':(r.carry?'С предыдущего дня · ':'')+r.time+' · '+r.duration+' мин'}</b><p class="sub">${alarms[r.alarm]}${series?' · '+repeats[r.repeat]:''}${r.zone!==zone?' · '+esc(r.zone):''}</p>${r.participants?.length?'<p>Участники · '+esc(r.participants.map(personName).join(', '))+'</p>':''}<p class="letterText">${esc(r.text)}</p>
     ${series?'<button data-act="one">Изменить только этот повтор</button>':''}
     <button class="outline" data-act="edit">${series?'Изменить серию':'Изменить'}</button>
     ${series?'<button data-act="skip">Пропустить этот повтор</button>':''}
@@ -127,7 +218,18 @@ function calendarWorkspace(ui){
    const {act,date:d,pick,hour,find,taskLink}=el.dataset;
    if(find){$('query').value='';return render(find)}
    if(taskLink)return ui.task(taskLink);
-   if(d){day=d;selectedId=pick||'';render();if(hour)edit(null,null,false,hour);return}
+   if(d){
+    let start=hour;
+    // Щелчок по свободному месту округляем вниз до четверти часа.
+    if(hour&&el.classList.contains('weekSlot')){
+     const rect=el.getBoundingClientRect();
+     const quarter=Math.min(3,Math.max(0,Math.floor((e.clientY-rect.top)*4/rect.height)));
+     start=clock(minutes(hour)+quarter*15)
+    }
+    day=d;selectedId=pick||'';selectedSource=el.dataset.source||'';render();
+    if(start||el.dataset.all)edit(null,null,false,start,!!el.dataset.all);
+    return
+   }
    if(act==='new')return edit();
    if(act==='one'||act==='edit')return edit(r.id,r.source,act==='one');
    if(act==='delete'||act==='skip')return ui.modal(act==='skip'?'Пропустить повтор?':'Удалить событие'+(series?' и все повторы':'')+'?',esc(r.title),()=>update(act==='skip'?events.map(o=>o.id===r.id?{...o,skip:[...o.skip,r.source]}:o):events.filter(o=>o.id!==r.id)),'Подтвердить');
@@ -168,7 +270,7 @@ function calendarWorkspace(ui){
    alarm.showModal();invoke('alarm_attention').catch(ui.report);return;
   }
  }
- return {init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
+ return {init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
   matches,render,search:()=>render(),create:()=>edit(),commit,finish:()=>true,
   async test(){
    if(!body.querySelector('.calGrid'))throw Error('month');
@@ -177,7 +279,18 @@ function calendarWorkspace(ui){
    if(!occurs(e,'2028-02-29')||occurs(e,'2025-02-28')||!due(e,Date.parse('2024-02-29T09:49Z'))||instant('2026-07-01','10:00','Europe/Berlin')!==Date.parse('2026-07-01T08:00Z'))throw Error('calendar zone');
    e.skip.push('2028-02-29');if(occurs(e,'2028-02-29'))throw Error('skip');
    await update([e]);if((await invoke('agenda_load',{area:'calendar'}))[0].id!==e.id)throw Error('calendar disk');
-   mode='week';render();if(body.querySelectorAll('.hourGrid>button').length!==7||$('hours').scrollWidth>$('hours').clientWidth+1)throw Error('week');mode='day';render();
+   mode='week';render();
+   const columns=body.querySelectorAll('.weekDay');
+   if(columns.length!==7||body.querySelectorAll('.weekSlot').length!==168||$('weekScroll').scrollWidth>$('weekScroll').clientWidth+1)throw Error('week');
+   if(!columns[6].classList.contains('weekend')||!$('weekNow'))throw Error('week markers');
+   const demo={...e,zone,day,time:'12:05',duration:30,repeat:'none',skip:[]};
+   events.push({...demo,id:crypto.randomUUID()},{...demo,id:crypto.randomUUID(),time:'12:15'},{...demo,id:crypto.randomUUID(),time:'23:55'},{...demo,id:crypto.randomUUID(),allDay:true,time:'00:00',duration:1440});
+   render();
+   if(!body.querySelector('.weekAll .current .calTile:not(.deadline)'))throw Error('all day');
+   const slot=body.querySelector('.weekDay.current .weekSlot'),event=body.querySelector('.weekDay.current .weekEvent');
+   if(Math.abs(event.offsetTop-slot.offsetHeight*725/60)>1||Math.abs(event.offsetHeight-slot.offsetHeight/2)>1||event.offsetWidth>slot.offsetWidth*.55)throw Error('minute layout '+[event.offsetTop,event.offsetHeight,event.offsetWidth,slot.offsetHeight,slot.offsetWidth,slot.parentNode.offsetHeight,event.style.cssText].join(' / '));
+   if(!weekRows(shift(day,1)).some(r=>r.carry===25))throw Error('midnight');
+   events.splice(1);mode='day';render();
    if(body.querySelectorAll('.hourGrid>small').length!==desk.prefs.last-desk.prefs.first+1)throw Error('day hours');
    edit();const form=$('agendaDialog').querySelector('form');
    if(!form.elements.zone.value||!form.elements.cat.value)throw Error('calendar form');
