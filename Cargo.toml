@@ -9,6 +9,7 @@ time = "0.3"
 tauri-build = "2"
 
 [dependencies]
+mcp-1c-rust = { path = "mcp-rust" }
 base64="0.21"
 futures-util = "0.3"
 reqwest = {version="0.13", default-features=false, features=["native-tls","json"]}

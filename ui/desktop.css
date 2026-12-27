@@ -166,3 +166,4 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 .moveChoice:has(:disabled){opacity:.42;cursor:default}
 .moveChoice:hover:not(:has(:disabled)){background:#f5ecdb}
 #agendaDialog button:disabled{opacity:.5;cursor:default}
+#mcpForm{max-width:680px;margin:0 auto;padding:10px}#mcpForm label{margin-bottom:10px}#mcpForm .aiCheck{padding:5px 0;border-bottom:1px solid var(--line)}#mcpForm small,#aiMcpInfo{color:var(--muted);overflow-wrap:anywhere}#mcpForm [hidden]{display:none}

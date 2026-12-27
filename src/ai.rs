@@ -171,6 +171,8 @@ struct Upload {
 #[derive(Deserialize)]
 pub struct Ask {
     #[serde(default)]
+    mcp: Option<Uuid>,
+    #[serde(default)]
     files: Vec<Upload>,
     model: Model,
     history: Vec<Turn>,
@@ -460,7 +462,12 @@ fn decode(v: Value, responses: bool) -> Result<Answer> {
     }
     Ok(out)
 }
-fn request_body(req: &Ask, responses: bool, inputs: &[Value]) -> Value {
+fn request_body(
+    req: &Ask,
+    responses: bool,
+    inputs: &[Value],
+    bridge: Option<&mcp::Bridge>,
+) -> Value {
     let mut body = json!({"model":req.model.model,"stream":false});
     body[if responses { "input" } else { "messages" }] = json!(inputs);
     if responses {
@@ -470,6 +477,7 @@ fn request_body(req: &Ask, responses: bool, inputs: &[Value]) -> Value {
     let tools: Vec<_> = catalog()
         .into_iter()
         .filter(|s| req.allowed.iter().any(|k| s["name"] == *k))
+        .chain(bridge.into_iter().flat_map(mcp::Bridge::tools))
         .map(|mut f| {
             f["strict"] = json!(false);
             if responses {
@@ -565,7 +573,7 @@ fn attach(files: &[Upload], message: &mut Value, responses: bool) -> Result<()> 
     message["content"] = Value::Array(parts);
     Ok(())
 }
-async fn ask(req: Ask, session: &Session) -> Result<Value> {
+async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result<Value> {
     let url = req.model.endpoint()?;
     // Без ключа (например, Ollama) не обращаемся к хранилищу ОС.
     let key = if req.model.has_key {
@@ -622,7 +630,7 @@ async fn ask(req: Ask, session: &Session) -> Result<Value> {
             &client,
             &url,
             key.as_deref(),
-            request_body(&req, responses, &input),
+            request_body(&req, responses, &input, bridge.as_ref()),
         )
         .await?;
         usage.add(&result["usage"]);
@@ -638,7 +646,19 @@ async fn ask(req: Ask, session: &Session) -> Result<Value> {
             let name = field(&call, "name");
             let args = serde_json::from_str(field(&call, "arguments"))
                 .map_err(|_| "Модель вернула неверный JSON параметров")?;
-            match dispatch(&req, name, args)? {
+            // Модель не может включить доступ через имя инструмента или историю диалога.
+            let action = if let Some(tool) = name.strip_prefix("onec_") {
+                Action::Data(
+                    bridge
+                        .as_ref()
+                        .ok_or("Доступ к 1С не выбран")?
+                        .call(tool, args)
+                        .await?,
+                )
+            } else {
+                dispatch(&req, name, args)?
+            };
+            match action {
                 Action::Data(data) => {
                     log.push(name.to_owned());
                     let output = data.to_string();
@@ -657,7 +677,11 @@ async fn ask(req: Ask, session: &Session) -> Result<Value> {
 #[tauri::command]
 pub async fn ai_ask(app: tauri::AppHandle, request: Ask) -> Result<Value> {
     let session = app.state::<Session>();
-    let (work, abort) = futures_util::future::abortable(ask(request, &session));
+    let bridge = request
+        .mcp
+        .map(|id| mcp::connect(app.state(), id))
+        .transpose()?;
+    let (work, abort) = futures_util::future::abortable(ask(request, &session, bridge));
     {
         let mut running = session.1.lock().map_err(|_| "Ошибка сессии")?;
         if running.is_some() {
@@ -711,6 +735,7 @@ mod tests {
     }
     fn sample() -> Ask {
         Ask {
+            mcp: None,
             model: Model {
                 has_key: false,
                 id: Uuid::new_v4(),
@@ -877,7 +902,7 @@ mod tests {
                     write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",reply.len(),reply).unwrap();
                 }
             });
-            let res = tauri::async_runtime::block_on(ask(r, &Session::default())).unwrap();
+            let res = tauri::async_runtime::block_on(ask(r, &Session::default(), None)).unwrap();
             server.join().unwrap();
             assert_eq!(res["text"], "OK");
             assert_eq!(res["log"][0], "read");

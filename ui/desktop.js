@@ -3,7 +3,7 @@
 // В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
 function desktopWorkspace(){
  const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
- const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',profile:'Профиль',updates:'Обновления'};
+ const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',mcp:'MCP · 1С',profile:'Профиль',updates:'Обновления'};
  const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
  let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
@@ -168,14 +168,15 @@ function desktopWorkspace(){
  const transport=messageChannels(prefs,()=>talk,save,()=>{if(section==='talk')refreshMessages()},contact);
  function settings(key){
   assistant.detach();page=key;body.innerHTML='';right.innerHTML='';body.onclick=right.onclick=null;
-  left.innerHTML='<h2>Настройки</h2>'+Object.entries(pages).map(([k,label])=>`<button data-page="${k}" class="${k===key?'active':''} ${k==='tools'?'nested':''}">${k==='ai'?'⌄ ':''}${label}</button>`).join('');
+  left.innerHTML='<h2>Настройки</h2>'+Object.entries(pages).map(([k,label])=>`<button data-page="${k}" class="${k===key?'active':''} ${['tools','mcp'].includes(k)?'nested':''}">${k==='ai'?'⌄ ':''}${label}</button>`).join('');
   left.onclick=e=>{const b=e.target.closest('[data-page]');if(!b)return;
-   if(b.dataset.page==='ai'&&page==='ai'){const sub=left.querySelector('.nested');sub.hidden=!sub.hidden;b.textContent=(sub.hidden?'› ':'⌄ ')+pages.ai;return}
+   if(b.dataset.page==='ai'&&page==='ai'){const sub=left.querySelector('.nested');const hidden=!sub.hidden;left.querySelectorAll('.nested').forEach(n=>n.hidden=hidden);b.textContent=(sub.hidden?'› ':'⌄ ')+pages.ai;return}
    settings(b.dataset.page)
   };
   $('hubTitle').textContent=pages[key];
   right.innerHTML='<div class="cap">Настройки</div><h2>'+pages[key]+'</h2>';
   if(key==='updates'){updates.mount(body,right);return}
+  if(key==='mcp')return run(mcpSettings)(body,right,()=>settings('mcp'));
   if(key==='ai'||key==='tools'){
    right.innerHTML+='<p>Профили моделей и правила помощника сохраняются на этом компьютере. Ключи находятся в диспетчере учётных данных Windows.</p>';
    return run(assistant.configure)(key,body);
@@ -342,6 +343,10 @@ function desktopWorkspace(){
   for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
   if($('agendaDialog').open||cats.some(c=>c.id===parent||c.parent===parent))throw Error('branch deletion '+$('agendaError')?.textContent);
   settings('calendar');if(!$('timing'))throw Error('settings');
+  settings('mcp');for(let i=0;i<100&&!$('mcpTest');i++)await new Promise(ok=>setTimeout(ok,20));
+  if(!$('mcpTest')||!body.querySelector('[value="execute_query"]'))throw Error('MCP settings');
+  $('mcpMode').value='offline';$('mcpMode').onchange();
+  if(!body.querySelector('[value="search_code"]')||body.querySelector('[value="execute_query"]'))throw Error('MCP dump');
   settings('updates');if(!$('checkUpdate')||!$('applyUpdate').hidden)throw Error('update controls');
   settings('ai');for(let i=0;i<50&&!$('providerTabs');i++)await new Promise(ok=>setTimeout(ok,20));
   if(!$('providerTabs')||!body.contains($('aiModal')))throw Error('AI settings tree');

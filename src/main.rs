@@ -13,6 +13,7 @@ mod connectors;
 mod data;
 mod files;
 mod mail;
+mod mcp;
 mod notes;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod telegram;
@@ -696,6 +697,9 @@ fn main() {
             data::remove_branch,
             transfer::profile_transfer,
             write_task,
+            mcp::mcp_settings,
+            mcp::mcp_save,
+            mcp::mcp_check,
             ai::ai_load,
             ai::ai_save,
             ai::ai_profile,
