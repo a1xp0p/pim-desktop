@@ -344,9 +344,19 @@ function desktopWorkspace(){
   if($('agendaDialog').open||cats.some(c=>c.id===parent||c.parent===parent))throw Error('branch deletion '+$('agendaError')?.textContent);
   settings('calendar');if(!$('timing'))throw Error('settings');
   settings('mcp');for(let i=0;i<100&&!$('mcpTest');i++)await new Promise(ok=>setTimeout(ok,20));
-  if(!$('mcpTest')||!body.querySelector('[value="execute_query"]'))throw Error('MCP settings');
+  if(!$('mcpTest'))throw Error('MCP settings');
+  $('mcpMode').value='http';$('mcpMode').onchange();
+  if(!body.querySelector('[value="execute_query"]'))throw Error('MCP HTTP');
   $('mcpMode').value='offline';$('mcpMode').onchange();
   if(!body.querySelector('[value="search_code"]')||body.querySelector('[value="execute_query"]'))throw Error('MCP dump');
+  $('mcpMode').value='reference';$('mcpMode').onchange();
+  if(body.querySelectorAll('[name=access]').length!==2||!body.querySelector('[value="bsl_syntax_help"]'))throw Error('MCP offline help');
+  // Самопроверка в отдельном профиле не обращается к настоящей базе.
+  const before=$('mcpForm');
+  before.querySelector('[value="bsl_syntax_help"]').checked=true;
+  before.requestSubmit();
+  for(let i=0;i<100&&(before.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
+  if(before.isConnected||$('mcpMode')?.value!=='reference'||!body.querySelector('[value="bsl_syntax_help"]')?.checked)throw Error('MCP save');
   settings('updates');if(!$('checkUpdate')||!$('applyUpdate').hidden)throw Error('update controls');
   settings('ai');for(let i=0;i<50&&!$('providerTabs');i++)await new Promise(ok=>setTimeout(ok,20));
   if(!$('providerTabs')||!body.contains($('aiModal')))throw Error('AI settings tree');
@@ -397,6 +407,7 @@ function desktopWorkspace(){
   roster();if(focused&&$('talkText')){$('talkText').focus();$('talkText').setSelectionRange(start,end)}
  }
  return {
+  async openMcp(){page='mcp';await open('settings')},
   enqueue,messages:q=>talk.messages.filter(m=>[m.body,...m.parts.map(f=>f.name)].join(' ').toLowerCase().includes(q)),
   async jump(id,message){
    search=filter='';who=id;await open('talk');

@@ -1863,13 +1863,18 @@ dependencies = [
 
 [[package]]
 name = "mcp-1c-rust"
-version = "0.1.0"
+version = "0.2.1"
+source = "git+https://github.com/a1xp0p/mcp-1c-rust.git?rev=e1b61de7f4a3e31e7947600a17dad857ea2e4dc3#e1b61de7f4a3e31e7947600a17dad857ea2e4dc3"
 dependencies = [
+ "httparse",
  "regex",
  "reqwest",
  "roxmltree",
  "serde_json",
+ "sha2",
+ "time",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -2427,7 +2432,7 @@ dependencies = [
 
 [[package]]
 name = "pim"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.21.7",
  "futures-util",

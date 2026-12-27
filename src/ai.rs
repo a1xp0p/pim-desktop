@@ -865,7 +865,7 @@ mod tests {
     // В первом запросе доступно только название, во втором — результат чтения.
     #[test]
     fn both_protocols_support_tool_roundtrip() {
-        for responses in [true, false] {
+        for (responses, onec) in [(true, false), (false, false), (true, true), (false, true)] {
             let mut r = sample();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let endpoint = if responses {
@@ -874,7 +874,17 @@ mod tests {
                 "chat/completions"
             };
             r.model.url = format!("http://{}/v1/{endpoint}", listener.local_addr().unwrap());
-            let args = json!({"id":r.scope[0].id}).to_string();
+            let tool = if onec { "onec_bsl_syntax_help" } else { "read" };
+            let bridge = onec.then(|| mcp::Bridge {
+                server: Default::default(),
+                allowed: vec!["bsl_syntax_help".into()],
+            });
+            let args = if onec {
+                json!({"query":"StrLen"})
+            } else {
+                json!({"id":r.scope[0].id})
+            }
+            .to_string();
             let server = std::thread::spawn(move || {
                 for round in 0..2 {
                     let (mut socket, _) = listener.accept().unwrap();
@@ -893,19 +903,28 @@ mod tests {
                     let mut bytes = vec![0; len];
                     reader.read_exact(&mut bytes).unwrap();
                     let body = String::from_utf8(bytes).unwrap();
-                    assert_eq!(body.contains("sample-content"), round == 1);
+                    assert_eq!(body.contains("onec_bsl_syntax_help"), onec);
+                    assert!(!body.contains("onec_execute_query"));
+                    assert_eq!(
+                        body.contains(if onec {
+                            "СтрДлина"
+                        } else {
+                            "sample-content"
+                        }),
+                        round == 1
+                    );
                     let reply=match (responses,round){
- (true,0)=>json!({"output":[{"type":"function_call","call_id":"c","name":"read","arguments":args}]}),
+ (true,0)=>json!({"output":[{"type":"function_call","call_id":"c","name":tool,"arguments":args}]}),
  (true,_)=>json!({"output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]}),
- (false,0)=>json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":"read","arguments":args}}]}}]}),
+ (false,0)=>json!({"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":tool,"arguments":args}}]}}]}),
  _=>json!({"choices":[{"message":{"role":"assistant","content":"OK"}}]})}.to_string();
                     write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",reply.len(),reply).unwrap();
                 }
             });
-            let res = tauri::async_runtime::block_on(ask(r, &Session::default(), None)).unwrap();
+            let res = tauri::async_runtime::block_on(ask(r, &Session::default(), bridge)).unwrap();
             server.join().unwrap();
             assert_eq!(res["text"], "OK");
-            assert_eq!(res["log"][0], "read");
+            assert_eq!(res["log"][0], tool);
         }
     }
 }

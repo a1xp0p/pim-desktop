@@ -198,7 +198,8 @@ function aiWorkspace(){
   try{
    const {settings:s}=await invoke('mcp_settings');
    $('aiMcpBox').hidden=!s.allowed.length;$('aiMcp').value=s.id;
-   $('aiMcpInfo').textContent=(s.dump||s.url)+' · '+s.allowed.join(', ');
+   $('aiMcpSettings').textContent=s.allowed.length?'MCP · Настроить 1С':'MCP · Подключить 1С';
+   $('aiMcpInfo').textContent=(s.reference?'Локальная справка':s.epf?'MCPConnector.epf':s.dump||new URL(s.url||'https://localhost').host)+' · '+s.allowed.join(', ');
   }catch(e){status(String(e),true)}
   scope=[];collect();
   $('aiKind').value=entry(currentId())?.kind||'task';
@@ -276,6 +277,7 @@ function aiWorkspace(){
   if(await finish()){hide()}
  }
  const launch=where=>()=>open(where).catch(e=>{if(!panel.hidden)fail(e);else status(String(e),true)});
+ $('aiMcpSettings').onclick=run(async()=>{await close();if(panel.hidden)await desk.openMcp()});
  $('aiNav').onclick=launch();
  $('aiPermissions').onclick=$('aiCatalog').onclick=permissions;
  $('aiEdit').onclick=$('aiProfiles').onclick=()=>settings(chat.model);

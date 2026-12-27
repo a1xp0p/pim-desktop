@@ -19,4 +19,4 @@
 *.cf
 *.epf
 /gen/
-/mcp-rust/target/
+/mcp-rust/

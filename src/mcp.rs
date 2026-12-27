@@ -3,6 +3,21 @@ use super::*;
 use mcp_1c_rust::{Connection, Dump, Server};
 use serde_json::{Value, json};
 
+// Сеанс EPF существует только до отключения обработки или завершения PIM.
+static EPF: Mutex<Option<mcp_1c_rust::epf::Bridge>> = Mutex::new(None);
+#[tauri::command]
+pub fn mcp_epf(start: bool) -> Result<Value> {
+    let mut slot = EPF.lock().map_err(|_| "Ошибка EPF")?;
+    if let Some(old) = slot.take() {
+        old.close()
+    }
+    if !start {
+        return Ok(Value::Null);
+    }
+    let (bridge, port, code) = mcp_1c_rust::epf::Bridge::start(0)?;
+    *slot = Some(bridge);
+    Ok(json!({"port":port,"code":code}))
+}
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -10,6 +25,8 @@ pub struct Settings {
     url: String,
     user: String,
     dump: String,
+    epf: bool,
+    reference: bool,
     allowed: Vec<String>,
     secret: bool,
 }
@@ -49,6 +66,21 @@ impl Settings {
         Err("Нет защищённого хранилища".into())
     }
     fn server(&self, password: String) -> Result<Server> {
+        if self.reference {
+            return Ok(Server::default());
+        }
+        if self.epf {
+            let bridge = EPF
+                .lock()
+                .map_err(|_| "Ошибка EPF")?
+                .clone()
+                .filter(|b| b.paired())
+                .ok_or("Сначала подключите MCPConnector.epf по порту и коду")?;
+            return Ok(Server {
+                online: Some(Connection::local(bridge)?),
+                dump: None,
+            });
+        }
         if !self.dump.is_empty() {
             if !self.url.is_empty() || !Path::new(&self.dump).is_absolute() {
                 return Err("Укажите абсолютный путь к выгрузке".into());
@@ -72,7 +104,7 @@ impl Settings {
         if self.id != old.id {
             return Err("Настройки изменились. Откройте раздел заново".into());
         }
-        if !self.dump.is_empty() {
+        if self.epf || self.reference || !self.dump.is_empty() {
             return Ok(String::new());
         }
         if let Some(p) = password {
@@ -89,7 +121,7 @@ impl Settings {
 pub fn mcp_settings(store: State<Store>) -> Result<Value> {
     using(store, |p| {
         Ok(
-            json!({"settings":Settings::load(p)?,"http":Server::catalog(true,false),"offline":Server::catalog(false,true)}),
+            json!({"license":mcp_1c_rust::LICENSE,"settings":Settings::load(p)?,"http":Server::catalog(true,false),"offline":Server::catalog(false,true),"reference":Server::catalog(false,false)}),
         )
     })
 }
@@ -100,6 +132,9 @@ pub async fn mcp_check(
     password: Option<String>,
 ) -> Result<String> {
     let pass = using(store, |p| settings.prepare(&Settings::load(p)?, password))?;
+    if settings.reference {
+        return Ok("Локальная справка BSL и шаблоны форм доступны".into());
+    }
     let info = settings
         .server(pass)?
         .call("get_configuration_info", json!({}))
@@ -140,6 +175,9 @@ pub fn mcp_save(
             p.path.file_name().unwrap().to_string_lossy()
         ));
         let result = replace(&path, &serde_json::to_vec_pretty(&settings).unwrap());
+        if result.is_ok() && !settings.epf {
+            mcp_epf(false)?;
+        }
         #[cfg(windows)]
         {
             let obsolete = if result.is_ok() { old } else { settings };
@@ -152,8 +190,8 @@ pub fn mcp_save(
 }
 
 pub(super) struct Bridge {
-    server: Server,
-    allowed: Vec<String>,
+    pub(super) server: Server,
+    pub(super) allowed: Vec<String>,
 }
 pub(super) fn connect(store: State<Store>, id: Uuid) -> Result<Bridge> {
     let s = using(store, |p| Settings::load(p))?;

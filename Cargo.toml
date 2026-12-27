@@ -1,6 +1,6 @@
 [package]
 name = "pim"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 publish = false
 
@@ -9,7 +9,7 @@ time = "0.3"
 tauri-build = "2"
 
 [dependencies]
-mcp-1c-rust = { path = "mcp-rust" }
+mcp-1c-rust = { git = "https://github.com/a1xp0p/mcp-1c-rust.git", rev = "e1b61de7f4a3e31e7947600a17dad857ea2e4dc3" }
 base64="0.21"
 futures-util = "0.3"
 reqwest = {version="0.13", default-features=false, features=["native-tls","json"]}

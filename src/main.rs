@@ -698,6 +698,7 @@ fn main() {
             transfer::profile_transfer,
             write_task,
             mcp::mcp_settings,
+            mcp::mcp_epf,
             mcp::mcp_save,
             mcp::mcp_check,
             ai::ai_load,
