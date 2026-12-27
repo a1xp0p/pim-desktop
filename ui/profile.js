@@ -1,7 +1,7 @@
 'use strict';
 // WebView хранит геометрию отдельно от бизнес-данных. Переносим только известные ключи PIM.
 let profileBusy=false;
-const layoutKeys=['taskPanels','dataPanels','agendaPanels','aiPanels','taskColumns.v1','dataFolders','panels.calendar','panels.mail','panels.settings','panels.talk'].map(k=>'pim.'+k);
+const layoutKeys=['taskPanels','dataPanels','agendaPanels','aiPanels','taskColumns.v1','dataColumns.v1','dataFolders','panels.calendar','panels.mail','panels.settings','panels.talk'].map(k=>'pim.'+k);
 function restoreView(profile){
  if(profile.self_test||!profile.layout)return;
  try{

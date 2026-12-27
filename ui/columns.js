@@ -1,8 +1,14 @@
 'use strict';
-function setupColumns(refresh, warn){
- const el=id=>document.getElementById(id);
+// Обе таблицы используют одинаковые жесты, но независимые элементы и раскладки.
+function setupColumns(refresh,warn,prefix=''){
+ const el=id=>document.getElementById(prefix?({items:'noteList',taskTable:'dataTable'}[id]||prefix+id):id);
+ if(prefix){
+  const copy=document.getElementById('columnDialog').cloneNode(true);
+  for(const node of [copy,...copy.querySelectorAll('[id]')])node.id=prefix+node.id;
+  copy.setAttribute('aria-labelledby',prefix+'columnTitle');document.body.append(copy)
+ }
  const header=el('columns'), table=el('taskTable'), dialog=el('columnDialog');
- const defaults=[
+ let defaults=[
   ['number','№',52],['name','Задача',210],['state','Статус',120],
   ['due','Срок',99],['assignee','Исполнитель',128],['cat','Категория',123],
   ['priority','Приоритет',112],['created','Создана',150],['modified','Изменена',150]
@@ -11,11 +17,20 @@ function setupColumns(refresh, warn){
  const min=44,max=1600;
  const limit=n=>Math.max(min,Math.min(max,Math.round(n)));
  let config=copy(defaults),visible=[],draft=[],key='',drag=null,lastHeader='';
- function load(test){
-  key=test?'pim.testColumns.v1':'pim.taskColumns.v1';
+ let scope='',order={sort:'modified',direction:-1};
+ function load(test,columns,kind='',title=''){
+  if(columns){
+   defaults=columns;scope=kind;
+   key=test?'pim.testDataColumns.v1':'pim.dataColumns.v1';
+   el('columnTitle').textContent='Колонки · '+title;
+   order={sort:'modified',direction:-1}
+  }else key=test?'pim.testColumns.v1':'pim.taskColumns.v1';
   config=copy(defaults);
   try{
-   const stored=JSON.parse(localStorage.getItem(key));
+   const layouts=JSON.parse(localStorage.getItem(key));
+   const saved=scope?layouts?.[scope]:null;
+   const stored=scope?saved?.columns:layouts;
+   if(saved&&defaults.some(c=>c.key===saved.sort))order={sort:saved.sort,direction:saved.direction===1?1:-1};
    if(!Array.isArray(stored))return;
    const pending=new Map(defaults.map(c=>[c.key,c]));
    const result=[];
@@ -31,7 +46,12 @@ function setupColumns(refresh, warn){
  }
  function save(){
   try{
-   localStorage.setItem(key,JSON.stringify(config.map(({key,width,visible})=>({key,width,visible}))));
+   const columns=config.map(({key,width,visible})=>({key,width,visible}));
+   // Для пользовательских типов ключом служит UUID, сохраняющийся при переименовании.
+   let layouts;
+   if(scope){try{layouts=JSON.parse(localStorage.getItem(key))}catch{layouts={}}}
+   const value=scope?{...layouts,[scope]:{columns,...order}}:columns;
+   localStorage.setItem(key,JSON.stringify(value));
   }catch{warn('Не удалось сохранить настройки колонок на этом устройстве')}
  }
  function size(){
@@ -45,16 +65,16 @@ function setupColumns(refresh, warn){
  }
  function render(sort,direction){
   visible=config.filter(c=>c.visible);
-  const signature=JSON.stringify([visible.map(c=>c.key),sort,direction]);
+  const signature=JSON.stringify([visible.map(c=>[c.key,c.title]),sort,direction]);
   if(signature!==lastHeader){
    lastHeader=signature;
    el('widths').innerHTML=visible.map(()=>'<col>').join('');
    header.innerHTML=visible.map(c=>{
     const sorted=c.key===sort;
     const label=c.title+(sorted?(direction===1?' ↑':' ↓'):'');
-    return `<th scope="col" data-col="${c.key}" aria-sort="${sorted?(direction===1?'ascending':'descending'):'none'}">
-     <button draggable="true" data-sort="${c.key}" title="${c.title} · Перетащите для перемещения">${label}</button>
-     <span class="grip" role="separator" aria-orientation="vertical" aria-label="Ширина: ${c.title}" aria-valuemin="${min}" aria-valuemax="${max}" tabindex="0" title="Потяните границу · Двойной щелчок сбрасывает ширину"></span></th>`;
+    return `<th scope="col" data-col="${esc(c.key)}" aria-sort="${sorted?(direction===1?'ascending':'descending'):'none'}">
+     <button draggable="true" data-sort="${esc(c.key)}" title="${esc(c.title)} · Перетащите для перемещения">${esc(label)}</button>
+     <span class="grip" role="separator" aria-orientation="vertical" aria-label="Ширина: ${esc(c.title)}" aria-valuemin="${min}" aria-valuemax="${max}" tabindex="0" title="Потяните границу · Двойной щелчок сбрасывает ширину"></span></th>`;
    }).join('');
   }
   size();
@@ -122,10 +142,10 @@ function setupColumns(refresh, warn){
  };
  function fields(){
   el('fieldRows').innerHTML=draft.map((c,i)=>`<div class="fieldRow" data-i="${i}">
-   <label><input type="checkbox" ${c.visible?'checked':''}>${c.title}</label>
-   <input type="number" step="1" min="${min}" max="${max}" required value="${c.width}" aria-label="Ширина: ${c.title}">
-   <div><button type="button" aria-label="${c.title} выше" data-step="-1" ${i===0?'disabled':''}>↑</button>
-   <button type="button" aria-label="${c.title} ниже" data-step="1" ${i===draft.length-1?'disabled':''}>↓</button></div></div>`).join('');
+   <label><input type="checkbox" ${c.visible?'checked':''}>${esc(c.title)}</label>
+   <input type="number" step="1" min="${min}" max="${max}" required value="${c.width}" aria-label="Ширина: ${esc(c.title)}">
+   <div><button type="button" aria-label="${esc(c.title)} выше" data-step="-1" ${i===0?'disabled':''}>↑</button>
+   <button type="button" aria-label="${esc(c.title)} ниже" data-step="1" ${i===draft.length-1?'disabled':''}>↓</button></div></div>`).join('');
   guard();
  }
  function guard(){
@@ -160,7 +180,7 @@ function setupColumns(refresh, warn){
   dialog.close();save();refresh();el('items').scrollLeft=0;
  };
  function test(check){
-  // The self-test writes only to a separate layout key across launches.
+  // Самопроверка сохраняет отдельную тестовую раскладку.
   if(localStorage.getItem(key)){
    check(visible[0].key==='name'&&visible[0].width===248&&!visible.some(c=>c.key==='modified'),'restored columns');
   }
@@ -186,5 +206,8 @@ function setupColumns(refresh, warn){
   grip.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
   check(el('rows').querySelector('td').dataset.col==='name','cells follow header');
  }
- return {load,render,test,get visible(){return visible}};
+ function sortBy(sort){
+  order={sort,direction:sort===order.sort?-order.direction:1};save()
+ }
+ return {load,render,test,sortBy,get order(){return order},get visible(){return visible}};
 }

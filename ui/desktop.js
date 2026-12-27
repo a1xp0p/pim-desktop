@@ -13,11 +13,11 @@ function desktopWorkspace(){
  const byId=id=>people.find(p=>p.id===id);
  const options=(xs,value)=>xs.map(c=>`<option value="${c.id}" ${value===c.id?'selected':''}>${esc(c.name)}</option>`).join('');
  const checkList=(name,ids=[])=>people.map(p=>`<label class="personCheck"><input type="checkbox" name="${name}" value="${p.id}" ${ids.includes(p.id)?'checked':''}>${esc(p.name)}</label>`).join('');
- function folders(root,chosen,collapsed){
+ function folders(root,chosen,collapsed,onSelect){
   const node=c=>{
    const children=cats.filter(k=>k.parent===c.id);
    const closed=collapsed.has(c.id);
-   return `<div class="folderRow ${!c.parent?'rootCat':''} ${chosen===c.id?'active':''}">${children.length?`<button class="twisty" data-toggle="${c.id}">${closed?'›':'⌄'}</button>`:'<i></i>'}<button data-dir="${c.id}"><b>${esc(c.name)}</b></button><button class="catEdit" data-editcat="${c.id}" title="Изменить">✎</button></div>`+(closed?'':children.map(x=>node(tree.find(t=>t.id===x.id))).join(''));
+   return `<div class="folderRow ${!c.parent?'rootCat':''} ${chosen===c.id?'active':''}">${children.length?`<button class="twisty" data-toggle="${c.id}">${closed?'›':'⌄'}</button>`:'<i></i>'}<button data-dir="${c.id}"><b>${esc(c.name)}</b></button>${onSelect?'':`<button class="catEdit" data-editcat="${c.id}" title="Изменить">✎</button>`}</div>`+(closed?'':children.map(x=>node(tree.find(t=>t.id===x.id))).join(''));
   };
   const filter=$('rootFilter'),roots=tree.filter(c=>!c.parent);
   if(root.id==='taskTree'){
@@ -29,9 +29,9 @@ function desktopWorkspace(){
   root.querySelectorAll('.folderRow').forEach(row=>row.style.paddingLeft=14*tree.find(c=>c.id===row.querySelector('[data-dir]').dataset.dir).depth+'px');
   root.onclick=run(async e=>{
    const d=e.target.closest('button')?.dataset;if(!d||!await flush())return;
-   if(d.toggle){if(collapsed.has(d.toggle))collapsed.delete(d.toggle);else collapsed.add(d.toggle);return folders(root,chosen,collapsed)}
+   if(d.toggle){if(collapsed.has(d.toggle))collapsed.delete(d.toggle);else collapsed.add(d.toggle);if(onSelect&&collapsed.has(d.toggle)&&inside(chosen,d.toggle))return onSelect(d.toggle);return folders(root,chosen,collapsed,onSelect)}
    if(d.editcat)return editCat(d.editcat,root);
-   if(root.id==='settingCats')return editCat(d.dir,root);
+   if(onSelect)return onSelect(d.dir);
    $('categoryFilter').value=d.dir===chosen?$('rootFilter').value:d.dir;$('query').value='';list();
   });
  }
@@ -66,8 +66,9 @@ function desktopWorkspace(){
  }
  async function categories(id,create=false){
   await open('settings');if(section!=='settings')return;
+  if(id){chosenCat=id;closedCats.clear()}
   settings('categories');
-  if(id||create)await editCat(id||'',$('settingCats'))
+  if(create)$('setCat').click()
  }
  async function deleteBranch(c){
   if(readOnly||notes.busy()||agenda.mail.polling()||!await agenda.finish()||!await flush()||!await notes.finish())throw Error('Дождитесь завершения текущей операции');
@@ -87,32 +88,70 @@ function desktopWorkspace(){
    status('Ветка удалена. Материалы сохранены в основной категории.')
   }finally{readOnly=false}
  }
+ // Слева доступно только переименование. В настройках выбор строки
+ // меняет адресата всех команд, но сам по себе ничего не редактирует.
  async function editCat(id,root){
   if(!await flush()||!await notes.finish())return;
-  root=root||($('dataView').hidden?$('taskTree'):$('noteTree'));
-  const c=cats.find(x=>x.id===id),row=root.querySelector('[data-dir="'+id+'"]')?.closest('.folderRow')||root;
-  if(root.id!=='settingCats')return c?renameInTree(root,c):categories('',true);
-  document.querySelector('.catInline')?.remove();
-  const form=document.createElement('form');form.className='catInline';
-  form.innerHTML=`<input required maxlength="80" placeholder="Категория" value="${esc(c?.name||'')}"><select ${c===cats[0]?'disabled':''}><option value="">Верхний уровень</option>${catOptions(c?.parent||(!c?$('categoryFilter').value:''),id)}</select><div class="catMenu"><button class="primary" title="Сохранить">✓</button><button type="button" data-cancel title="Отмена">×</button>${c?'<button type="button" data-child title="Добавить подкатегорию">＋</button>':''}${c&&c!==cats[0]?'<button type="button" data-remove title="Удалить">🗑</button>':''}</div><small class="late"></small>`;
-  // Клики по кнопкам формы не должны выбирать строку дерева и уничтожать ввод.
-  form.onclick=e=>e.stopPropagation();
-  if(row===root)root.prepend(form);else row.after(form);
-  form.querySelector('input').select();form.querySelector('[data-cancel]').onclick=()=>form.remove();
-  async function submit(){
-   const name=form.querySelector('input').value.trim(),parent=form.querySelector('select').value||null;
-   try{form.inert=true;cats=await invoke('category',{id:id||null,name,parent,remove:false});tree=ordered();redrawFilters();list();await notes.refresh();form.remove();if(root.id==='settingCats')folders(root,'',new Set());status('Категории сохранены')}
-   catch(e){form.lastChild.textContent=String(e);}finally{form.inert=false}
+  const c=cats.find(x=>x.id===id);
+  if(c)renameInTree(root||$('noteTree'),c)
+ }
+ let chosenCat='';
+ const closedCats=new Set();
+ function categoryPanel(){
+  if(!cats.some(c=>c.id===chosenCat))chosenCat=cats[0].id;
+  body.innerHTML=`<div class="buttons" id="catTools">
+   <button id="setCat" class="primary">＋ Категория</button><button id="childCat">Добавить подкатегорию</button>
+   <button id="editCat">Редактировать</button><button id="moveCat">Переместить</button><button id="deleteCat">Удалить</button>
+   </div><div id="settingCats"></div>`;
+  right.innerHTML+='<p>Выберите строку в дереве, затем команду сверху. «＋ Категория» создаёт папку верхнего уровня. Доступно до пяти уровней вложенности.</p><div id="catSummary"></div>';
+  const selected=()=>tree.find(c=>c.id===chosenCat);
+  function show(){
+   const c=selected(),system=c.id===cats[0].id;
+   $('moveCat').disabled=$('deleteCat').disabled=system;
+   $('childCat').disabled=c.depth>=4;
+   $('catSummary').innerHTML=`<div class="cap">Выбрано</div><h3>${esc(c.name)}</h3><p>Уровень · ${c.depth+1}<br>Подкатегорий · ${tree.filter(x=>x.parent===c.id).length}</p>${system?'<p>Основную категорию нельзя переместить или удалить.</p>':''}`;
+   folders($('settingCats'),chosenCat,closedCats,id=>{chosenCat=id;show()})
   }
-  form.onsubmit=e=>{e.preventDefault();submit()};
-  if(c)form.querySelector('[data-child]').onclick=async()=>{await editCat('',root);root.querySelector('.catInline select').value=id};
-  const remove=form.querySelector('[data-remove]');
-  if(remove)remove.onclick=()=>{
-   const below=tree.filter(x=>x.id!==c.id&&inside(x.id,c.id));
+  async function saveCategory(id,name,parent){
+   cats=await invoke('category',{id,name:name.trim(),parent,remove:false});
+   tree=ordered();redrawFilters();list();await notes.refresh();
+   chosenCat=id||cats.find(x=>x.name===name.trim()&&x.parent===parent).id;
+   for(let p=parent;p;p=cats.find(x=>x.id===p)?.parent)closedCats.delete(p);
+   show();$('settingCats').querySelector('.active')?.scrollIntoView({block:'nearest'});
+   status('Категория сохранена')
+  }
+  function change(c,parent){
+   const form=agenda.modal(c?'Редактировать категорию':parent?'Добавить подкатегорию':'Новая категория',
+    `<p>${parent?'Родитель · '+esc(catName(parent)):'Верхний уровень'}</p><label>Название<input name="name" required maxlength="80" value="${esc(c?.name||'')}"></label>`,
+    v=>saveCategory(c?.id||null,v.name,parent));
+   form.elements.namedItem('name').select()
+  }
+  $('setCat').onclick=()=>change(null,null);
+  $('childCat').onclick=()=>change(null,chosenCat);
+  $('editCat').onclick=()=>change(selected(),selected().parent);
+  $('moveCat').onclick=()=>{
+   const c=selected(),height=Math.max(...tree.filter(x=>inside(x.id,c.id)).map(x=>x.depth-c.depth));
+   const form=agenda.modal('Переместить категорию',`<p>Выберите новое расположение для «${esc(c.name)}» и её подкатегорий.</p><div id="moveTree"></div>`,
+    v=>saveCategory(c.id,c.name,v.parent||null),'Переместить');
+   // Нельзя создавать цикл или превышать глубину с учётом всей ветки.
+   const rows=[{id:'',depth:-1,name:'Верхний уровень'},...tree];
+   $('moveTree').innerHTML=rows.map(x=>{
+    const blocked=x.id&&(inside(x.id,c.id)||x.depth+height+2>5);
+    return `<label class="moveChoice"><input name="parent" type="radio" value="${x.id}" ${(c.parent||'')===x.id?'checked':''} ${blocked?'disabled':''}><span>${esc(x.name)}</span></label>`
+   }).join('');
+   for(const [i,row] of Array.from($('moveTree').children).entries())row.style.paddingLeft=8+(rows[i].depth+1)*16+'px';
+   const current=form.querySelector(':checked'),ok=form.querySelector('button.primary');
+   ok.disabled=true;
+   form.onchange=()=>ok.disabled=!form.querySelector(':checked')||form.querySelector(':checked')===current;
+   current?.scrollIntoView({block:'nearest'})
+  };
+  $('deleteCat').onclick=()=>{
+   const c=selected(),below=tree.filter(x=>x.id!==c.id&&inside(x.id,c.id));
    agenda.modal('Удалить ветку категорий?',`<strong>${esc(c.name)}</strong><p>Вложенных категорий · ${below.length}</p>
    <p>Все категории этой ветки будут удалены. Записи, задачи, файлы и связи перейдут в «${esc(cats[0].name)}». Удалённые материалы останутся в корзине.</p>
    <p>Файлы переместятся на диске. При совпадении имён PIM присвоит файлу уникальное имя.</p>`,()=>deleteBranch(c),'Удалить ветку')
   };
+  show()
  }
  // Диалог доступен из нескольких разделов. Ранее назначенные задачи сохраняют UUID.
  async function contact(id,seed={},done){
@@ -159,12 +198,7 @@ function desktopWorkspace(){
   }
   if(key==='profile')return run(profileSettings)(body,right);
   if(key==='data')records.manager(body.appendChild(document.createElement('div')));
-  if(key==='categories'){
-   body.innerHTML='<button id="setCat">＋ Категория</button><div id="settingCats"></div>';
-   folders($('settingCats'),'',new Set());
-   $('setCat').onclick=()=>editCat('',$('settingCats'));
-   right.innerHTML+='<p>Нажмите карандаш, чтобы переименовать папку, сменить родителя или добавить подкатегорию. Поддерживается до пяти уровней.</p>';
-  }
+  if(key==='categories')categoryPanel();
   if(key==='calendar'||key==='mail'){
    const calendar=key==='calendar';
    body.innerHTML=`<form id="timing">${calendar?`<label>Начало дня, час<input name="first" type="number" required min="0" max="23" value="${prefs.first}"></label><label>Конец дня, час<input name="last" type="number" required min="1" max="24" value="${prefs.last}"></label>`:`<label>Периодичность получения почты, минут<input name="period" type="number" required min="0" max="1440" value="${prefs.period}"></label><label>Отображение письма в списке<select name="lines"><option value="2" ${prefs.lines===2?'selected':''}>В две строки</option><option value="3" ${prefs.lines===3?'selected':''}>В три строки</option></select></label><label>Подпись<textarea name="signature" rows="5">${esc(prefs.signature)}</textarea></label>`}<button class="primary">Сохранить</button></form>`;
@@ -272,10 +306,11 @@ function desktopWorkspace(){
  $('addCategory').onclick=run(()=>categories('',true));
  async function test(){
   await open('settings');
-  settings('categories');await editCat(cats[0].id,$('settingCats'));
-  const inline=$('settingCats').querySelector('.catInline');
-  if(!inline||!inline.querySelector('input').value)throw Error('inline categories');
-  inline.querySelector('[data-cancel]').click();if($('settingCats').querySelector('.catInline'))throw Error('cancel category');
+  chosenCat=cats[0].id;settings('categories');
+  if(!$('deleteCat').disabled||!$('moveCat').disabled)throw Error('system category');
+  $('editCat').click();
+  if($('agendaDialog').firstChild.elements.namedItem('name').value!==cats[0].name)throw Error('selected category');
+  $('agendaDialog').close();
   await editCat(cats[0].id,$('taskTree'));
   const nameInput=$('taskTree').querySelector('.renameCat');
   if(!nameInput||$('taskTree').querySelector('.catInline'))throw Error('rename in place');
@@ -286,8 +321,16 @@ function desktopWorkspace(){
   cats=await invoke('category',{id:null,name,parent:null,remove:false});
   const parent=cats.find(c=>c.name===name).id;
   cats=await invoke('category',{id:null,name:'Вложенная',parent,remove:false});
-  tree=ordered();settings('categories');await editCat(parent,$('settingCats'));
-  $('settingCats').querySelector('[data-remove]').click();
+  tree=ordered();settings('categories');
+  $('settingCats').querySelector('[data-dir="'+parent+'"]').click();
+  await new Promise(ok=>setTimeout(ok,20));
+  $('moveCat').click();
+  if(!$('moveTree').querySelector('[value="'+parent+'"]').disabled||$('moveTree').querySelectorAll('input:disabled').length<2)throw Error('descendant move');
+  $('moveTree').querySelector('[value="'+cats[0].id+'"]').click();
+  $('agendaDialog').firstChild.requestSubmit();
+  for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
+  if(cats.find(c=>c.id===parent).parent!==cats[0].id)throw Error('move tree '+$('agendaError')?.textContent);
+  $('deleteCat').click();
   $('agendaDialog').querySelector('form').requestSubmit();
   for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
   if($('agendaDialog').open||cats.some(c=>c.id===parent||c.parent===parent))throw Error('branch deletion '+$('agendaError')?.textContent);

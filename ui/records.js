@@ -33,7 +33,7 @@ function recordWorkspace(){
   const t=type?structuredClone(type):{id:crypto.randomUUID(),name:'',fields:[]};
   const form=agenda.modal(type?'Настроить тип':'Новый тип данных',`<label>Название типа<input name="typeName" required maxlength="80" value="${esc(t.name)}" placeholder="Например, Оборудование"></label>
    <p class="sub">Название и категория есть в каждой записи. Для паролей используйте защищённые поля ИТ-сервиса.</p>
-   <div id="fieldRows"></div><button type="button" id="moreField">＋ Поле</button>`,async v=>{
+   <div id="schemaRows"></div><button type="button" id="moreField">＋ Поле</button>`,async v=>{
    t.name=v.typeName.trim();
    if(!t.name||db.types.some(x=>x.id!==t.id&&x.name.toLowerCase()===t.name.toLowerCase()))throw Error('Укажите уникальное название типа');
    const labels=new Set(['название','категория']);
@@ -50,7 +50,7 @@ function recordWorkspace(){
    await save({...db,types:type?db.types.map(x=>x.id===t.id?t:x):[...db.types,t]});
    notes.filterKind(t.id)
   });
-  const rows=form.querySelector('#fieldRows');
+  const rows=form.querySelector('#schemaRows');
   function draw(){
    rows.innerHTML=t.fields.map((f,i)=>`<fieldset data-index="${i}"><div class="row"><input aria-label="Название поля" data-prop="label" required maxlength="80" placeholder="Название поля" value="${esc(f.label)}"><select aria-label="Вид поля" data-prop="kind" ${used(t,f)?'disabled':''}>${modes(f.kind)}</select></div>
     ${f.kind==='choice'?`<input data-prop="choices" required placeholder="Варианты через точку с запятой" value="${esc(f.choices||'')}">`:''}
@@ -151,14 +151,28 @@ function recordWorkspace(){
    await submit(entry);
    const disk=await invoke('agenda_load',{area:'records'});
    if(disk.items[0].values[field.id]!=='Проверка-123'||!$('recordEdit'))throw Error('record persistence');
+   // Реквизит добавляем через штатный диалог, затем проверяем независимость от общего вида.
+   notes.filterKind(type.id);
+   $('data-configure').click();
+   const row=$('data-fieldRows').lastElementChild;
+   row.querySelector('input[type=checkbox]').click();
+   row.querySelector('[data-step="-1"]').click();
+   $('data-columnForm').requestSubmit();
+   const key='field-'+field.id;
+   $('data-columns').querySelector('[data-sort="'+key+'"]').click();
+   notes.filterKind('all');
+   if($('data-columns').querySelector('[data-col="'+key+'"]'))throw Error('column leaked');
+   notes.filterKind(type.id);
+   if($('data-rows').querySelector('[data-col="'+key+'"]')?.textContent!=='Проверка-123'||
+    $('data-columns').querySelector('[aria-sort=ascending]')?.dataset.col!==key)throw Error('custom columns');
    design(type);
-   if(!$('fieldRows').querySelector('[data-remove]').disabled)throw Error('record field protected');
+   if(!$('schemaRows').querySelector('[data-remove]').disabled)throw Error('record field protected');
    $('agendaDialog').close();
    $('query').value='Проверка-123';await notes.search();
    if(!$('noteList').innerText.includes('Пример записи'))throw Error('record search')
-  }finally{$('query').value='';await save(before);await notes.switchTo(false)}
+  }finally{$('query').value='';notes.filterKind('all');await save(before);await notes.switchTo(false)}
  }
- return {manager,card,test,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
+ return {manager,card,test,typeOf,display,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
   list:()=>db.items.map(n=>{
    const t=typeOf(n.type);
    return {...n,custom:t.name,body:[t.name,...t.fields.map(f=>f.label+' '+display(n,f))]}

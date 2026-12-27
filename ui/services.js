@@ -85,5 +85,5 @@ function serviceWorkspace(){
   }finally{await secret(key,'remove');await store(data.filter(n=>n.id!==item.id))}
   await notes.switchTo(false);
  }
- return {test,init:async()=>{data=await invoke('agenda_load',{area:'services'})||[]},list:()=>data.map(n=>({...n,service:true,body:[n.purpose,n.url,n.vendor,n.memo].filter(Boolean)})),card};
+ return {fields,test,init:async()=>{data=await invoke('agenda_load',{area:'services'})||[]},list:()=>data.map(n=>({...n,service:true,body:[n.purpose,n.url,n.vendor,n.memo].filter(Boolean)})),card};
 }

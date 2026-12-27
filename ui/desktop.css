@@ -16,7 +16,7 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 #hubTitle{margin:0}
 #hubBody{min-height:0;overflow:auto;flex:1;padding:3px}
 #hubLeft .nested{padding-left:34px}
-#hubLeft input,#hubBody input:not([type=checkbox]),#agendaDialog input:not([type=checkbox]),.catInline input{min-width:0;width:100%;padding:8px;background:white;border:1px solid var(--line);border-radius:6px}
+#hubLeft input,#hubBody input:not([type=checkbox]),#agendaDialog input:not([type=checkbox]){min-width:0;width:100%;padding:8px;background:white;border:1px solid var(--line);border-radius:6px}
 #hubView[data-section=talk] #hubBody{display:flex;flex-direction:column;gap:9px}
 #hubLeft .buttons{margin:8px 0}
 #roster{margin-top:12px}
@@ -31,8 +31,7 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 #agendaDialog .personCheck input,.personCheck input{width:16px;margin:0}
 #agendaDialog fieldset{border:1px solid var(--line);border-radius:8px;margin:8px 0}
 #agendaDialog summary{padding:8px 0;cursor:pointer}
-#hubBody details,.catInline{border:1px solid var(--line);border-radius:9px;padding:10px;margin:8px 0}
-.catInline select{margin:8px 0}
+#hubBody details{border:1px solid var(--line);border-radius:9px;padding:10px;margin:8px 0}
 .folderRow [data-dir]{flex:1;min-width:0;overflow-wrap:anywhere}
 .folderRow.rootCat b{font-weight:700}
 .folderRow .catEdit{padding:4px;width:24px;flex:none;color:var(--dim);opacity:.65}
@@ -43,9 +42,9 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 #filters span{font-size:11px;color:var(--dim)}
 #filters button.active{border-color:#be985b}
 #items{max-width:100%}
-#items td{overflow-wrap:normal;word-break:normal;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-inline:5px}
-#columns th{overflow:hidden;padding-inline:4px}
-#columns button{max-width:100%}
+:is(#items,#noteList) td{overflow-wrap:normal;word-break:normal;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-inline:5px}
+:is(#columns,#data-columns) th{overflow:hidden;padding-inline:4px}
+:is(#columns,#data-columns) button{max-width:100%}
 #items td .tag{font-size:12px;max-width:100%}
 #detail .taskTabs{margin-bottom:12px}
 #noteCenter .head{flex-wrap:wrap}
@@ -72,21 +71,17 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 @media(max-width:1120px){header #aiNav{font-size:22px}header #aiNav .wand{display:block;width:19px}#agenda .hourGrid>button{font-size:11px}}
 #items td .tag{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;padding-inline:5px}
 #items td[data-col=name]{white-space:normal;overflow-wrap:anywhere}
-#items th,#items td{padding-inline:3px}
+#items th,:is(#items,#noteList) td{padding-inline:3px}
 #aiPanel #aiWorkspace{height:100%}
 body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 #providerTabs{margin:12px 0}
 #providerTabs button{border:1px solid var(--line)}
-#hubBody .catInline{max-width:420px}
 #agendaRight #mailText{line-height:1.55}
 #hubLeft .nested[hidden]{display:none}
 #aiWorkspace .head{margin-bottom:12px}
 #agenda .mailRow small{display:block}
 /* Статусы и отборы переносятся вместе с кнопками при сужении центра. */
 #rootFilter{margin:8px 0 12px}
-.catMenu{display:flex;gap:4px}
-.catMenu button{flex:1;min-width:0;justify-content:center;padding:5px;font-size:17px}
-.catMenu [data-remove]{color:#a44936}
 .taskMenu{display:flex;align-items:center;gap:3px;flex-wrap:wrap;margin-bottom:12px}
 .taskMenu #filters{display:contents}
 .taskMenu #filters button{font-size:12px;padding:6px 4px;gap:3px}
@@ -127,12 +122,12 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 #noteCenter .head,#kinds{max-height:20vh;overflow-y:auto;scrollbar-width:thin}
 #noteCenter [data-record-type]{max-width:100%;overflow-wrap:anywhere}
 #clearPick{border:1px solid var(--line);font-size:13px}
-#noteList .item.selected{background:#e2f0ec;box-shadow:inset 3px 0 #34796f}
+#noteList tr.selected{background:#e2f0ec}
 #noteList .item{user-select:none}
 #noteCount{flex:1}
-#fieldRows fieldset{margin:10px 0;border:1px solid var(--line);padding:10px;border-radius:8px;min-width:0}
-#fieldRows button{padding:5px}
-#fieldRows .personCheck{margin-right:auto}
+#schemaRows fieldset{margin:10px 0;border:1px solid var(--line);padding:10px;border-radius:8px;min-width:0}
+#schemaRows button{padding:5px}
+#schemaRows .personCheck{margin-right:auto}
 #typeManager,.transfer{max-width:700px}
 .typeLine{border-bottom:1px solid var(--line);justify-content:space-between;margin:9px 0}
 .transfer .letterText{overflow-wrap:anywhere;user-select:text}
@@ -142,8 +137,32 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 #pickBar{flex-shrink:0;gap:4px}
 #pickBar button{font-size:13px;border:1px solid var(--line);padding:6px}
 #pickBar #trashPick{color:#943e34}
-#noteList .item[draggable=true]{cursor:grab}
+#noteList tr[draggable=true]{cursor:grab}
 #noteList.moving .movingRow{opacity:.55}
 #noteTree .folderRow.fileOver{background:#ffefd0;outline:2px solid #b78a46}
 #noteTree .folderRow.fileOver *{pointer-events:none}
 #noteTree .folderRow.fileOver [data-dir]{pointer-events:auto}
+#noteList{min-height:0;max-width:100%}
+#noteList td[data-col=title]{font-weight:550;white-space:normal;overflow-wrap:anywhere}
+#noteList tr.selected td:first-child{box-shadow:inset 3px 0 #34796f}
+#noteList tr:focus-visible{outline:2px solid #34796f;outline-offset:-2px}
+#noteList tr{scroll-margin-top:38px}
+#data-configure{padding:6px 10px;color:#193548}
+#data-columnTitle{overflow-wrap:anywhere}
+#data-columns th{padding:0 3px}
+#data-columns button{text-align:left}
+#data-columnDialog .fieldRow label input{flex-shrink:0}
+/* Команды остаются над деревом при прокрутке длинного справочника. */
+#catTools{position:sticky;top:0;z-index:2;background:white;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:8px}
+#catTools button:not(.primary){border:1px solid var(--line)}
+#deleteCat{color:#993d32}
+#settingCats .folderRow button[data-dir]{text-align:left}
+#settingCats .folderRow.active{box-shadow:inset 3px 0 #b3884d}
+#moveTree{overflow:auto;max-height:47vh;border:1px solid var(--line);border-radius:8px;background:white}
+#agendaDialog .moveChoice{display:flex;align-items:center;margin:0;padding:4px 8px;gap:8px;cursor:pointer}
+#agendaDialog .moveChoice input{width:auto;accent-color:#206f68}
+.moveChoice span{overflow-wrap:anywhere}
+.moveChoice:has(:checked){background:#e2f0ec}
+.moveChoice:has(:disabled){opacity:.42;cursor:default}
+.moveChoice:hover:not(:has(:disabled)){background:#f5ecdb}
+#agendaDialog button:disabled{opacity:.5;cursor:default}
