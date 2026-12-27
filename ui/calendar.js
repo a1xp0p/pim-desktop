@@ -335,7 +335,7 @@ function calendarWorkspace(ui){
    alarm.showModal();invoke('alarm_attention').catch(ui.report);return;
   }
  }
- return {init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
+ return {replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
   matches,render,search:()=>render(),create:()=>edit(),commit,finish:()=>true,
   async test(){
    if(!body.querySelector('.calGrid'))throw Error('month');

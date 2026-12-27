@@ -138,3 +138,13 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 .typeLine{border-bottom:1px solid var(--line);justify-content:space-between;margin:9px 0}
 .transfer .letterText{overflow-wrap:anywhere;user-select:text}
 .transfer hr{margin-block:24px}
+/* Сохраняем отступ ветки при замене названия полем ввода. */
+.folderRow .renameCat{flex:1;min-width:0;width:0;margin:0;padding:6px;border:1px solid #34796f;border-radius:6px;background:white;color:#193548}
+#pickBar{flex-shrink:0;gap:4px}
+#pickBar button{font-size:13px;border:1px solid var(--line);padding:6px}
+#pickBar #trashPick{color:#943e34}
+#noteList .item[draggable=true]{cursor:grab}
+#noteList.moving .movingRow{opacity:.55}
+#noteTree .folderRow.fileOver{background:#ffefd0;outline:2px solid #b78a46}
+#noteTree .folderRow.fileOver *{pointer-events:none}
+#noteTree .folderRow.fileOver [data-dir]{pointer-events:auto}

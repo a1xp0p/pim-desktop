@@ -37,10 +37,61 @@ function desktopWorkspace(){
  }
  const folded=new Set();
  function taskTree(){folders($('taskTree'),$('categoryFilter').value,folded)}
+ // На боковой панели меняется только название. Узел сохраняет своего родителя,
+ // а полная форма со сменой родителя и удалением доступна в настройках.
+ function renameInTree(root,c){
+  const button=root.querySelector('[data-dir="'+c.id+'"]');if(!button)return;
+  const input=document.createElement('input');input.className='renameCat';input.maxLength=80;
+  input.value=c.name;input.title='Enter — сохранить, Esc — отменить';input.setAttribute('aria-label','Название категории');
+  let done=false;
+  async function commit(cancel){
+   if(done)return;done=true;
+   const name=input.value.trim();
+   if(cancel||name===c.name||!name){input.replaceWith(button);return}
+   input.readOnly=true;
+   try{
+    cats=await invoke('category',{id:c.id,name,parent:c.parent,remove:false});
+    tree=ordered();redrawFilters();list();await notes.refresh();status('Категория переименована')
+   }catch(err){
+    status(String(err),true);input.readOnly=false;done=false;
+    if(input.isConnected){input.focus();input.select()}
+   }
+  }
+  input.onkeydown=e=>{
+   if(e.isComposing||!['Enter','Escape'].includes(e.key))return;
+   e.preventDefault();e.stopPropagation();commit(e.key==='Escape')
+  };
+  input.onblur=()=>commit(false);
+  button.replaceWith(input);input.focus();input.select()
+ }
+ async function categories(id,create=false){
+  await open('settings');if(section!=='settings')return;
+  settings('categories');
+  if(id||create)await editCat(id||'',$('settingCats'))
+ }
+ async function deleteBranch(c){
+  if(readOnly||notes.busy()||agenda.mail.polling()||!await agenda.finish()||!await flush()||!await notes.finish())throw Error('Дождитесь завершения текущей операции');
+  readOnly=true;
+  try{
+   let error;
+   try{await invoke('remove_branch',{id:c.id})}catch(err){error=err}
+   // Считываем также уже сохранённые изменения после возможного сбоя диска.
+   // Старый кэш событий и почты не должен вернуть ссылки на удалённую ветку.
+   const profile=await invoke('load');
+   tasks=profile.tasks;selected=tasks.find(t=>t.id===selected?.id);
+   cats=profile.categories;tree=ordered();redrawFilters();list();
+   agenda.calendar.replaceEvents(await invoke('agenda_load',{area:'calendar'})||[]);
+   agenda.mail.replaceRules((await invoke('agenda_load',{area:'mail'}))?.rules||[]);
+   await notes.reload(profile);settings('categories');
+   if(error)throw Error(String(error)+' Проверьте обновлённый список.');
+   status('Ветка удалена. Материалы сохранены в основной категории.')
+  }finally{readOnly=false}
+ }
  async function editCat(id,root){
   if(!await flush()||!await notes.finish())return;
   root=root||($('dataView').hidden?$('taskTree'):$('noteTree'));
   const c=cats.find(x=>x.id===id),row=root.querySelector('[data-dir="'+id+'"]')?.closest('.folderRow')||root;
+  if(root.id!=='settingCats')return c?renameInTree(root,c):categories('',true);
   document.querySelector('.catInline')?.remove();
   const form=document.createElement('form');form.className='catInline';
   form.innerHTML=`<input required maxlength="80" placeholder="Категория" value="${esc(c?.name||'')}"><select ${c===cats[0]?'disabled':''}><option value="">Верхний уровень</option>${catOptions(c?.parent||(!c?$('categoryFilter').value:''),id)}</select><div class="catMenu"><button class="primary" title="Сохранить">✓</button><button type="button" data-cancel title="Отмена">×</button>${c?'<button type="button" data-child title="Добавить подкатегорию">＋</button>':''}${c&&c!==cats[0]?'<button type="button" data-remove title="Удалить">🗑</button>':''}</div><small class="late"></small>`;
@@ -48,14 +99,20 @@ function desktopWorkspace(){
   form.onclick=e=>e.stopPropagation();
   if(row===root)root.prepend(form);else row.after(form);
   form.querySelector('input').select();form.querySelector('[data-cancel]').onclick=()=>form.remove();
-  async function submit(remove){
+  async function submit(){
    const name=form.querySelector('input').value.trim(),parent=form.querySelector('select').value||null;
-   try{form.inert=true;cats=await invoke('category',{id:id||null,name,parent,remove});tree=ordered();redrawFilters();list();await notes.refresh();form.remove();if(root.id==='settingCats')folders(root,'',new Set());status('Категории сохранены')}
-   catch(e){form.lastChild.textContent=String(e);if(remove)throw e}finally{form.inert=false}
+   try{form.inert=true;cats=await invoke('category',{id:id||null,name,parent,remove:false});tree=ordered();redrawFilters();list();await notes.refresh();form.remove();if(root.id==='settingCats')folders(root,'',new Set());status('Категории сохранены')}
+   catch(e){form.lastChild.textContent=String(e);}finally{form.inert=false}
   }
-  form.onsubmit=e=>{e.preventDefault();submit(false)};
+  form.onsubmit=e=>{e.preventDefault();submit()};
   if(c)form.querySelector('[data-child]').onclick=async()=>{await editCat('',root);root.querySelector('.catInline select').value=id};
-  if(form.querySelector('[data-remove]'))form.querySelector('[data-remove]').onclick=()=>agenda.modal('Удалить категорию?',esc(c.name)+'<p>Файлы из «Удалённых» останутся в корзине и перейдут в основную категорию. Для совпадающих имён будет использован уникальный номер.</p>',()=>submit(true),'Удалить');
+  const remove=form.querySelector('[data-remove]');
+  if(remove)remove.onclick=()=>{
+   const below=tree.filter(x=>x.id!==c.id&&inside(x.id,c.id));
+   agenda.modal('Удалить ветку категорий?',`<strong>${esc(c.name)}</strong><p>Вложенных категорий · ${below.length}</p>
+   <p>Все категории этой ветки будут удалены. Записи, задачи, файлы и связи перейдут в «${esc(cats[0].name)}». Удалённые материалы останутся в корзине.</p>
+   <p>Файлы переместятся на диске. При совпадении имён PIM присвоит файлу уникальное имя.</p>`,()=>deleteBranch(c),'Удалить ветку')
+  };
  }
  // Диалог доступен из нескольких разделов. Ранее назначенные задачи сохраняют UUID.
  async function contact(id,seed={},done){
@@ -212,13 +269,28 @@ function desktopWorkspace(){
   if(key==='talk')renderTalk();else settings(page)
  }
  $('settings').onclick=run(()=>open('settings'));$('talkNav').onclick=run(()=>open('talk'));
- $('addCategory').onclick=run(()=>editCat(''));
+ $('addCategory').onclick=run(()=>categories('',true));
  async function test(){
   await open('settings');
   settings('categories');await editCat(cats[0].id,$('settingCats'));
   const inline=$('settingCats').querySelector('.catInline');
   if(!inline||!inline.querySelector('input').value)throw Error('inline categories');
   inline.querySelector('[data-cancel]').click();if($('settingCats').querySelector('.catInline'))throw Error('cancel category');
+  await editCat(cats[0].id,$('taskTree'));
+  const nameInput=$('taskTree').querySelector('.renameCat');
+  if(!nameInput||$('taskTree').querySelector('.catInline'))throw Error('rename in place');
+  nameInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+  if($('taskTree').querySelector('.renameCat'))throw Error('cancel rename');
+  // Проверка полного пути из настроек только на новой ветке тестового профиля.
+  const name=crypto.randomUUID();
+  cats=await invoke('category',{id:null,name,parent:null,remove:false});
+  const parent=cats.find(c=>c.name===name).id;
+  cats=await invoke('category',{id:null,name:'Вложенная',parent,remove:false});
+  tree=ordered();settings('categories');await editCat(parent,$('settingCats'));
+  $('settingCats').querySelector('[data-remove]').click();
+  $('agendaDialog').querySelector('form').requestSubmit();
+  for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
+  if($('agendaDialog').open||cats.some(c=>c.id===parent||c.parent===parent))throw Error('branch deletion '+$('agendaError')?.textContent);
   settings('calendar');if(!$('timing'))throw Error('settings');
   settings('ai');for(let i=0;i<50&&!$('providerTabs');i++)await new Promise(ok=>setTimeout(ok,20));
   if(!$('providerTabs')||!body.contains($('aiModal')))throw Error('AI settings tree');
@@ -241,7 +313,7 @@ function desktopWorkspace(){
   const field=$('talkText'),focused=document.activeElement===field,start=field.selectionStart,end=field.selectionEnd;
   roster();if(focused&&$('talkText')){$('talkText').focus();$('talkText').setSelectionRange(start,end)}
  }
- return {test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly,
+ return {categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly,
  async init(){
   Object.assign(prefs,await invoke('agenda_load',{area:'preferences'}));
   talk=await invoke('agenda_load',{area:'talk'})||talk;

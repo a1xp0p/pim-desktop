@@ -27,6 +27,82 @@ function noteWorkspace(){
    visible.forEach(id=>picked.add(id));showList(true)
   }
  };
+ // Состав операции фиксируем до открытия диалога или до начала перетаскивания.
+ // Внешний drop из Проводника независимо обрабатывается в files.js.
+ let changing=false,dragIds=[];
+ const dragType='application/x-pim-materials';
+ const selection=()=>visible.filter(id=>picked.has(id));
+ async function reload(profile){
+  await services.init();await records.init();
+  data=profile.notes;const id=current?.id;
+  await refresh();
+  if(id&&visible.includes(id))current=data.find(n=>n.id===id);
+  render()
+ }
+ async function applySelection(ids,target){
+  if(changing||files.busy()||!ids.length||!await finish())throw Error('Закончите редактирование и повторите действие');
+  changing=true;
+  const screen=$('dataView');screen.inert=true;
+  try{
+   status(target?'Перемещение материалов…':'Перенос в удалённые…');
+   let failure;
+   try{await invoke('change_selection',{ids,target})}catch(err){failure=err}
+   // После ошибки ввода-вывода отдельные файлы могли уже переместиться.
+   // Отображаем фактическое состояние индекса, не затирая успешные записи.
+   if(!failure){
+    picked.clear();anchor='';current=null;
+    if(target){
+     folder=target;deleted=false;$('query').value='';
+     for(let id=target;id;id=cats.find(c=>c.id===id)?.parent)collapsed.delete(id)
+    }
+   }
+   await reload(await invoke('load'));
+   if(failure)throw Error(String(failure)+' Проверьте обновлённый список.');
+   if(target){
+    picked.clear();for(const id of ids)if(visible.includes(id))picked.add(id);
+    anchor=[...picked][0]||'';current=data.find(n=>n.id===anchor)||current;
+    render();$('noteList').querySelector('.selected')?.scrollIntoView({block:'nearest'})
+   }
+   status((target?'В категории «'+catName(target)+'»':'В удалённых')+' · '+ids.length)
+  }finally{screen.inert=false;changing=false}
+ }
+ $('movePick').onclick=()=>{
+  const ids=selection();if(!ids.length)return;
+  agenda.modal('Переместить материалы',`<p>Выбрано · ${ids.length}</p><label>Категория<select name="destination" required><option value="">Выберите категорию</option>${catOptions()}</select></label><p class="sub">Файлы будут перемещены на диске вместе с карточками.</p>`,v=>applySelection(ids,v.destination),'Переместить')
+ };
+ $('trashPick').onclick=()=>{
+  const ids=selection();if(!ids.length)return;
+  agenda.modal('Перенести в «Удалённые»?',`<p>Выбрано · ${ids.length}</p><p>Записи можно восстановить. Файлы останутся на диске.</p>`,()=>applySelection(ids,null),'В удалённые')
+ };
+ const dropRow=e=>e.target.closest('.folderRow')?.querySelector('[data-dir]');
+ function clearDragMark(){
+  $('noteTree').querySelectorAll('.fileOver').forEach(el=>el.classList.remove('fileOver'))
+ }
+ $('noteList').ondragstart=e=>{
+  const id=e.target.closest('[data-id]')?.dataset.id;
+  if(!id||deleted||editing||files.busy()||changing){e.preventDefault();return}
+  dragIds=picked.has(id)?selection():[id];
+  e.dataTransfer.effectAllowed='move';e.dataTransfer.setData(dragType,'move');
+  $('noteList').classList.add('moving');
+  for(const b of $('noteList').querySelectorAll('[data-id]'))b.classList.toggle('movingRow',dragIds.includes(b.dataset.id));
+  status('Перетащите на категорию · '+dragIds.length)
+ };
+ function endDrag(){
+  dragIds=[];clearDragMark();$('noteList').classList.remove('moving');
+  $('noteList').querySelectorAll('.movingRow').forEach(b=>b.classList.remove('movingRow'))
+ }
+ $('noteList').ondragend=endDrag;
+ $('noteTree').ondragover=e=>{
+  if(!dragIds.length||!e.dataTransfer.types.includes(dragType))return;
+  clearDragMark();const b=dropRow(e);if(!b?.dataset.dir)return;
+  e.preventDefault();e.dataTransfer.dropEffect='move';b.closest('.folderRow').classList.add('fileOver')
+ };
+ $('noteTree').ondragleave=e=>{if(dragIds.length&&!$('noteTree').contains(e.relatedTarget))clearDragMark()};
+ $('noteTree').ondrop=async e=>{
+  if(!dragIds.length||!e.dataTransfer.types.includes(dragType))return;
+  e.preventDefault();const ids=dragIds,target=dropRow(e)?.dataset.dir;endDrag();
+  if(target)try{await applySelection(ids,target)}catch(err){status(String(err),true)}
+ };
  const active=()=>!$('dataView').hidden;
  const files=fileWorkspace({
   destination:()=>folder||cats[0].id,active,finish,render,refresh,
@@ -81,9 +157,14 @@ function noteWorkspace(){
    const id=c?.id||'',children=cats.filter(k=>k.parent===(id||null)),closed=collapsed.has(id);
    const count=id?used.filter(n=>inside(n.cat,id)).length:used.length;
    const toggle=children.length&&id?`<button class="twisty" data-fold="${id}" aria-label="Раскрыть или свернуть" aria-expanded="${!closed}">${closed?'›':'⌄'}</button>`:id?'<i></i>':'';
-   return `<div class="folderRow ${c&&!c.parent?'rootCat':''} ${id===folder&&!deleted?'active':''}" style="padding-left:${Math.max(0,(tree.find(t=>t.id===id)?.depth||0))*12}px">${toggle}<button data-dir="${id}">${icon(id?1:2)}<b>${esc(titleOf(id))}</b><span>${count}</span></button>${id?'<button title="Изменить категорию" class="catEdit" data-editcat="'+id+'">✎</button>':''}</div>`+(closed?'':children.map(node).join(''));
+   return `<div class="folderRow ${c&&!c.parent?'rootCat':''} ${id===folder&&!deleted?'active':''}">${toggle}<button data-dir="${id}">${icon(id?1:2)}<b>${esc(titleOf(id))}</b><span>${count}</span></button>${id?'<button title="Изменить категорию" class="catEdit" data-editcat="'+id+'">✎</button>':''}</div>`+(closed?'':children.map(node).join(''));
   }
   $('noteTree').innerHTML=node(null);
+  // В WebView ограничены встроенные стили, поэтому задаём отступ через DOM.
+  for(const row of $('noteTree').querySelectorAll('.folderRow')){
+   const id=row.querySelector('[data-dir]').dataset.dir;
+   row.style.paddingLeft=(tree.find(c=>c.id===id)?.depth||0)*12+'px'
+  }
  }
  function showList(keep=false){
   const q=$('query').value.trim().toLowerCase();
@@ -109,9 +190,10 @@ function noteWorkspace(){
   $('noteCount').textContent='Материалы · '+items.length;
   if(picked.size>1)$('noteCount').textContent+=' · Выбрано '+picked.size;
   $('clearPick').hidden=picked.size<2;
+  $('movePick').hidden=$('trashPick').hidden=deleted||picked.size<2;
   files.update(kind,deleted);
   $('kinds').querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('active',b.dataset.kind===kind));
-  $('noteList').innerHTML=items.map(n=>`<button class="item ${picked.has(n.id)?'selected':''}" data-id="${n.id}"><span class="noteIcon ${n.file?'fileIcon':''}">${n.file?files.icon:icon(0)}</span><div><b>${esc(n.title)}</b><div class="sub">${n.custom?esc(n.custom):n.service?'ИТ-сервис':n.file?files.summary(n):'Заметка'} · ${esc(catName(n.cat))}</div></div><time>${stamp(n.modified)}</time></button>`).join('')||
+  $('noteList').innerHTML=items.map(n=>`<button draggable="${!deleted&&!editing}" class="item ${picked.has(n.id)?'selected':''}" data-id="${n.id}"><span class="noteIcon ${n.file?'fileIcon':''}">${n.file?files.icon:icon(0)}</span><div><b>${esc(n.title)}</b><div class="sub">${n.custom?esc(n.custom):n.service?'ИТ-сервис':n.file?files.summary(n):'Заметка'} · ${esc(catName(n.cat))}</div></div><time>${stamp(n.modified)}</time></button>`).join('')||
    `<div class="empty">${q?'Ничего не найдено':deleted?'Здесь нет удалённых заметок':'Нет материалов по выбранному отбору'}</div>`;
   if(q){
    const linked=tasks.filter(t=>!t.trash&&[t.number,t.name,t.description,t.result,t.wait,personName(t.assignee),catName(t.cat)].join(' ').toLowerCase().includes(q));
@@ -214,6 +296,7 @@ function noteWorkspace(){
  async function saveNote(){
   clearTimeout(timer);
   if(writing&&!(await writing))return false;
+  if(changing)return false;
   if(!editing)return true;
   while(pending.size)await Promise.all([...pending]);
   if(writing&&!(await writing))return false;
@@ -342,7 +425,7 @@ function noteWorkspace(){
   if(!await finish())return;
   deleted=false;kind='all';$('query').value='';render();edit(null);showList(true);
  };
- $('editCats').onclick=()=>directory(false);
+ $('editCats').onclick=()=>desk.categories();
  async function switchTo(on){
   if(!ready||!await flush()||!await finish()||!await desk.leave()||!await agenda.leave())return false;
   $('query').value='';
@@ -415,14 +498,31 @@ function noteWorkspace(){
    selectRow(visible[0],false,false);selectRow(visible[1],true,false);showList(true);
    check($('noteList').querySelectorAll('.selected').length===2,'Ctrl');
    selectRow(visible[0],false,false);selectRow(visible.at(-1),false,true);
-   check(picked.size===visible.length,'Shift');picked.clear()
+   check(picked.size===visible.length,'Shift');picked.clear();
+   const file=data.find(n=>n.file&&!n.trash&&n.cat!==cats[0].id);
+   check(file,'test file');
+   selectRow(note.id,false,false);selectRow(file.id,true,false);showList(true);
+   check(!$('trashPick').hidden&&!$('movePick').hidden,'batch controls');
+   const dt=new DataTransfer();
+   $('noteList').ondragstart({target:$('noteList').querySelector('[data-id="'+file.id+'"]'),dataTransfer:dt});
+   await $('noteTree').ondrop({target:$('noteTree').querySelector('[data-dir="'+cats[0].id+'"]'),dataTransfer:dt,preventDefault(){}});
+   check(picked.size===2&&data.find(n=>n.id===file.id).cat===cats[0].id,'group drag');
+   await applySelection([note.id,file.id],file.cat);
+   check(data.find(n=>n.id===note.id).cat===file.cat,'group move');
+   $('trashPick').click();check($('agendaDialog').open,'delete confirmation');
+   $('agendaDialog').querySelector('form').requestSubmit();
+   for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
+   check(!$('agendaDialog').open&&[note.id,file.id].every(id=>data.find(n=>n.id===id)?.trash),'bulk trash');
+   await move(data.find(n=>n.id===note.id),false);
+   await invoke('change_file',{id:file.id,cat:file.cat,name:file.title,trash:false});
+   await refresh();
   }
   await switchTo(false);
   $('query').value='Инструкция';list();check($('matches').querySelector('[data-note]'),'search');
  }
  return {
-  filterKind,materials:()=>data.filter(n=>!n.custom&&!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
+  reload,filterKind,materials:()=>data.filter(n=>!n.custom&&!n.service&&!n.trash&&(!n.file||!n.missing&&/\.(txt|md|log|json|csv)$/i.test(n.title))).map(n=>({id:n.id,title:n.title,kind:n.file?'file':'note',text:plain(n.body),revision:n.revision||0})),
   folder:()=>folder, currentId:()=>current?.id,
   accept(n){update(n);if(active()){folder=n.cat;deleted=false;kind='all';$('query').value='';render()}},
-  switchTo,init,active,finish,render,trash,search,searchLinks,key,open,test,refresh,busy:files.busy};
+  switchTo,init,active,finish,render,trash,search,searchLinks,key,open,test,refresh,busy:()=>changing||files.busy()};
 }

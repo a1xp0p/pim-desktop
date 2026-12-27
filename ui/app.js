@@ -268,7 +268,7 @@ $('matches').onclick=e=>{
  const b=e.target.closest('button');
  if(b?.dataset.jump)return agenda.open(b.dataset.jump,b.dataset.id);
  if(b?.dataset.note)return notes.open(b.dataset.note);
- if(b){if(b.dataset.kind==='person')desk.contact(b.dataset.id);else directory(false,b.dataset.id)}
+ if(b){if(b.dataset.kind==='person')desk.contact(b.dataset.id);else desk.categories(b.dataset.id)}
 };
 function branch(parent){
  return cats.filter(c=>c.parent===parent).map(c=>{

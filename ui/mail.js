@@ -368,7 +368,7 @@ function mailWorkspace(ui){
   });
  }
  // Адаптер переписки работает с единым почтовым хранилищем без второй копии сообщения.
- return {schedule,deliver,download,boxOptions,
+ return {polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
   previousContacts:()=>data.contacts||[],
   async migrated(){if(data.contacts?.length){data.contacts=[];await commit()}},
   correspondence(addresses){

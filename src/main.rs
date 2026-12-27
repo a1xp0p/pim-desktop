@@ -9,6 +9,7 @@ use std::{
 use tauri::{Manager, State};
 use uuid::Uuid;
 mod ai;
+mod data;
 mod files;
 mod mail;
 mod notes;
@@ -623,6 +624,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load,
+            data::change_selection,
+            data::remove_branch,
             transfer::profile_transfer,
             write_task,
             ai::ai_load,

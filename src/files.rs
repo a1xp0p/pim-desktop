@@ -324,9 +324,50 @@ impl Profile {
         let _ = fs::remove_file(log);
         Ok(())
     }
+    // В настройках проверяем всю ветку до первого переноса. Неизвестный файл,
+    // ссылка или посторонняя подпапка требуют отдельного решения пользователя.
+    pub(super) fn check_branch(
+        &self,
+        ids: &std::collections::HashSet<Uuid>,
+    ) -> Result<Vec<PathBuf>> {
+        self.available()?;
+        let root = &self.storage.root;
+        let mut dirs = ids
+            .iter()
+            .map(|id| directory(root, &self.categories, *id))
+            .collect::<Result<Vec<_>>>()?;
+        // Сопоставляем пути один раз, иначе для каждой строки каталога пришлось
+        // бы повторно просматривать весь индекс и проверять папки на диске.
+        let known = self
+            .storage
+            .files
+            .iter()
+            .filter(|e| ids.contains(&e.cat))
+            .map(|e| self.locate(e))
+            .collect::<Result<std::collections::HashSet<_>>>()?;
+        for dir in &dirs {
+            ensure(root, dir)?;
+            for entry in fs::read_dir(dir).map_err(io)? {
+                let path = entry.map_err(io)?.path();
+                if dirs.contains(&path) {
+                    check_dir(&path)?;
+                    continue;
+                }
+                if !known.contains(&path) {
+                    return Err(format!(
+                        "Вне индекса: {}. Проверьте папку в Проводнике или выполните индексацию.",
+                        path.display()
+                    ));
+                }
+                regular(&path)?;
+            }
+        }
+        dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+        Ok(dirs)
+    }
     // Удалённые карточки остаются восстанавливаемыми. Каждый перенос выполняем
     // через журнал: после прерывания можно повторно запросить удаление категории.
-    fn release_category(&mut self, id: Uuid) -> Result<()> {
+    pub(super) fn release_category(&mut self, id: Uuid, branch: bool) -> Result<()> {
         self.available()?;
         let dir = directory(&self.storage.root, &self.categories, id)?;
         ensure(&self.storage.root, &dir)?;
@@ -337,15 +378,17 @@ impl Profile {
             .filter(|e| e.cat == id)
             .cloned()
             .collect();
-        for item in fs::read_dir(&dir).map_err(io)? {
-            let path = item.map_err(io)?.path();
-            let entry = entries.iter().find(|e| dir.join(&e.title) == path).ok_or(
+        if !branch {
+            for item in fs::read_dir(&dir).map_err(io)? {
+                let path = item.map_err(io)?.path();
+                let entry = entries.iter().find(|e| dir.join(&e.title) == path).ok_or(
                 "На диске остались неучтённые файлы или подпапки. Проверьте папку в Проводнике.",
             )?;
-            if !entry.trash {
-                return Err("Категория содержит активные файлы".into());
+                if !entry.trash {
+                    return Err("Категория содержит активные файлы".into());
+                }
+                regular(&path)?;
             }
-            regular(&path)?;
         }
         for e in entries {
             let old = self.locate(&e)?;
@@ -360,10 +403,10 @@ impl Profile {
                 self.destination(Uuid::nil(), &title, Some(e.id))?;
             }
             if old.try_exists().map_err(io)? {
-                if !e.trash {
+                if !branch && !e.trash {
                     return Err("Файл снова появился на диске".into());
                 }
-                self.change_entry(e.id, Uuid::nil(), title, true)?;
+                self.change_entry(e.id, Uuid::nil(), title, e.trash)?;
             } else {
                 // Проводник уже удалил файл. Сохраняем индекс и хеш в корзине,
                 // не создаём фиктивный пустой файл взамен отсутствующего.
@@ -375,7 +418,7 @@ impl Profile {
                     .ok_or("Запись не найдена")?;
                 x.cat = Uuid::nil();
                 x.title = title;
-                x.trash = true;
+                x.trash = !branch || e.trash;
                 save(&self.storage_path(), &next)?;
                 self.storage = next;
             }
@@ -385,7 +428,7 @@ impl Profile {
     pub(super) fn sync_categories(&mut self, next: &[Category], id: Uuid) -> Result<()> {
         self.available()?;
         if !next.iter().any(|c| c.id == id) {
-            self.release_category(id)?
+            self.release_category(id, false)?
         }
         let root = &self.storage.root;
         let persist = || save(&self.path.join("categories.json"), &next);
@@ -613,6 +656,61 @@ impl Profile {
         }
         save(&self.storage_path(), &next)?;
         self.storage = next;
+        Ok(())
+    }
+    // Проверяем весь набор, включая конфликты имён внутри самого выделения.
+    // Обычное перемещение не переименовывает и не заменяет файлы молча.
+    pub(super) fn selected_files(
+        &mut self,
+        ids: &mut std::collections::HashSet<Uuid>,
+        target: Option<Uuid>,
+    ) -> Result<()> {
+        let batch: Vec<_> = self
+            .storage
+            .files
+            .iter()
+            .filter(|e| ids.remove(&e.id))
+            .cloned()
+            .collect();
+        if !ids.is_empty() || batch.iter().any(|e| e.trash) {
+            return Err("Выделение устарело. Обновите список.".into());
+        }
+        if batch.is_empty() {
+            return Ok(());
+        }
+        self.available()?;
+        if let Some(cat) = target {
+            let mut names = std::collections::HashSet::new();
+            for e in &batch {
+                if e.cat == cat {
+                    continue;
+                }
+                if !names.insert(e.title.to_lowercase()) {
+                    return Err(format!(
+                        "Два файла с именем «{}». Сначала переименуйте один из них.",
+                        e.title
+                    ));
+                }
+                regular(&self.locate(e)?).map_err(|err| format!("{} · {err}", e.title))?;
+                self.destination(cat, &e.title, Some(e.id))
+                    .map_err(|err| format!("{} · {err}", e.title))?;
+            }
+            for e in batch {
+                if e.cat != cat {
+                    self.change_entry(e.id, cat, e.title, false)?
+                }
+            }
+        } else {
+            let mut next = self.storage.clone();
+            let selected: std::collections::HashSet<_> = batch.iter().map(|e| e.id).collect();
+            for e in &mut next.files {
+                if selected.contains(&e.id) {
+                    e.trash = true
+                }
+            }
+            save(&self.storage_path(), &next)?;
+            self.storage = next;
+        }
         Ok(())
     }
     fn change_entry(&mut self, id: Uuid, cat: Uuid, name: String, trash: bool) -> Result<()> {
