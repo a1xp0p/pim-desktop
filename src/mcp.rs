@@ -4,6 +4,60 @@ use mcp_1c_rust::diagnostics::{Filter, Journal};
 use mcp_1c_rust::{Connection, Dump, Server};
 use serde_json::{Value, json};
 
+// Модель не получает доступ к списку запуска, установщику и реквизитам администратора.
+#[tauri::command]
+pub fn mcp_installed() -> Result<Value> {
+    #[cfg(windows)]
+    return Ok(mcp_1c_rust::launcher::list());
+    #[cfg(not(windows))]
+    Err("Доступно в Windows".into())
+}
+#[tauri::command]
+pub async fn mcp_install(request: Value) -> Result<Value> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move || mcp_1c_rust::launcher::install(&request))
+        .await
+        .map_err(|_| "Ошибка запуска установщика")?;
+    #[cfg(not(windows))]
+    {
+        let _ = request;
+        Err("Доступно в Windows".into())
+    }
+}
+#[tauri::command]
+pub fn mcp_editor() -> Result<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new(std::env::current_exe().map_err(|_| "Нет пути PIM")?)
+            .args(["--mcp-1c", "-gui"])
+            .spawn()
+            .map_err(|_| "Не удалось открыть редактор")?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Доступно в Windows".into())
+}
+// Проверяем весь список до единственной записи. Старые пароли и выбор инструментов сохраняются.
+#[tauri::command]
+pub fn mcp_import(store: State<Store>, revision: Uuid, rows: Vec<Settings>) -> Result<()> {
+    using(store, |p| {
+        let mut config = Config::load(p)?;
+        config.old(revision, Uuid::nil())?;
+        for row in rows {
+            let item = Settings {
+                id: Uuid::new_v4(),
+                name: row.name.trim().into(),
+                url: row.url,
+                dump: row.dump,
+                ..Settings::default()
+            };
+            item.server(String::new())?;
+            config.put(Uuid::nil(), item, config.allowed.clone())?;
+        }
+        config.write(p)
+    })
+}
+
 // Сеанс EPF существует только до отключения обработки или завершения PIM.
 static EPF: Mutex<Option<mcp_1c_rust::epf::Bridge>> = Mutex::new(None);
 #[tauri::command]

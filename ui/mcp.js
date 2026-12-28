@@ -34,6 +34,14 @@ async function mcpSettings(body,right,reload){
  if(!form.isConnected)return;
  const {bases,allowed,active,revision}=data.settings;
  mcpDiagnostics(form,data.diagnostics);
+ const tools=document.createElement('div');
+ tools.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px';
+ tools.innerHTML='<button class="outline" type="button">Базы 1С на компьютере</button><button class="outline" type="button" title="Отдельные настройки сервера для других клиентов ИИ">Редактор mcp.json ↗</button>';
+ form.before(tools);
+ tools.firstChild.onclick=()=>pickOneC(()=>invoke('mcp_installed'),request=>invoke('mcp_install',{request}),async rows=>{
+  await invoke('mcp_import',{revision,rows});reload();status('Добавлено подключений 1С — '+rows.length)
+ });
+ tools.lastChild.onclick=()=>invoke('mcp_editor').catch(e=>status(String(e)));
  right.insertAdjacentHTML('beforeend','<details><summary>mcp-1c-rust · MIT</summary><p style="white-space:pre-wrap">'+esc(data.license)+'</p></details>');
  form.innerHTML=`<label>Подключение<select id="mcpBase">${mcpOptions(bases)}<option value="">＋ Новое подключение</option></select></label>
  <label>Название<input name="label" maxlength="100" required placeholder="Например, Учебная база"></label>

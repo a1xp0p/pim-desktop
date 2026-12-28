@@ -654,6 +654,14 @@ fn open_web_link(address: String) -> Result<()> {
     Err("Не удалось открыть браузер".into())
 }
 fn main() {
+    // Отдельный процесс для редактора и stdio внешних клиентов, без загрузки профиля.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--mcp-1c") {
+        if let Err(e) = mcp_1c_rust::cli::run(2) {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        return;
+    }
     #[cfg(all(windows, target_arch = "x86_64"))]
     if std::env::args_os()
         .nth(1)
@@ -704,6 +712,10 @@ fn main() {
             data::remove_branch,
             transfer::profile_transfer,
             write_task,
+            mcp::mcp_installed,
+            mcp::mcp_install,
+            mcp::mcp_editor,
+            mcp::mcp_import,
             mcp::mcp_settings,
             mcp::mcp_log,
             mcp::mcp_epf,

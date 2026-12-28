@@ -343,6 +343,13 @@ function desktopWorkspace(){
   for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
   if($('agendaDialog').open||cats.some(c=>c.id===parent||c.parent===parent))throw Error('branch deletion '+$('agendaError')?.textContent);
   settings('calendar');if(!$('timing'))throw Error('settings');
+  // В изолированном тестовом профиле удаляем только демонстрационную запись прерванной проверки.
+  async function clearDemo(){
+   const state=(await invoke('mcp_settings')).settings;
+   const item=state.bases.find(b=>b.name==='Демо'&&b.url==='https://example.org/demo/hs/mcp-1c');
+   if(item)await invoke('mcp_remove',{choice:{revision:state.revision,id:item.id}})
+  }
+  await clearDemo();
   settings('mcp');for(let i=0;i<100&&!$('mcpTest');i++)await new Promise(ok=>setTimeout(ok,20));
   if(!$('mcpTest'))throw Error('MCP settings');
   $('mcpMode').value='http';$('mcpMode').onchange();
@@ -395,6 +402,15 @@ function desktopWorkspace(){
   const removed=$('mcpForm');$('mcpDelete').click();$('mcpRemove').click();
   for(let i=0;i<100&&(removed.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
   if(removed.isConnected||$('mcpMode')?.value!=='reference')throw Error('MCP remove');
+  // Проверка выбора и записи из тестового списка без обращения к установленным базам.
+  const snapshot=(await invoke('mcp_settings')).settings;
+  const demo={kind:'web',name:'Демо',target:'https://example.org/demo',url:'https://example.org/demo/hs/mcp-1c'};
+  await pickOneC(()=>({entries:[demo],platforms:['demo']}),()=>{throw Error('install')},rows=>invoke('mcp_import',{revision:snapshot.revision,rows}));
+  const picker=$('oneCPicker');picker.querySelector('article input').click();
+  if(!picker.querySelector('[data-install]').disabled)throw Error('MCP web install');
+  await picker.querySelector('.primary').onclick();
+  if(!(await invoke('mcp_settings')).settings.bases.some(b=>b.url===demo.url))throw Error('MCP import '+picker.querySelector('output').textContent);
+  await clearDemo();
   settings('updates');if(!$('checkUpdate')||!$('applyUpdate').hidden)throw Error('update controls');
   settings('ai');for(let i=0;i<50&&!$('providerTabs');i++)await new Promise(ok=>setTimeout(ok,20));
   if(!$('providerTabs')||!body.contains($('aiModal')))throw Error('AI settings tree');
