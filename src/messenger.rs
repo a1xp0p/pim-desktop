@@ -2,7 +2,67 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 use uuid::Uuid;
 
-// Сеанс привязан к адресу. WebView не получает ключ, пароль после входа не сохраняем.
+// Пароль и адрес храним одной записью. Изменение настроек профиля или
+// подмена адреса в WebView не должны перенаправить сохранённый пароль.
+#[derive(serde::Serialize, serde::Deserialize, PartialEq)]
+struct Login {
+    address: String,
+    user: String,
+    password: String,
+}
+
+#[cfg(windows)]
+fn vault(profile: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("PIM Messenger", profile)
+        .map_err(|_| "Недоступен диспетчер учётных данных Windows".into())
+}
+fn read_login(profile: &str) -> Result<Option<Login>, String> {
+    #[cfg(windows)]
+    match vault(profile)?.get_password() {
+        Ok(secret) => serde_json::from_str(&secret)
+            .map(Some)
+            .map_err(|_| "Повреждена запись входа PIM".into()),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err("Не удалось прочитать данные входа PIM".into()),
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = profile;
+        Ok(None)
+    }
+}
+fn write_login(profile: &str, login: Option<&Login>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let entry = vault(profile)?;
+        if let Some(login) = login {
+            entry
+                .set_password(&serde_json::to_string(login).map_err(|_| "Ошибка данных входа")?)
+                .map_err(|_| "Не удалось сохранить данные входа в Windows".into())
+        } else {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(_) => Err("Не удалось удалить данные входа в Windows".into()),
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = profile;
+        if login.is_some() {
+            Err("Для запоминания требуется Windows".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+// Номер попытки не позволяет завершившемуся после выхода входу вернуть сеанс.
+#[derive(Default)]
+struct Current {
+    generation: u64,
+    session: Option<Session>,
+}
 #[derive(Clone)]
 struct Session {
     url: reqwest::Url,
@@ -10,7 +70,7 @@ struct Session {
     client: reqwest::Client,
 }
 #[derive(Default)]
-pub struct Messenger(Mutex<Option<Session>>);
+pub struct Messenger(Mutex<Current>);
 
 async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Result<Value, String> {
     let mut response = client
@@ -21,7 +81,7 @@ async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Resul
         .map_err(|_| "Нет связи с сервером PIM")?;
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
-            401 => "Проверьте логин и пароль или войдите заново",
+            401 => "AUTH",
             400 | 413 | 422 => "Проверьте адресата и размер сообщения",
             _ => "Сервер PIM не принял запрос",
         }
@@ -41,12 +101,43 @@ async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Resul
 #[tauri::command]
 pub async fn messenger(
     state: tauri::State<'_, Messenger>,
+    store: tauri::State<'_, super::Store>,
     mut request: Value,
 ) -> Result<Value, String> {
     let session = || state.0.lock().map_err(|_| "Ошибка сеанса");
     let op = request["op"].as_str().ok_or("Нет команды")?;
-    if op == "login" {
-        let mut url = reqwest::Url::parse(request["address"].as_str().unwrap_or_default())
+    let profile = super::using(store, |p| {
+        Ok(p.path
+            .file_name()
+            .ok_or("Нет имени профиля")?
+            .to_string_lossy()
+            .into_owned())
+    })?;
+    if op == "saved" {
+        return Ok(read_login(&profile)?
+            .map(|x| json!({"address":x.address,"user":x.user}))
+            .unwrap_or(Value::Null));
+    }
+    if op == "forget" {
+        write_login(&profile, None)?;
+        return Ok(Value::Null);
+    }
+    if op == "login" || op == "resume" {
+        let attempt = {
+            let mut current = session()?;
+            current.generation += 1;
+            current.generation
+        };
+        let login: Login = if op == "resume" {
+            let saved = read_login(&profile)?.ok_or("Данные входа удалены")?;
+            if saved.address != request["address"] || saved.user != request["user"] {
+                return Err("Данные входа изменены".into());
+            }
+            saved
+        } else {
+            serde_json::from_value(request.clone()).map_err(|_| "Проверьте данные входа")?
+        };
+        let mut url = reqwest::Url::parse(&login.address)
             .map_err(|_| "Укажите адрес с http:// или https://")?;
         if !matches!(url.scheme(), "http" | "https")
             || !url.username().is_empty()
@@ -67,21 +158,39 @@ pub async fn messenger(
         let reply = post(
             &client,
             url.clone(),
-            json!({"op":"login","user":request["user"],"password":request["password"]}),
+            json!({"op":"login","user":login.user,"password":login.password}),
         )
         .await?;
         let token =
             serde_json::from_value(reply["token"].clone()).map_err(|_| "Неизвестный сервер PIM")?;
-        *session()? = Some(Session { client, url, token });
+        let mut current = session()?;
+        if current.generation != attempt {
+            return Err("Вход отменён".into());
+        }
+        // Не записываем неподтверждённый пароль при ошибке сервера.
+        if op == "login" && request["remember"] == true {
+            write_login(&profile, Some(&login))?
+        }
+        current.session = Some(Session { client, url, token });
         return Ok(Value::Null);
     }
     // Выход сразу отключает локальный доступ, в том числе при недоступном сервере.
     let s = if op == "logout" {
-        session()?.take()
+        let mut current = session()?;
+        current.generation += 1;
+        current.session.take()
     } else {
-        session()?.clone()
+        session()?.session.clone()
+    };
+    if op == "logout" {
+        if let Some(s) = s {
+            tauri::async_runtime::spawn(async move {
+                let _ = post(&s.client, s.url, json!({"op":"logout","token":s.token})).await;
+            });
+        }
+        return Ok(Value::Null);
     }
-    .ok_or("Войдите на сервер PIM")?;
+    let s = s.ok_or("AUTH")?;
     request["token"] = json!(s.token);
     post(&s.client, s.url, request).await
 }

@@ -17,6 +17,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
+mod panel;
 
 #[derive(Serialize, Deserialize)]
 struct Account {
@@ -55,6 +56,7 @@ struct Server {
     file: PathBuf,
     data: Data,
     sessions: Map<Uuid, (String, u64)>,
+    monitor: panel::Monitor,
     _lock: File,
 }
 fn now() -> u64 {
@@ -119,6 +121,7 @@ impl Server {
             file,
             data,
             sessions: Map::new(),
+            monitor: panel::Monitor::default(),
             _lock: lock,
         })
     }
@@ -138,7 +141,8 @@ impl Server {
                 .all(|c| c.is_alphanumeric() || "_.-".contains(c))
             || password.trim().is_empty()
         {
-            return Err(io::Error::other(
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
                 "Логин до 64 байт из букв, цифр и _.-, пароль непустой",
             ));
         }
@@ -325,7 +329,7 @@ async fn api(State(s): State<Shared>, Json(e): Json<Envelope>) -> Result<Json<Va
     tokio::task::spawn_blocking(move || {
         s.lock()
             .map_err(|_| DISK)?
-            .handle(e.token, e.request)
+            .tracked(e.token, e.request)
             .map(Json)
     })
     .await
@@ -333,10 +337,18 @@ async fn api(State(s): State<Shared>, Json(e): Json<Envelope>) -> Result<Json<Va
 }
 #[tokio::main]
 async fn main() -> io::Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    // Двойной щелчок не открывает сетевой доступ к переписке без выбора адреса.
+    if args.is_empty() {
+        args = vec![
+            "gui".into(),
+            "127.0.0.1:8940".into(),
+            "pim-server-data".into(),
+        ];
+    }
     let [cmd, arg, dir] = args.as_slice() else {
         return Err(io::Error::other(
-            "pim-server user LOGIN DIR | serve IP:PORT DIR",
+            "pim-server user LOGIN DIR | serve IP:PORT DIR | gui IP:PORT DIR",
         ));
     };
     let mut s = Server::open(dir.into())?;
@@ -351,23 +363,28 @@ async fn main() -> io::Result<()> {
             }
             s.account(arg.clone(), password)
         }
-        "serve" => {
+        "serve" | "gui" => {
             let listener = tokio::net::TcpListener::bind(arg).await?;
             println!(
                 "PIM {} · http://{}",
                 env!("CARGO_PKG_VERSION"),
                 listener.local_addr()?
             );
+            let address = listener.local_addr()?.to_string();
+            let shared = Arc::new(Mutex::new(s));
+            if cmd == "gui" {
+                panel::start(shared.clone(), address).await?;
+            }
             axum::serve(
                 listener,
                 Router::new()
                     .route("/v1", post(api))
                     .layer(DefaultBodyLimit::max(256 * 1024))
-                    .with_state(Arc::new(Mutex::new(s))),
+                    .with_state(shared),
             )
             .await
         }
-        _ => Err(io::Error::other("Ожидается user или serve")),
+        _ => Err(io::Error::other("Ожидается user, serve или gui")),
     }
 }
 

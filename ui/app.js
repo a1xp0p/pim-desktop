@@ -384,9 +384,9 @@ async function start(){
   ready=true;
   document.querySelector('main').inert=false;
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
-  if(!profile.self_test){updates.check(true);desk.transport.start()}
+  if(!profile.self_test){desk.autoConnect();updates.check(true);desk.transport.start()}
   if(profile.self_test){
-   try {await smoke();await notes.test();await lookup.test();await agenda.test();await assistant.test();await desk.test();await services.test();await records.test();if(profile.test_port)await testInternal(profile.test_port);await invoke('finish_test',{message:'OK'})}
+   try {await smoke();await notes.test();await lookup.test();await agenda.test();await assistant.test();await desk.test();await services.test();await records.test();if(profile.test_port)await testInternal(profile.test_port,profile.test_phase);await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }

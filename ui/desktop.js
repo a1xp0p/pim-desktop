@@ -482,7 +482,7 @@ function desktopWorkspace(){
     if(el){el.scrollIntoView({block:'center'});el.style.outline='2px solid #cb8731'}
    }
   },
-  transport,categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly||transport.busy(),
+  autoConnect:chats.auto,transport,categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly||transport.busy(),
  async init(){
   Object.assign(prefs,await invoke('agenda_load',{area:'preferences'}));
   talk=await invoke('agenda_load',{area:'talk'})||talk;

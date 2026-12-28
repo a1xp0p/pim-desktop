@@ -6,56 +6,97 @@ function internalMessenger(left,body,right,run,local){
  const api=request=>invoke('messenger',{request});
  const visible=()=>!$('hubView').hidden&&!!$('internalList');
  const channel=(s,m)=>m.to===s.user?m.from:m.to;
+ const authMessage='Проверьте логин и пароль. Для повторного входа удалите сохранённые данные.';
+ const account=(address,user,remember)=>({address,user,remember,rows:[],cursor:0,rooms:new Map(),read:{},drafts:new Map(),to:'',task:null});
+ function updateState(s){
+  const label=s.blocked?s.error:s.error?'Локальный режим · '+s.error+'. Повтор через 15 с':s.resume?'Подключение…':'На связи · '+s.user;
+  if($('internalState'))$('internalState').textContent=label;
+  if($('serverState'))$('serverState').textContent=label;
+  if($('toChats'))$('toChats').disabled=!s.online;
+  if($('retryServer'))$('retryServer').hidden=!s.error||s.busy;
+  document.body.classList.toggle('hasServer',!!s.online);
+  $('talkNav').title=label;
+  if(!s.online)$('talkNav').textContent='Коммуникации · офлайн'
+ }
+ // Восстановление не задерживает открытие локального профиля. Пароль остаётся в Rust.
+ async function auto(){
+  try{
+   const saved=await api({op:'saved'});
+   if(!saved||session||connecting)return;
+   const s=session=account(saved.address,saved.user,true);
+   s.resume=true;if($('pimLogin'))settings();updateState(s);sync(s)
+  }catch(err){status(String(err),true)}
+ }
  function settings(){
   const s=session;
-  right.innerHTML='<h2>Сервер PIM</h2><p>Используйте доверенную сеть или WireGuard. По HTTP пароль и сообщения передаются открыто.</p><p>Пароль не сохраняется. После перезапуска клиента или сервера и через сутки войдите снова. Переписка хранится на сервере.</p>';
+  right.innerHTML='<h2>Сервер PIM</h2><p>Используйте доверенную сеть или WireGuard. По HTTP пароль и сообщения передаются открыто.</p><p>Автовход хранит адрес, логин и пароль в диспетчере учётных данных Windows для этого профиля. Экспорт профиля их не содержит.</p><p>Если связи нет, PIM работает локально и повторяет попытку через 15 секунд.</p>';
   if(s){
-   body.innerHTML='<h2>'+esc(s.user)+'</h2><p>'+esc(s.address)+'</p><div class="buttons"><button class="primary" id="toChats">К диалогам</button><button id="signOut">Выйти</button></div>';
+   body.innerHTML='<h2>'+esc(s.user)+'</h2><p>'+esc(s.address)+'</p><p id="serverState" role="status"></p><p>'+(s.remember?'Автовход включён':'Вход до конца сеанса')+'</p><div class="buttons"><button class="primary" id="toChats">К диалогам</button><button id="retryServer">Повторить сейчас</button><button id="signOut">'+(s.remember?'Выйти и забыть данные':'Выйти')+'</button></div>';
+   updateState(s);
    $('toChats').onclick=run(()=>desk.internal());
-   $('signOut').onclick=()=>{
-    session=null;document.body.classList.remove('hasServer');clearTimeout(s.timer);$('talkNav').textContent='Коммуникации';
-    api({op:'logout'}).catch(()=>status('Локальный выход выполнен. Сервер не подтвердил завершение сеанса.',true));
-    settings()
-   };return
+   $('retryServer').onclick=()=>{s.blocked=false;sync(s)};
+   $('signOut').onclick=run(async()=>{
+    if(s.leaving)return;
+    s.leaving=true;
+    try{if(s.remember)await api({op:'forget'})}
+    catch(err){s.leaving=false;throw err}
+    clearTimeout(s.timer);session=null;document.body.classList.remove('hasServer');
+    $('talkNav').textContent='Коммуникации';$('talkNav').title='';
+    await api({op:'logout'});if($('signOut'))settings()
+   });return
   }
-  body.innerHTML='<form class="internalForm"><label>Адрес сервера<input required name="address" placeholder="http://192.168.1.10:8940"></label><label>Логин<input required name="user" autocomplete="off"></label><label>Пароль<input required name="password" type="password" autocomplete="off"></label><button class="primary">Войти</button><p role="alert"></p></form>';
+  body.innerHTML='<form class="internalForm" id="pimLogin"><label>Адрес сервера<input required name="address" placeholder="http://192.168.1.10:8940"></label><label>Логин<input required name="user" autocomplete="off"></label><label>Пароль<input required name="password" type="password" autocomplete="off"></label><label class="personCheck"><input type="checkbox" name="remember">Запомнить и подключаться автоматически</label><button class="primary">Войти</button><p role="alert"></p></form>';
   const form=body.firstChild;
   form.onsubmit=e=>{
-   e.preventDefault();if(form.inert||connecting)return;
-   const address=form.elements.address.value.trim(),user=form.elements.user.value.trim();
+   e.preventDefault();if(form.inert||connecting||session)return;
+   const address=form.elements.address.value.trim(),user=form.elements.user.value.trim(),remember=form.elements.remember.checked;
    connecting=form.inert=true;
-   api({op:'login',address,user,password:form.elements.password.value}).then(()=>{
-    const s=session={address,user,rows:[],cursor:0,rooms:new Map(),read:{},drafts:new Map(),to:'',task:null};
-    document.body.classList.add('hasServer');sync(s);if(form.isConnected||$('hubBody').querySelector('[name=password]')?.closest('.internalForm'))settings();
+   api({op:'login',address,user,password:form.elements.password.value,remember}).then(()=>{
+    const s=session=account(address,user,remember);s.online=true;
+    updateState(s);sync(s);if($('pimLogin'))settings();
     status('Выполнен вход на сервер PIM')
-   }).catch(err=>form.querySelector('p').textContent=String(err)).finally(()=>{connecting=form.inert=false;form.elements.password.value=''})
+   }).catch(err=>form.querySelector('p').textContent=String(err)==='AUTH'?'Проверьте логин и пароль':String(err)).finally(()=>{connecting=form.inert=false;form.elements.password.value=''})
   }
  }
  // Один запрос синхронизации за раз. Запоздалый ответ старого сеанса игнорируем.
  async function sync(s){
   if(session!==s)return;
   if(s.busy){s.again=true;return}
-  clearTimeout(s.timer);s.busy=true;
+  clearTimeout(s.timer);s.busy=true;updateState(s);
   try{
+   if(s.resume){
+    await api({op:'resume',address:s.address,user:s.user});
+    if(session!==s)return;
+    s.resume=false
+   }
    const r=await api({op:'sync',after:s.cursor});
    if(session!==s)return;
    const rooms=new Map();
    for(const [id,g] of Object.entries(r.groups))rooms.set('@'+id,g);
    for(const u of r.users)if(u!==s.user)rooms.set(u,{name:u,members:[s.user,u]});
-   s.rows.push(...r.messages);s.rooms=rooms;s.cursor=r.cursor;s.read=r.read;s.again||=r.more;s.error='';
+   s.rows.push(...r.messages);s.rooms=rooms;s.cursor=r.cursor;s.read=r.read;s.again||=r.more;s.error='';s.online=true;
    if(visible()){
     if(s.newGroup&&rooms.has(s.newGroup)){s.to=s.newGroup;s.newGroup=null;conversation(s)}
     else if(!s.to&&rooms.size&&!s.task){s.to=rooms.keys().next().value;conversation(s)}
     else if(r.messages.some(m=>channel(s,m)===s.to))history(s);
    }
    roster(s)
-  }catch(err){s.error=String(err)}
+  }catch(err){
+   s.online=false;s.again=false;
+   // После перезапуска сервера старый ключ недействителен. Один раз
+   // обновляем его, а при отказе пароля прекращаем автоматические входы.
+   if(String(err)==='AUTH'){
+    if(s.remember&&!s.resume){s.resume=true;s.again=true;s.error=''}
+    else{s.blocked=true;s.error=s.remember?authMessage:'Сеанс завершён. Выйдите и войдите снова.'}
+   }else s.error=String(err)
+  }
   finally{
    s.busy=false;
    if(session===s){
     if(visible()&&!s.error)$('messages')?.onscroll?.();
-    if(visible())$('internalState').textContent=s.error||'На связи · '+s.user;
-    s.timer=setTimeout(()=>sync(s),s.again?0:3000);s.again=false
+    updateState(s);
+    if(!s.blocked)s.timer=setTimeout(()=>sync(s),s.again?0:s.error?15000:3000);
+    s.again=false
    }
   }
  }
@@ -148,31 +189,53 @@ function internalMessenger(left,body,right,run,local){
   const m=s.rows.findLast(m=>m.task?.id===id);
   return m?channel(s,m):''
  }
- return {settings,show,active:()=>!!session,visible}
+ return {settings,show,auto,active:()=>!!session?.online,visible}
 }
 
 // Интеграционная проверка в отдельном профиле с двумя учебными пользователями.
-async function testInternal(port){
+async function testInternal(port,phase){
  const wait=async(fn,label)=>{
-  for(let i=0;i<150;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,80))}
+  for(let i=0;i<450;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,80))}
   throw Error(label+' '+$('notice').textContent+' '+(document.querySelector('.internalForm [role=alert]')?.textContent||''))
  };
  async function login(user){
   await desk.open('settings');document.querySelector('[data-page=internal]').click();
   const form=document.querySelector('.internalForm');
   form.elements.address.value='http://127.0.0.1:'+port;
-  form.elements.user.value=user;form.elements.password.value='test';form.requestSubmit();
+  form.elements.user.value=user;form.elements.password.value='test';form.elements.remember.checked=phase==='save';form.requestSubmit();
   await wait(()=>$('toChats'),'login');await desk.internal();await wait(()=>document.querySelector('[data-room]'),'roster')
  }
  async function logout(){
-  await desk.open('settings');document.querySelector('[data-page=internal]').click();$('signOut').click()
+  await desk.open('settings');document.querySelector('[data-page=internal]').click();$('signOut').click();await wait(()=>$('pimLogin'),'logout')
  }
  const send=async text=>{
   const field=document.querySelector('.internalForm textarea');
   field.value=text;field.dispatchEvent(new Event('input'));field.form.requestSubmit();
   await wait(()=>$('messages').textContent.includes(text),'send')
  };
+ // Повторный запуск проходит без ввода пароля при выключенном сервере.
+ if(phase==='resume'){
+  await desk.autoConnect();
+  await desk.open('settings');document.querySelector('[data-page=internal]').click();
+  await wait(()=>$('serverState')?.textContent.includes('Локальный режим'),'offline');
+  await wait(()=>$('toChats')&&!$('toChats').disabled,'reconnect');
+  await desk.internal();await wait(()=>$('internalList')?.textContent.includes('two'),'users');
+  // Сервер сбросит ключи после контрольного сообщения. Клиент должен
+  // заново войти и получить следующий ответ без повторов старой истории.
+  document.querySelector('[data-room="two"]').click();
+  await send('ready');
+  await wait(()=>$('messages')?.textContent.includes('restarted'),'server restart');
+  if($('messages').querySelectorAll('article').length!==3)throw Error('duplicate');
+  await logout();
+  if(await invoke('messenger',{request:{op:'saved'}}))throw Error('forget');
+  return
+ }
  await login('one');
+ if(phase==='save'){
+  const saved=await invoke('messenger',{request:{op:'saved'}});
+  if(saved?.user!=='one'||saved.password!==undefined)throw Error('credentials');
+  return
+ }
  await send('direct <hello>');
  $('addGroup').click();
  const form=document.querySelector('dialog[open] .internalForm');

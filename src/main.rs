@@ -559,6 +559,7 @@ fn load(store: State<Store>) -> Result<serde_json::Value> {
                 .parse::<u16>()
         {
             data["test_port"] = port.into();
+            data["test_phase"] = std::env::var("PIM_TEST_PHASE").unwrap_or_default().into();
         }
         Ok(data)
     })
