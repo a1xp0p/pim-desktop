@@ -167,7 +167,7 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 .moveChoice:hover:not(:has(:disabled)){background:#f5ecdb}
 #agendaDialog button:disabled{opacity:.5;cursor:default}
 #mcpForm{max-width:680px;margin:0 auto;padding:10px}#mcpForm label{margin-bottom:10px}#mcpForm .aiCheck{padding:5px 0;border-bottom:1px solid var(--line)}#mcpForm small,#aiMcpInfo{color:var(--muted);overflow-wrap:anywhere}#mcpForm [hidden]{display:none}
-#mcpForm .mcpLimits{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}#mcpForm .mcpLimits input,#aiMcpBase{width:100%;min-width:0}#mcpForm [role=status]{overflow-wrap:anywhere}#mcpDelete{margin-right:auto}#aiMcpBase{margin-bottom:8px}
+#mcpForm .mcpLimits{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}#mcpForm .mcpLimits input,#aiMcpBase{width:100%;min-width:0}#mcpForm [role=status]{overflow-wrap:anywhere}#mcpDelete{margin-right:auto}#aiMcpBase,#aiMcp{width:100%;min-width:0;margin-bottom:8px}#aiMcpNotice:not([hidden]){display:block;font-weight:600;margin-bottom:6px}
 
 /* Диагностика отделена от редактирования подключения. */
 #mcpDebugBar{max-width:660px;margin:0 auto 12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}

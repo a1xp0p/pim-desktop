@@ -698,7 +698,13 @@ fn main() {
             let testing = std::env::args_os().any(|arg| arg == "--self-test");
             let base = app.path().app_local_data_dir()?;
             let path = if testing {
-                Ok(base.join("self-test"))
+                // Два прохода с одним UUID проверяют перезапуск на одних данных.
+                // Не принимаем путь извне, чтобы тест не затронул рабочий профиль.
+                let mut dir = base.join("self-test");
+                if let Some(run) = std::env::var_os("PIM_TEST_RUN") {
+                    dir.push(Uuid::parse_str(&run.to_string_lossy())?.to_string());
+                }
+                Ok(dir)
             } else {
                 transfer::active(&base)
             };
@@ -706,6 +712,10 @@ fn main() {
                 p.self_test = testing;
                 p
             });
+            // Скрытое окно не сможет показать ошибку открытия тестового профиля.
+            if testing && profile.is_err() {
+                return Err("Не удалось открыть профиль самопроверки".into());
+            }
             app.manage(Mutex::new(profile));
             app.manage(ai::Session::default());
             app.manage(messenger::Messenger::default());

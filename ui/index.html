@@ -79,7 +79,7 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
    <input type="search" id="aiSearch" placeholder="Найти по названию или тексту"><div id="aiList"></div>
    <label id="aiMode"><input type="checkbox" id="aiDirect" checked> Передавать текст сразу</label>
    <small id="aiHint"></small>
-   <button id="aiMcpSettings" class="outline">MCP · Подключить 1С</button><div id="aiMcpBox" hidden><label>Подключение 1С<select id="aiMcpBase"></select></label><label class="aiCheck"><input id="aiMcp" type="checkbox">Передать модели данные 1С на один запрос</label><small id="aiMcpInfo"></small></div>
+   <button id="aiMcpSettings" class="outline">MCP · Подключить 1С</button><div id="aiMcpBox" hidden><label>Подключение 1С<select id="aiMcpBase"></select></label><label>Доступ модели к 1С<select id="aiMcp"><option value="">Выключен</option><option value="once">На один запрос</option><option value="chat">До закрытия чата</option></select></label><small id="aiMcpNotice" hidden>Модель может запрашивать данные 1С при каждом сообщении. Результаты получит поставщик ИИ.</small><small id="aiMcpInfo"></small></div>
    <label>Категория новых задач и заметок<select id="aiCategory"></select></label>
    <button id="aiCatalog" class="outline">Инструменты ИИ</button><button id="aiPreview">Предпросмотр запроса</button>
   </aside>

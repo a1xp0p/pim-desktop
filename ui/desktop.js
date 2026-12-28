@@ -359,7 +359,8 @@ function desktopWorkspace(){
   }
   await clearDemo();
   settings('mcp');for(let i=0;i<100&&!$('mcpTest');i++)await new Promise(ok=>setTimeout(ok,20));
-  if(!$('mcpTest'))throw Error('MCP settings');
+  // Кнопка появляется до окончания настройки формы. Не запускаем отправку без обработчиков.
+  if(!$('mcpTest')?.onclick||!$('mcpForm')?.onsubmit)throw Error('MCP: форма подключения не инициализирована');
   $('mcpMode').value='http';$('mcpMode').onchange();
   if(!body.querySelector('[value="execute_query"]'))throw Error('MCP HTTP');
   $('mcpMode').value='both';$('mcpMode').onchange();
@@ -395,6 +396,7 @@ function desktopWorkspace(){
   // Вторая база проверяет выбор в чате без отправки данных и сетевого подключения.
   $('mcpBase').value='';$('mcpBase').onchange();
   const second=$('mcpForm');
+  if(!second.onsubmit)throw Error('MCP: нет обработчика сохранения второй базы');
   second.elements.label.value='Учебный HTTP';second.elements.endpoint.value='https://example.org/hs/mcp-1c';second.elements.endpoint.oninput();
   if(!$('mcpHttpWarning').hidden)throw Error('MCP HTTPS warning');
   second.elements.endpoint.value='http://server-1c:8081/hs/mcp-1c';second.elements.endpoint.oninput();
@@ -405,8 +407,15 @@ function desktopWorkspace(){
   await mcpContext();
   const selector=$('aiMcpBase');
   if(selector.options.length!==2||selector.selectedIndex!==1)throw Error('MCP bases');
-  $('aiMcp').checked=true;selector.selectedIndex=0;selector.onchange();
-  if($('aiMcp').checked||$('aiMcp').disabled)throw Error('MCP consent');
+  const access=$('aiMcp');
+  access.value='chat';access.onchange();selector.selectedIndex=0;selector.onchange();
+  if(access.value||access.disabled||!$('aiMcpNotice').hidden||mcpSelection())throw Error('MCP consent');
+  access.value='once';
+  if(!mcpSelection()||!mcpSelection(true)||mcpSelection(true))throw Error('MCP once');
+  access.value='chat';access.onchange();
+  if($('aiMcpNotice').hidden||mcpSelection(true)?.id!==selector.value||mcpSelection(true)?.id!==selector.value)throw Error('MCP chat');
+  resetMcpAccess();
+  if(mcpSelection(true))throw Error('MCP reset');
   const removed=$('mcpForm');$('mcpDelete').click();$('mcpRemove').click();
   for(let i=0;i<100&&(removed.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
   if(removed.isConnected||$('mcpMode')?.value!=='reference')throw Error('MCP remove');
@@ -435,14 +444,17 @@ function desktopWorkspace(){
   $('agendaDialog').close();
   await open('talk');
   const p=people.at(-1);await contact(p.id);
-  const form=$('agendaDialog').querySelector('form');form.elements.telegram.value='demo';form.elements.preferred.value='telegram';form.requestSubmit();
+  // В старом тестовом профиле несколько контактов могут иметь адрес demo.
+  // Для проверки дедупликации получатель должен определяться однозначно.
+  const peer='demo_'+p.id.replaceAll('-','').slice(0,24);
+  const form=$('agendaDialog').querySelector('form');form.elements.telegram.value=peer;form.elements.preferred.value='telegram';form.requestSubmit();
   for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
   if($('route').value!=='telegram'||who!==p.id)throw Error('route');
   $('talkText').value='Проверка очереди';$('talkText').dispatchEvent(new Event('input'));
   await $('sendTalk').onclick();
   if(!talk.messages.at(-1)?.queued||!$('messages').innerText.includes('Проверка очереди'))throw Error('local delivery');
   // Повторная выдача той же записи API не должна создавать вторую копию в профиле.
-  const incoming={remote:crypto.randomUUID(),peer:'demo',at:1,body:'Тест входящего',incoming:true};
+  const incoming={remote:crypto.randomUUID(),peer,at:1,body:'Тест входящего',incoming:true};
   for(let i=0;i<2;i++)await transport.merge({id:'telegram',method:'bot'},'fixture',{rows:[incoming],offset:10});
   if(talk.messages.filter(m=>m.remoteIds?.includes(incoming.remote)&&m.contact===p.id).length!==1)throw Error('duplicate incoming');
   await notes.switchTo(false)

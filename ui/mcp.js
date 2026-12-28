@@ -7,14 +7,30 @@ function mcpOptions(bases){
 }
 function mcpCatalog(data,mode){return data[mode==='epf'?'http':mode]}
 
+// Разрешение живёт только в открытом диалоге. В историю и профиль оно не попадает.
+function resetMcpAccess(){
+ $('aiMcp').value='';
+ $('aiMcpNotice').hidden=true;
+}
+
+// Предпросмотр сохраняет разовое разрешение. При отправке расходуем его один раз.
+function mcpSelection(sending=false){
+ const access=$('aiMcp');
+ if(access.disabled||!['once','chat'].includes(access.value))return null;
+ const selection={id:$('aiMcpBase').value,revision:access.dataset.revision};
+ if(sending&&access.value==='once')resetMcpAccess();
+ return selection;
+}
+
 // Отмена выбора при смене базы не даёт отправить запрос по старому согласию.
 async function mcpContext(){
  const data=await invoke('mcp_settings'),s=data.settings,pick=$('aiMcpBase'),access=$('aiMcp');
  $('aiMcpBox').hidden=!s.bases.length;
  $('aiMcpSettings').textContent=s.bases.length?'MCP · Настроить 1С':'MCP · Подключить 1С';
  pick.innerHTML=mcpOptions(s.bases);pick.value=s.active;
+ access.onchange=()=>{$('aiMcpNotice').hidden=access.value!=='chat'};
  pick.onchange=()=>{
-  access.checked=false;
+  resetMcpAccess();
   const base=s.bases.find(b=>b.id===pick.value);
   const names=base?mcpCatalog(data,mcpSource(base)).filter(t=>s.allowed.includes(t.name)).map(t=>t.name):[];
   access.disabled=!names.length;
@@ -28,8 +44,10 @@ async function mcpContext(){
 
 async function mcpSettings(body,right,reload){
  const form=document.createElement('form');
+ // Даже при ошибке инициализации браузер не должен отправить реквизиты в URL и перезагрузить PIM.
+ form.addEventListener('submit',e=>e.preventDefault());
  form.id='mcpForm';body.append(form);
- right.innerHTML='<div class="cap">Настройки ИИ</div><h2>MCP · 1С</h2><p>Выберите базу в чате и разрешите доступ на один запрос. Инструменты общие для всех баз.</p><p>HTTP получает данные из базы. XML позволяет изучать код, формы и расширения. Модель может получить конфиденциальные данные. Используйте учётную запись только для чтения.</p><p>Пароли остаются в Windows. Подключения не переносятся при экспорте профиля.</p>';
+ right.innerHTML='<div class="cap">Настройки ИИ</div><h2>MCP · 1С</h2><p>Выберите базу в чате и разрешите доступ на один запрос или до закрытия чата. Инструменты общие для всех баз.</p><p>HTTP получает данные из базы. XML позволяет изучать код, формы и расширения. Модель может получить конфиденциальные данные. Используйте учётную запись только для чтения.</p><p>Пароли остаются в Windows. Подключения не переносятся при экспорте профиля.</p>';
  const data=await invoke('mcp_settings');
  if(!form.isConnected)return;
  const {bases,allowed,active,revision}=data.settings;

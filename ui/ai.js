@@ -67,6 +67,8 @@ function aiWorkspace(){
     if(m&&db.chats.some(c=>c.model===id)&&(profile.url!==m.url||profile.model!==m.model))throw Error('Для другой модели или сервера создайте новый профиль. История привязана к прежнему подключению.');
     profile.hasKey=await invoke('ai_profile',{model:profile,key:f.secret.value});
     if(m&&new URL(m.url).origin!==new URL(profile.url).origin)await invoke('ai_profile',{model:m,key:null});
+    // При изменении профиля может смениться получатель данных 1С.
+    resetMcpAccess();
     if(m)Object.assign(m,profile);else db.models.push(profile);
     db.last=profile.id;
     if(!chat.messages.length)chat.model=profile.id;
@@ -95,6 +97,7 @@ function aiWorkspace(){
    $('aiForget').onclick=run(async()=>{await invoke('ai_profile',{model:m,key:null});m.hasKey=false;await save();settings(id)});
    $('aiRemoveProfile').onclick=()=>popup('Удалить профиль?','Ключ будет удалён из Windows. История останется доступной для чтения.',async()=>{
     await invoke('ai_profile',{model:m,key:null});db.models=db.models.filter(x=>x!==m);db.last=db.models[0]?.id||'';
+    resetMcpAccess();
     if(!chat.messages.length)chat.model=db.last;
     await save();render();
    },'Удалить');
@@ -172,7 +175,7 @@ function aiWorkspace(){
  dictation.attach($('aiInput'),$('aiSend'));
  function reset(c){
   dictation.cancel($('aiInput'));
-  $('aiMcp').checked=false;
+  resetMcpAccess();
   extras.clear();chat=c||blank();scope=[];$('aiInput').value='';$('aiSearch').value='';info('');render();
   if(chat.messages.length)info('Материалы выбираются заново. Предыдущие ответы остаются в истории.');
  }
@@ -191,12 +194,12 @@ function aiWorkspace(){
   const again=document.createElement('button');again.textContent=key==='tools'?'Изменить инструменты':'Настроить профиль';
   again.onclick=()=>key==='tools'?permissions():settings(chat.model);host.append(again);again.click();
  }
- function hide(){dictation.cancel($('aiInput'));extras.clear();detach();panel.hidden=true;document.body.classList.remove('aiShown');scope=[];$('aiNav').classList.remove('active')}
+ function hide(){resetMcpAccess();dictation.cancel($('aiInput'));extras.clear();detach();panel.hidden=true;document.body.classList.remove('aiShown');scope=[];$('aiNav').classList.remove('active')}
  async function open(where){
   if(!panel.hidden)return close();
   if(!ready||desk.busy()||notes.busy()||!await flush()||!await notes.finish()||!await agenda.finish())return;
   detach();await init();
-  $('aiMcp').checked=false;$('aiMcpBox').hidden=true;
+  resetMcpAccess();$('aiMcpBox').hidden=true;
   try{
    await mcpContext();
   }catch(e){status(String(e),true)}
@@ -242,9 +245,9 @@ function aiWorkspace(){
   }catch(e){record('Не выполнено · '+p.tool);info(String(e),true)}
   finally{render();await save().catch(fail)}
  }
- async function request(){
+ async function request(sending=false){
   const history=chat.messages.slice(-32).map(({role,content})=>({role,content}));
-  return {mcp:$('aiMcp').checked?{id:$('aiMcpBase').value,revision:$('aiMcp').dataset.revision}:null,model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed};
+  return {model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,mcp:mcpSelection(sending)};
  }
  async function send(){
   if(dictation.busy($('aiInput')))return;
@@ -253,8 +256,7 @@ function aiWorkspace(){
   const content=$('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':extras.names().length?'Проанализируй вложения':'');if(!content)return;
   busy=true;$('aiWorkspace').inert=true;info('Ожидание ответа…');
   try{
-   const req=await request();
-   $('aiMcp').checked=false;
+   const req=await request(true);
    req.history=req.history.slice(-31);req.history.push({role:'user',content});
    $('aiStop').hidden=false;
    const start=performance.now();
@@ -284,7 +286,7 @@ function aiWorkspace(){
  $('aiNew').onclick=()=>reset();
  $('aiFilter').oninput=history;
  $('aiHistory').onclick=e=>{const b=e.target.closest('button');if(b)reset(db.chats.find(c=>c.id===b.dataset.chat))};
- $('aiModel').onchange=run(async()=>{$('aiMcp').checked=false;chat.model=$('aiModel').value;db.last=chat.model;render();await save()});
+ $('aiModel').onchange=run(async()=>{resetMcpAccess();chat.model=$('aiModel').value;db.last=chat.model;render();await save()});
  $('aiDelete').onclick=()=>popup('Удалить диалог?','Записи PIM останутся без изменений.',async()=>{
   db.chats=db.chats.filter(c=>c!==chat);await save();reset();
  },'Удалить');
