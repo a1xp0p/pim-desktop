@@ -37,7 +37,8 @@ async function mcpSettings(body,right,reload){
  <label>Источник<select id="mcpMode">${Object.entries(mcpKinds).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select></label>
  <div id="mcpEpf"><p>Откройте MCPConnector.epf в 1С на этом компьютере. Введите порт и код, подключитесь и оставьте обработку открытой. Код действует пять минут. После перезапуска PIM повторите сопряжение.</p>
  <button type="button" class="outline" id="epfPair">Получить новый код</button> <button type="button" id="epfStop">Отключить</button><p id="epfCode"></p></div>
- <div id="mcpHttp"><label>Адрес сервиса<input name="endpoint" type="url" required placeholder="https://example.org/base/hs/mcp-1c"></label>
+ <div id="mcpHttp"><label>Адрес сервиса (HTTP или HTTPS)<input name="endpoint" type="url" required aria-describedby="mcpHttpWarning" placeholder="https://example.org/base/hs/mcp-1c"></label>
+ <p id="mcpHttpWarning" class="late" role="status" hidden>По HTTP логин, пароль и данные 1С передаются без шифрования. Если доступен HTTPS, используйте его.</p>
  <label>Пользователь<input name="user" autocomplete="off"></label>
  <label>Пароль<input name="password" type="password" autocomplete="new-password"></label>
  <label class="aiCheck"><input type="checkbox" name="clear">Удалить сохранённый пароль</label>
@@ -46,9 +47,15 @@ async function mcpSettings(body,right,reload){
  <small>Для модели действует отдельный предел 64 000 байт на результат инструмента.</small></div>
  <label id="mcpFolder">Каталог XML-выгрузки<input name="dump" required></label>
  <h3>Общие инструменты</h3><p class="sub">Отметки действуют для всех подключений. Показаны инструменты выбранного источника.</p><div id="mcpTools"></div>
- <p role="status"></p><div class="aiButtons"><button id="mcpDelete" type="button">Удалить</button><button id="mcpTest" type="button" class="outline">Проверить</button><button class="primary">Сохранить</button></div>
+ <p id="mcpStatus" role="status"></p><div class="aiButtons"><button id="mcpDelete" type="button">Удалить</button><button id="mcpTest" type="button" class="outline">Проверить</button><button class="primary">Сохранить</button></div>
  <div id="mcpConfirm" hidden><p>Удалить это подключение и сохранённый пароль с устройства? Данные в 1С и XML останутся на месте.</p><button id="mcpCancel" type="button">Отмена</button> <button id="mcpRemove" type="button">Удалить подключение</button></div>`;
- const f=form.elements,mode=$('mcpMode'),pick=$('mcpBase'),message=form.querySelector('[role=status]');
+ const f=form.elements,mode=$('mcpMode'),pick=$('mcpBase'),message=$('mcpStatus');
+ // Проверяем также при выборе сохранённой базы, когда событие input не возникает.
+ f.endpoint.oninput=f.user.oninput=()=>{
+  $('mcpHttpWarning').hidden=!/^http:/i.test(f.endpoint.value.trim());
+  const changed=current?.url!==f.endpoint.value.trim()||current?.user!==f.user.value.trim();
+  f.password.placeholder=current?.secret?(changed?'Введите заново для нового адреса или логина':'Сохранён для текущего адреса и логина'):'Не задан';
+ };
  const grants=new Set(allowed);
  let current;
  for(const start of [true,false]){
@@ -68,9 +75,8 @@ async function mcpSettings(body,right,reload){
  pick.onchange=()=>{
   current=bases.find(b=>b.id===pick.value);
   const s=current||{name:'',user:'',url:'',dump:'',timeout:30,max_mib:16};
-  mode.value=mcpSource(s);f.label.value=s.name;f.endpoint.value=s.url;f.user.value=s.user;f.dump.value=s.dump;
+  mode.value=mcpSource(s);f.label.value=s.name;f.endpoint.value=s.url;f.user.value=s.user;f.endpoint.oninput();f.dump.value=s.dump;
   f.timeout.value=s.timeout;f.max_mib.value=s.max_mib;f.clear.checked=false;f.password.value='';
-  f.password.placeholder=s.secret?'Сохранён для текущего адреса и логина':'Не задан';
   $('mcpDelete').hidden=!current;$('epfCode').textContent='';mode.onchange();
  };
  pick.value=bases.length?active:'';pick.onchange();

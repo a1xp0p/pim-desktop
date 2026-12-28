@@ -362,10 +362,13 @@ function desktopWorkspace(){
   // Вторая база проверяет выбор в чате без отправки данных и сетевого подключения.
   $('mcpBase').value='';$('mcpBase').onchange();
   const second=$('mcpForm');
-  second.elements.label.value='Учебный HTTP';second.elements.endpoint.value='http://127.0.0.1:8081/hs/mcp-1c';
+  second.elements.label.value='Учебный HTTP';second.elements.endpoint.value='https://example.org/hs/mcp-1c';second.elements.endpoint.oninput();
+  if(!$('mcpHttpWarning').hidden)throw Error('MCP HTTPS warning');
+  second.elements.endpoint.value='http://server-1c:8081/hs/mcp-1c';second.elements.endpoint.oninput();
+  if($('mcpHttpWarning').hidden)throw Error('MCP HTTP warning');
   second.elements.timeout.value=45;second.elements.max_mib.value=24;second.requestSubmit();
   for(let i=0;i<100&&(second.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
-  if(second.isConnected||$('mcpForm').elements.timeout.value!=='45'||$('mcpForm').elements.max_mib.value!=='24')throw Error('MCP limits');
+  if(second.isConnected||$('mcpHttpWarning').hidden||$('mcpForm').elements.timeout.value!=='45'||$('mcpForm').elements.max_mib.value!=='24')throw Error('MCP limits');
   await mcpContext();
   const selector=$('aiMcpBase');
   if(selector.options.length!==2||selector.selectedIndex!==1)throw Error('MCP bases');

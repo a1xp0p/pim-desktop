@@ -425,6 +425,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(new.prepare(&old, None).unwrap(), "");
+        // Даже на том же сервере не отправляем пароль от HTTPS по HTTP автоматически.
+        new.url = "http://example.org/a".into();
+        assert_eq!(new.prepare(&old, None).unwrap(), "");
+        assert!(new.server(String::new()).is_ok());
         new.id = Uuid::new_v4();
         assert!(new.prepare(&old, Some("demo".into())).is_err());
     }
