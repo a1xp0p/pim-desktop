@@ -171,7 +171,7 @@ struct Upload {
 #[derive(Deserialize)]
 pub struct Ask {
     #[serde(default)]
-    mcp: Option<Uuid>,
+    mcp: Option<mcp::Selection>,
     #[serde(default)]
     files: Vec<Upload>,
     model: Model,

@@ -347,16 +347,33 @@ function desktopWorkspace(){
   if(!$('mcpTest'))throw Error('MCP settings');
   $('mcpMode').value='http';$('mcpMode').onchange();
   if(!body.querySelector('[value="execute_query"]'))throw Error('MCP HTTP');
+  $('mcpMode').value='both';$('mcpMode').onchange();
+  if(!body.querySelector('[value="execute_query"]')||!body.querySelector('[value="list_extensions"]')||$('mcpFolder').hidden||$('mcpHttp').hidden)throw Error('MCP hybrid');
   $('mcpMode').value='offline';$('mcpMode').onchange();
   if(!body.querySelector('[value="search_code"]')||body.querySelector('[value="execute_query"]'))throw Error('MCP dump');
   $('mcpMode').value='reference';$('mcpMode').onchange();
   if(body.querySelectorAll('[name=access]').length!==2||!body.querySelector('[value="bsl_syntax_help"]'))throw Error('MCP offline help');
   // Самопроверка в отдельном профиле не обращается к настоящей базе.
-  const before=$('mcpForm');
+  const before=$('mcpForm');before.elements.label.value='Учебная справка';
   before.querySelector('[value="bsl_syntax_help"]').checked=true;
   before.requestSubmit();
   for(let i=0;i<100&&(before.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
   if(before.isConnected||$('mcpMode')?.value!=='reference'||!body.querySelector('[value="bsl_syntax_help"]')?.checked)throw Error('MCP save');
+  // Вторая база проверяет выбор в чате без отправки данных и сетевого подключения.
+  $('mcpBase').value='';$('mcpBase').onchange();
+  const second=$('mcpForm');
+  second.elements.label.value='Учебный HTTP';second.elements.endpoint.value='http://127.0.0.1:8081/hs/mcp-1c';
+  second.elements.timeout.value=45;second.elements.max_mib.value=24;second.requestSubmit();
+  for(let i=0;i<100&&(second.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
+  if(second.isConnected||$('mcpForm').elements.timeout.value!=='45'||$('mcpForm').elements.max_mib.value!=='24')throw Error('MCP limits');
+  await mcpContext();
+  const selector=$('aiMcpBase');
+  if(selector.options.length!==2||selector.selectedIndex!==1)throw Error('MCP bases');
+  $('aiMcp').checked=true;selector.selectedIndex=0;selector.onchange();
+  if($('aiMcp').checked||$('aiMcp').disabled)throw Error('MCP consent');
+  const removed=$('mcpForm');$('mcpDelete').click();$('mcpRemove').click();
+  for(let i=0;i<100&&(removed.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
+  if(removed.isConnected||$('mcpMode')?.value!=='reference')throw Error('MCP remove');
   settings('updates');if(!$('checkUpdate')||!$('applyUpdate').hidden)throw Error('update controls');
   settings('ai');for(let i=0;i<50&&!$('providerTabs');i++)await new Promise(ok=>setTimeout(ok,20));
   if(!$('providerTabs')||!body.contains($('aiModal')))throw Error('AI settings tree');

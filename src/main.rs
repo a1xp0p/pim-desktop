@@ -700,6 +700,7 @@ fn main() {
             mcp::mcp_settings,
             mcp::mcp_epf,
             mcp::mcp_save,
+            mcp::mcp_remove,
             mcp::mcp_check,
             ai::ai_load,
             ai::ai_save,

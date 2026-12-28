@@ -392,11 +392,27 @@ mod tests {
             &json!({"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[],"models":[]}),
         )
         .unwrap();
+        // Настройки MCP лежат рядом с профилем. Импорт не должен выдавать доступ к этим базам.
+        let local_mcp = p.path.with_file_name(format!(
+            "{}-mcp.json",
+            p.path.file_name().unwrap().to_string_lossy()
+        ));
+        fs::write(&local_mcp, br#"{"bases":[{"name":"PrivateDemo"}]}"#).unwrap();
         let snapshot = export(&p, &base).unwrap();
+        assert!(!snapshot.join(local_mcp.file_name().unwrap()).exists());
         assert!(!snapshot.join("Файлы").exists());
         assert!(!snapshot.join("profile.lock").exists());
         let id = import(&p, &snapshot, Path::new("")).unwrap();
         let restored = folder(&base, id);
+        assert!(local_mcp.exists());
+        assert!(
+            !restored
+                .with_file_name(format!(
+                    "{}-mcp.json",
+                    restored.file_name().unwrap().to_string_lossy()
+                ))
+                .exists()
+        );
         assert_eq!(fs::read(restored.join(&img)).unwrap(), b"png");
         assert!(!restored.join("Файлы/не копировать.txt").exists());
         assert!(restored.join("records.json").exists());

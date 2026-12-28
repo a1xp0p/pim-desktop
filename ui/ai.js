@@ -196,10 +196,7 @@ function aiWorkspace(){
   detach();await init();
   $('aiMcp').checked=false;$('aiMcpBox').hidden=true;
   try{
-   const {settings:s}=await invoke('mcp_settings');
-   $('aiMcpBox').hidden=!s.allowed.length;$('aiMcp').value=s.id;
-   $('aiMcpSettings').textContent=s.allowed.length?'MCP · Настроить 1С':'MCP · Подключить 1С';
-   $('aiMcpInfo').textContent=(s.reference?'Локальная справка':s.epf?'MCPConnector.epf':s.dump||new URL(s.url||'https://localhost').host)+' · '+s.allowed.join(', ');
+   await mcpContext();
   }catch(e){status(String(e),true)}
   scope=[];collect();
   $('aiKind').value=entry(currentId())?.kind||'task';
@@ -245,7 +242,7 @@ function aiWorkspace(){
  }
  async function request(){
   const history=chat.messages.slice(-32).map(({role,content})=>({role,content}));
-  return {mcp:$('aiMcp').checked?$('aiMcp').value:null,model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed};
+  return {mcp:$('aiMcp').checked?{id:$('aiMcpBase').value,revision:$('aiMcp').dataset.revision}:null,model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed};
  }
  async function send(){
   if(!active()||pending||busy)return;
