@@ -1,5 +1,7 @@
 <h1 align="center">PIM Desktop</h1>
 
+[PIM Chat для Android 0.8.5](mobile/README.md) — отдельный мессенджер для pim-server 0.8.4 со встроенным WireGuard. Локальная сборка для ARM64.
+
 <p align="center">
   <strong>Задачи, календарь, почта и база знаний на вашем компьютере</strong><br>
   Персональный органайзер для Windows с локальным профилем и ИИ-помощником

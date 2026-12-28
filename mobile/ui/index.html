@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PIM Chat</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+<header>
+  <button id="back" hidden aria-label="Назад">←</button>
+  <div><strong id="title">PIM Chat</strong><small id="status">Вход на сервер</small></div>
+  <button id="exit" hidden>Выйти</button>
+</header>
+<div id="error" role="alert" hidden></div>
+<main id="login">
+  <h1>Подключение</h1>
+  <label>Защищённое соединение</label>
+  <button id="vpn">Выбрать WireGuard .conf</button>
+  <p id="hint">Или включите VPN на телефоне. Без VPN войти нельзя.</p>
+  <div class="row"><label>Внутренний IPv4<input id="ip" placeholder="10.0.0.1" inputmode="decimal" enterkeyhint="next"></label>
+  <label>Порт<input id="port" inputmode="numeric" value="8940" enterkeyhint="next"></label></div>
+  <label>Логин<input id="user" autocapitalize="off" autocomplete="off" enterkeyhint="next"></label>
+  <label>Пароль<input id="password" type="password" autocomplete="off" enterkeyhint="next"></label>
+  <button class="primary" id="enter">Войти</button>
+  <small id="version"></small>
+</main>
+<main id="list" hidden></main>
+<main id="history" hidden></main>
+<footer hidden id="compose">
+  <textarea id="draft" placeholder="Сообщение" rows="2"></textarea>
+  <button id="send" class="primary" aria-label="Отправить">➤</button>
+</footer>
+</html>

@@ -1,0 +1,4 @@
+/target/
+/gen/
+*.jks
+*.apk
