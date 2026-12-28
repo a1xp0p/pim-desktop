@@ -17,6 +17,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
+mod config;
 mod panel;
 
 #[derive(Serialize, Deserialize)]
@@ -335,16 +336,48 @@ async fn api(State(s): State<Shared>, Json(e): Json<Envelope>) -> Result<Json<Va
     .await
     .map_err(|_| DISK)?
 }
+async fn serve(listener: tokio::net::TcpListener, server: Shared) -> io::Result<()> {
+    println!(
+        "PIM {} · http://{}",
+        env!("CARGO_PKG_VERSION"),
+        listener.local_addr()?
+    );
+    axum::serve(
+        listener,
+        Router::new()
+            .route("/v1", post(api))
+            .layer(DefaultBodyLimit::max(256 * 1024))
+            .with_state(server),
+    )
+    .await
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
-    let mut args: Vec<_> = std::env::args().skip(1).collect();
-    // Двойной щелчок не открывает сетевой доступ к переписке без выбора адреса.
-    if args.is_empty() {
-        args = vec![
-            "gui".into(),
-            "127.0.0.1:8940".into(),
-            "pim-server-data".into(),
-        ];
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.is_empty() || args.first().is_some_and(|s| s == "gui") {
+        let manual = match args.as_slice() {
+            [] | [_] => None,
+            [_, addr, dir] => Some((
+                tokio::net::lookup_host(addr)
+                    .await?
+                    .next()
+                    .ok_or_else(|| io::Error::other("Не найден IP-адрес"))?,
+                PathBuf::from(dir),
+            )),
+            _ => return Err(io::Error::other("pim-server gui IP:PORT DIR")),
+        };
+        let mut startup = config::Startup::load(config::location()?, manual)?;
+        let service = startup.connect().await;
+        if let Some(problem) = &startup.problem {
+            eprintln!("{problem}")
+        }
+        // Панель работает на отдельном порту даже при неудачном старте чатов.
+        panel::start(service.as_ref().map(|(_, server)| server.clone()), startup).await?;
+        return match service {
+            Some((listener, server)) => serve(listener, server).await,
+            None => std::future::pending().await,
+        };
     }
     let [cmd, arg, dir] = args.as_slice() else {
         return Err(io::Error::other(
@@ -363,24 +396,10 @@ async fn main() -> io::Result<()> {
             }
             s.account(arg.clone(), password)
         }
-        "serve" | "gui" => {
-            let listener = tokio::net::TcpListener::bind(arg).await?;
-            println!(
-                "PIM {} · http://{}",
-                env!("CARGO_PKG_VERSION"),
-                listener.local_addr()?
-            );
-            let address = listener.local_addr()?.to_string();
-            let shared = Arc::new(Mutex::new(s));
-            if cmd == "gui" {
-                panel::start(shared.clone(), address).await?;
-            }
-            axum::serve(
-                listener,
-                Router::new()
-                    .route("/v1", post(api))
-                    .layer(DefaultBodyLimit::max(256 * 1024))
-                    .with_state(shared),
+        "serve" => {
+            serve(
+                tokio::net::TcpListener::bind(arg).await?,
+                Arc::new(Mutex::new(s)),
             )
             .await
         }

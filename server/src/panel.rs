@@ -107,8 +107,8 @@ impl Server {
 
 #[derive(Clone)]
 struct Panel {
-    server: Shared,
-    address: String,
+    server: Option<Shared>,
+    startup: Arc<Mutex<config::Startup>>,
     since: u64,
     key: Uuid,
 }
@@ -116,7 +116,15 @@ struct Panel {
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Command {
     Status,
-    Create { user: String, password: String },
+    Configure {
+        ip: String,
+        port: u16,
+        directory: String,
+    },
+    Create {
+        user: String,
+        password: String,
+    },
 }
 async fn admin(
     State(p): State<Panel>,
@@ -132,11 +140,24 @@ async fn admin(
         return Err((StatusCode::FORBIDDEN, "Откройте панель из окна сервера"));
     }
     tokio::task::spawn_blocking(move || {
-        let mut s = p.server.lock().map_err(|_| DISK)?;
-        if let Command::Create { user, password } = cmd {
-            s.create_user(user, password)?
+        // Проверка каталога может занять время. Не удерживаем блокировку
+        // хранилища сообщений при сохранении параметров следующего запуска.
+        let mut startup=p.startup.lock().map_err(|_|DISK)?;
+        let changed=matches!(cmd,Command::Configure{..});
+        if let Command::Configure{ip,port,directory}=cmd{
+            startup.configure(ip,port,directory)?;
+        }else if let Command::Create{user,password}=cmd{
+            p.server.as_ref().ok_or((StatusCode::SERVICE_UNAVAILABLE,"Сервер остановлен"))?.lock().map_err(|_|DISK)?.create_user(user,password)?;
         }
-        Ok(Json(s.overview(&p.address, p.since)))
+        let mut reply=if let Some(server)=&p.server{
+            let mut s=server.lock().map_err(|_|DISK)?;
+            if changed {s.monitor.event("Сохранены настройки запуска","")}
+            s.overview(&startup.address(),p.since)
+        }else{
+            json!({"version":env!("CARGO_PKG_VERSION"),"users":[],"online":[],"groups":"—","messages":"—","events":[]})
+        };
+        reply["startup"]=startup.status();
+        Ok(Json(reply))
     })
     .await
     .map_err(|_| DISK)?
@@ -188,19 +209,20 @@ fn launch(url: &str) {
     eprintln!("Не удалось открыть браузер. Повторите запуск панели клавишей Enter.")
 }
 
-pub(super) async fn start(server: Shared, address: String) -> io::Result<()> {
+pub(super) async fn start(server: Option<Shared>, startup: config::Startup) -> io::Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let key = Uuid::new_v4();
     // Фрагмент URL не отправляется HTTP-серверу и не попадает в журнал.
     let url = format!("http://{}/#{key}", listener.local_addr()?);
-    server
-        .lock()
-        .map_err(|_| io::Error::other("Ошибка запуска"))?
-        .monitor
-        .event("Сервер запущен", "");
+    if let Some(s) = &server {
+        s.lock()
+            .map_err(|_| io::Error::other("Ошибка запуска"))?
+            .monitor
+            .event("Сервер запущен", "");
+    }
     let panel = Panel {
         server,
-        address,
+        startup: Arc::new(Mutex::new(startup)),
         since: now(),
         key,
     };
@@ -234,8 +256,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let server = Arc::new(Mutex::new(Server::open(dir.path().into()).unwrap()));
         let panel = Panel {
-            server: server.clone(),
-            address: "127.0.0.1:8940".into(),
+            server: Some(server.clone()),
+            startup: Arc::new(Mutex::new(
+                config::Startup::load(dir.path().join("settings.json"), None).unwrap(),
+            )),
             key: Uuid::new_v4(),
             since: now(),
         };

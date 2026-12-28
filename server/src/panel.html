@@ -41,9 +41,18 @@ dialog::backdrop{background:#112e3e55}
 label{display:block;margin:16px 0 6px}input{display:block;width:100%;margin-top:5px}
 #err{margin:12px 0;color:#9e342b}form .row{margin-top:20px}#notice{color:var(--green)}
 @media(max-width:850px){.cols{grid-template-columns:1fr}dl{grid-template-columns:1fr 1fr;row-gap:14px}dl div:nth-child(3){border:0}.event{gap:7px;padding:10px}.brand span{display:none}}
+#settings{width:min(580px,94%)}.endpoint{display:grid;grid-template-columns:2fr 1fr;gap:14px}
+#folder,#pending,#address{overflow-wrap:anywhere}
+#folder{font-size:14px;color:var(--muted);margin-top:4px}
+#pending{margin-top:16px;background:#fff3d6;border-left:3px solid #d59c37;padding:10px 14px}
+#settingsError{color:#9e342b;margin-top:12px}
+#config small{display:block;margin-top:9px}
+#useCurrent{color:var(--green);border:0;padding:4px 0;margin-top:12px}
+#configure{font-weight:600}
 </style></head>
 <body><header><div class="bar"><div class="brand"><svg width="32" height="32" viewBox="0 0 64 64" stroke="#a3d8c8" fill="none" stroke-width="4"><path d="M32 5 59 32 32 59 5 32Z M20 32 29 41 45 24"/></svg>PIM<span>Управление сервером</span></div><span id="version"></span></div></header>
-<main><div class="row"><div><h1>Состояние сервера</h1><p class="dim" id="address"></p></div><span id="state" class="off" role="status">Подключение…</span></div>
+<main><div class="row"><div><h1>Состояние сервера</h1><p class="dim" id="address"></p></div><div class="row"><span id="state" class="off" role="status">Подключение…</span><button id="configure" disabled>Настройки сервера</button></div></div>
+<p id="folder"></p><p id="pending" hidden role="status"></p>
 <dl><div><dt>Пользователи</dt><dd id="total">—</dd></div><div><dt>Сейчас в сети</dt><dd id="online">—</dd></div><div><dt>Группы</dt><dd id="groups">—</dd></div><div><dt>Сообщения</dt><dd id="messages">—</dd></div></dl>
 <div class="cols"><section><div class="row"><h2>Пользователи</h2><button id="new" disabled class="primary">＋ Создать</button></div><div id="people"></div></section>
 <section><div class="row"><h2>Журнал событий</h2><select id="filter" aria-label="Фильтр журнала"><option>Все события</option><option>Только ошибки</option></select></div><div id="events"></div></section></div>
@@ -53,6 +62,18 @@ label{display:block;margin:16px 0 6px}input{display:block;width:100%;margin-top:
 <label>Пароль<input required name="password" type="password" autocomplete="new-password" maxlength="256"></label>
 <label>Повторите пароль<input required name="repeat" type="password" autocomplete="new-password" maxlength="256"></label>
 <p id="err" role="alert"></p><div class="row"><button id="cancel" type="button">Отмена</button><button class="primary">Создать</button></div></form></dialog>
+<dialog id="settings"><form id="config">
+<h2>Настройки сервера</h2>
+<p class="dim">Применятся при следующем запуске без аргументов.</p>
+<div class="endpoint"><label>IP-адрес<input name="ip" required maxlength="45" placeholder="127.0.0.1" autocomplete="off" autofocus></label>
+<label>Порт<input name="port" type="number" min="1" max="65535" required step="1"></label></div>
+<small>127.0.0.1 — только этот компьютер. Для сети укажите IP сервера. 0.0.0.0 открывает доступ на всех интерфейсах IPv4.</small>
+<label>Каталог данных<input name="directory" required placeholder="C:\pim-server-data" autocomplete="off"></label>
+<small>Укажите полный путь к папке с store.json. Если папки нет, сервер создаст её. В пустой папке начнётся новая база. Пользователи и переписка останутся в прежней папке.</small>
+<button type="button" id="useCurrent">Подставить текущие параметры</button>
+<p id="settingsError" role="alert"></p>
+<div class="row"><button id="dismiss" type="button">Отмена</button><button class="primary">Сохранить</button></div>
+</form></dialog>
 <script>
 'use strict';
 const el=id=>document.getElementById(id),form=el('form'),dialog=el('add');
@@ -60,12 +81,12 @@ const el=id=>document.getElementById(id),form=el('form'),dialog=el('add');
 const key=location.hash.slice(1)||sessionStorage.getItem('panel');
 if(key)sessionStorage.setItem('panel',key);
 history.replaceState(null,'','/');
-let events=[],revision=0;
+let events=[],revision=0,startup;
 function node(tag,text,cls=''){
  const e=document.createElement(tag);e.className=cls;e.textContent=text;return e
 }
 function drawLog(){
- const list=el('events'),saved=list.scrollTop;
+ const list=el('events'),scrollPosition=list.scrollTop;
  list.replaceChildren();
  for(const event of events){
   const error=event.kind.startsWith('Ошибка');
@@ -75,21 +96,28 @@ function drawLog(){
   row.append(time,node('span',event.kind,error?'bad':''),node('span',event.user,'dim'));list.append(row)
  }
  if(!list.children.length)list.append(node('p','Нет событий','empty'));
- list.scrollTop=saved
+ list.scrollTop=scrollPosition
 }
 el('filter').onchange=drawLog;
 function draw(s){
- el('state').className='';el('state').textContent='Работает';el('new').disabled=false;
+ startup=s.startup;
+ const {current,saved,problem}=startup;
+ el('configure').disabled=false;
+ el('state').className=problem?'off':'';el('state').textContent=problem?'Не запущен':'Работает';el('new').disabled=!!problem;
+ el('folder').textContent='Каталог данных · '+current.directory;
+ const pending=el('pending');
+ pending.hidden=!saved||(!problem&&saved.ip===current.ip&&saved.port===current.port&&saved.directory===current.directory);
+ if(!pending.hidden)pending.textContent='После перезапуска без аргументов · '+saved.ip+' · порт '+saved.port+' · '+saved.directory;
  el('version').textContent='PIM Server '+s.version;
- el('address').textContent=s.address+'   ·   Время работы '+Math.floor(s.uptime/3600)+' ч '+Math.floor(s.uptime/60)%60+' мин '+s.uptime%60+' с';
- el('total').textContent=s.users.length;el('online').textContent=s.online.length;
+ el('address').textContent=problem||s.address+'   ·   Время работы '+Math.floor(s.uptime/3600)+' ч '+Math.floor(s.uptime/60)%60+' мин '+s.uptime%60+' с';
+ el('total').textContent=problem?'—':s.users.length;el('online').textContent=problem?'—':s.online.length;
  el('messages').textContent=s.messages;el('groups').textContent=s.groups;
- const online=new Set(s.online),list=el('people'),saved=list.scrollTop;list.replaceChildren();
+ const online=new Set(s.online),list=el('people'),scrollPosition=list.scrollTop;list.replaceChildren();
  for(const user of s.users){
   const row=node('div','','who');row.append(node('b',user),online.has(user)?node('span','В сети','badge'):node('small','Не в сети'));list.append(row)
  }
- if(!s.users.length)list.append(node('p','Создайте первую учётную запись','empty'));
- list.scrollTop=saved;
+ if(!s.users.length)list.append(node('p',problem?'Сначала исправьте настройки и перезапустите сервер':'Создайте первую учётную запись','empty'));
+ list.scrollTop=scrollPosition;
  events=s.events;drawLog()
 }
 async function request(data){
@@ -102,7 +130,7 @@ async function refresh(){
  try{const data=await request({op:'status'});if(revision===id)draw(data)}
  catch(e){
   if(revision!==id)return;
-  el('state').className='off';el('state').textContent='Нет связи';el('new').disabled=true;
+  el('state').className='off';el('state').textContent='Нет связи';el('new').disabled=true;el('configure').disabled=true;
   el('address').textContent='Отображены последние данные. Проверьте консоль сервера и переоткройте панель.'
  }
 }
@@ -110,11 +138,34 @@ el('new').onclick=()=>{el('notice').textContent='';dialog.showModal()};
 el('cancel').onclick=()=>dialog.close();
 dialog.onclose=()=>{form.reset();el('err').textContent=''};
 dialog.oncancel=e=>{if(form.inert)e.preventDefault()};
-form.onkeydown=e=>{
+// Опрос статуса не перезаписывает поля открытого диалога.
+const config=el('config'),settings=el('settings');
+function fill(values){
+ for(const name of ['ip','port','directory'])config.elements[name].value=values[name]
+}
+el('configure').onclick=()=>{
+ fill(startup.saved||startup.current);el('settingsError').textContent='';
+ el('notice').textContent='';settings.showModal()
+};
+el('useCurrent').onclick=()=>fill(startup.current);
+el('dismiss').onclick=()=>settings.close();
+settings.oncancel=e=>{if(config.inert)e.preventDefault()};
+config.onsubmit=async e=>{
+ e.preventDefault();if(config.inert)return;
+ const {ip,port,directory}=config.elements;
+ config.inert=true;
+ try{
+  const result=await request({op:'configure',ip:ip.value.trim(),port:port.valueAsNumber,directory:directory.value.trim()});
+  revision++;draw(result);settings.close();
+  el('notice').textContent='Сохранено. Остановите сервер сочетанием Ctrl+C в консоли и запустите pim-server.exe без аргументов.'
+ }catch(err){el('settingsError').textContent=err.message}
+ finally{config.inert=false}
+};
+for(const editor of [form,config])editor.onkeydown=e=>{
  if(e.key!=='Enter'||e.isComposing)return;
  e.preventDefault();
- if(e.ctrlKey){form.requestSubmit();return}
- const fields=[...form.querySelectorAll('input')];fields[(fields.indexOf(e.target)+1)%fields.length].focus()
+ if(e.ctrlKey){editor.requestSubmit();return}
+ const fields=[...editor.querySelectorAll('input')];fields[(fields.indexOf(e.target)+1)%fields.length].focus()
 };
 form.onsubmit=async e=>{
  e.preventDefault();if(form.inert)return;
