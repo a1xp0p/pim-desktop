@@ -20,3 +20,8 @@
 *.epf
 /gen/
 /mcp-rust/
+
+/server/target/
+/pim-server-data/
+/server/pim-server-data/
+*.cfe

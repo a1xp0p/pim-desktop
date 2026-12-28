@@ -167,7 +167,7 @@ function card(){
  box.innerHTML=`<div class="row"><div class="cap">Задача № ${t.number}</div>
  ${t.trash?'':'<button class="fav" data-action="star" title="Избранное">'+(t.star?'★ В избранном':'☆ В избранное')+'</button>'}</div>`+
  (t.trash?`<h2>${esc(t.name)}</h2><p>${states[t.state]}</p><button class="primary" data-action="trash">Восстановить</button>`:
- `<div class="editTask"></div><div class="row taskActions"><button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button><button data-action="trash">В корзину</button></div>
+ `<div class="editTask"></div><button class="serverOnly" data-action="discuss">Обсудить в PIM</button><div class="row taskActions"><button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button><button data-action="trash">В корзину</button></div>
  ${t.state===5?'<button data-action="summary">Создать заметку с итогом</button>':''}`);
  if(!t.trash){taskForm(box.querySelector('.editTask'),t,change);objects.panel(box,t.id)}
 }
@@ -215,6 +215,7 @@ $('detail').onclick=async e=>{
  const action=e.target.closest('button')?.dataset.action;
  if(!action||!await flush()||!selected)return;
  const t=selected;
+ if(action==='discuss')return desk.internal(t);
  if(action==='summary')return summaryNote(t);
  if(action==='close')change('state',t.state<5?5:2);
  else change(action,!t[action]);
@@ -385,7 +386,7 @@ async function start(){
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
   if(!profile.self_test){updates.check(true);desk.transport.start()}
   if(profile.self_test){
-   try {await smoke();await notes.test();await lookup.test();await agenda.test();await assistant.test();await desk.test();await services.test();await records.test();await invoke('finish_test',{message:'OK'})}
+   try {await smoke();await notes.test();await lookup.test();await agenda.test();await assistant.test();await desk.test();await services.test();await records.test();if(profile.test_port)await testInternal(profile.test_port);await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }

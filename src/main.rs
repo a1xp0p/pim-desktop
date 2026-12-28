@@ -14,6 +14,7 @@ mod data;
 mod files;
 mod mail;
 mod mcp;
+mod messenger;
 mod notes;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod telegram;
@@ -549,7 +550,18 @@ fn using<T>(store: State<Store>, f: impl FnOnce(&mut Profile) -> Result<T>) -> R
 }
 #[tauri::command]
 fn load(store: State<Store>) -> Result<serde_json::Value> {
-    using(store, |p| transfer::with_layout(p))
+    using(store, |p| {
+        let mut data = transfer::with_layout(p)?;
+        // Сетевой сценарий самопроверки включается явно и только для localhost.
+        if p.self_test
+            && let Ok(port) = std::env::var("PIM_TEST_PORT")
+                .unwrap_or_default()
+                .parse::<u16>()
+        {
+            data["test_port"] = port.into();
+        }
+        Ok(data)
+    })
 }
 #[tauri::command]
 fn write_task(
@@ -694,6 +706,7 @@ fn main() {
             });
             app.manage(Mutex::new(profile));
             app.manage(ai::Session::default());
+            app.manage(messenger::Messenger::default());
             let win = app.get_webview_window("main").unwrap();
             win.set_title(&format!(
                 "PIM {}  ·  {}",
@@ -707,6 +720,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load,
+            messenger::messenger,
             connectors::channel_request,
             data::change_selection,
             data::remove_branch,

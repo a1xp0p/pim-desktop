@@ -194,3 +194,11 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 #logList pre{background:#f3f6f7;padding:12px;border-radius:6px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;margin:0;user-select:text}
 #logNotice{overflow-wrap:anywhere;user-select:text;color:var(--gold)}
 @media(max-width:780px){#mcpLogDialog .logFilters{grid-template-columns:1fr 1fr}}
+body:not(.hasServer) .serverOnly{display:none}
+.internalForm{display:grid;gap:12px;max-width:640px}
+.internalForm textarea{width:100%;resize:vertical;min-height:64px}
+#hubBody:has(#messages) .internalForm{max-width:none}
+#internalList button,#addGroup,#openInternal,#localChats{width:100%;text-align:left;overflow-wrap:anywhere;margin:3px 0}
+#internalList .active,#openInternal{background:#dceee9;color:#19554b}
+#internalState{display:block;color:var(--dim);margin-bottom:12px}
+.internalForm [role=alert]{color:#a03928}

@@ -3,10 +3,11 @@
 // В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
 function desktopWorkspace(){
  const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
- const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',mcp:'MCP · 1С',profile:'Профиль',updates:'Обновления'};
+ const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',internal:'Сервер PIM',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',mcp:'MCP · 1С',profile:'Профиль',updates:'Обновления'};
  const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
  let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
+ const chats=internalMessenger(left,body,right,run,renderTalk);
  const save=()=>agendaSave('preferences',prefs);
  const agendaSave=(area,data)=>invoke('agenda_save',{area,data});
  const routes=p=>prefs.channels.filter(c=>p?.routes?.[c.id]);
@@ -175,6 +176,7 @@ function desktopWorkspace(){
   };
   $('hubTitle').textContent=pages[key];
   right.innerHTML='<div class="cap">Настройки</div><h2>'+pages[key]+'</h2>';
+  if(key==='internal')return chats.settings();
   if(key==='updates'){updates.mount(body,right);return}
   if(key==='mcp')return run(mcpSettings)(body,right,()=>settings('mcp'));
   if(key==='ai'||key==='tools'){
@@ -213,6 +215,10 @@ function desktopWorkspace(){
  }
  function renderTalk(){
   left.innerHTML=`<input id="findContact" type="search" placeholder="Поиск контактов" value="${esc(search)}"><div class="buttons"><button data-person="new">＋ Добавить</button><button data-sync title="Получить сообщения">↻</button><button data-person="edit">Изменить</button><button data-person="remove">Удалить</button></div><select id="channelFilter"><option value="">Все каналы</option>${options(prefs.channels,filter)}</select><div id="roster"></div>`;
+  if(chats.active()){
+   left.insertAdjacentHTML('afterbegin','<button id="openInternal">Чаты PIM →</button>');
+   $('openInternal').onclick=()=>chats.show()
+  }
   $('channelFilter').onchange=e=>{filter=e.target.value;roster()};
   $('findContact').oninput=e=>{search=e.target.value;roster()};
   left.onclick=run(async e=>{
@@ -302,7 +308,7 @@ function desktopWorkspace(){
   hub.dataset.section=key;layout.use(key);status(key==='talk'?'Переписка':'Настройки PIM');
   if(key==='talk')renderTalk();else settings(page)
  }
- $('settings').onclick=run(()=>open('settings'));$('talkNav').onclick=run(()=>open('talk'));
+ $('settings').onclick=run(()=>open('settings'));$('talkNav').onclick=run(()=>chats.active()?desk.internal():open('talk'));
  $('addCategory').onclick=run(()=>categories('',true));
  async function test(){
   await open('settings');
@@ -456,11 +462,16 @@ function desktopWorkspace(){
   await agenda.save('talk',talk);if(section==='talk')refreshMessages()
  }
  function refreshMessages(){
+  if(chats.visible())return;
   if(!who||!$('talkText'))return roster();
   const field=$('talkText'),focused=document.activeElement===field,start=field.selectionStart,end=field.selectionEnd;
   roster();if(focused&&$('talkText')){$('talkText').focus();$('talkText').setSelectionRange(start,end)}
  }
  return {
+  async internal(task){
+   if(!chats.active()){page='internal';return open('settings')}
+   await open('talk');if(section==='talk')chats.show(task)
+  },
   async openMcp(){page='mcp';await open('settings')},
   enqueue,messages:q=>talk.messages.filter(m=>[m.body,...m.parts.map(f=>f.name)].join(' ').toLowerCase().includes(q)),
   async jump(id,message){
