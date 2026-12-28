@@ -1863,8 +1863,8 @@ dependencies = [
 
 [[package]]
 name = "mcp-1c-rust"
-version = "0.3.1"
-source = "git+https://github.com/a1xp0p/mcp-1c-rust.git?rev=9f264dd940d33d352bdd438d7364316d1c391ee1#9f264dd940d33d352bdd438d7364316d1c391ee1"
+version = "0.4.0"
+source = "git+https://github.com/a1xp0p/mcp-1c-rust.git?rev=6af8cf8e90f127556a88ed55312af5adb106fdde#6af8cf8e90f127556a88ed55312af5adb106fdde"
 dependencies = [
  "httparse",
  "regex",

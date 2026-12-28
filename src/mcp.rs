@@ -1,5 +1,6 @@
 //! Локальная настройка PIM. Экспорт профиля не переносит доступ к базам и каталогам машины.
 use super::*;
+use mcp_1c_rust::diagnostics::{Filter, Journal};
 use mcp_1c_rust::{Connection, Dump, Server};
 use serde_json::{Value, json};
 
@@ -213,6 +214,15 @@ impl Settings {
         }
         Ok(server)
     }
+    // Состояние журнала общее для проверки соединения и вызовов из ИИ.
+    fn logged(&self, pass: Result<String>, journal: &Journal) -> Result<Server> {
+        let mut server = pass
+            .and_then(|secret| self.server(secret))
+            .inspect_err(|e| journal.failed(&self.name, "connect", e))?;
+        server.journal = journal.clone();
+        server.label = self.name.clone();
+        Ok(server)
+    }
     fn prepare(&self, old: &Self, password: Option<String>) -> Result<String> {
         if self.id != old.id {
             return Err("Подключение изменилось".into());
@@ -246,11 +256,93 @@ impl Settings {
         Ok(())
     }
 }
+
+// Только настройки сеанса. В JSON профиля или в экспорт не записываем ни режим, ни журнал.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogRequest {
+    action: String,
+    enabled: bool,
+    bodies: bool,
+    base: String,
+    tool: String,
+    level: String,
+    search: String,
+    offset: usize,
+}
+#[tauri::command]
+pub async fn mcp_log(
+    app: tauri::AppHandle,
+    store: State<'_, Store>,
+    request: LogRequest,
+) -> Result<Value> {
+    let (journal, test) = using(store, |p| Ok((p.mcp_log.clone(), p.self_test)))?;
+    // Чтение архивов и экспорт не держат блокировку профиля и окна.
+    tauri::async_runtime::spawn_blocking(move || {
+        let filter = Filter {
+            base: request.base,
+            tool: request.tool,
+            level: request.level,
+            search: request.search,
+        };
+        match request.action.as_str() {
+            "configure" => journal.configure(request.enabled, request.bodies, false, true)?,
+            "clear" => journal.clear()?,
+            "list" => {}
+            "export" => {
+                let folder = if test {
+                    std::env::temp_dir()
+                } else {
+                    app.path()
+                        .download_dir()
+                        .map_err(|_| "Не найдена папка загрузок")?
+                };
+                let path = folder.join(format!("mcp-1c-{}.json", Uuid::new_v4()));
+                let count = journal.export(&filter, &path)?;
+                if test {
+                    // Самопроверка читает только что созданный временный файл и убирает его.
+                    let bytes = fs::read(&path).map_err(io)?;
+                    fs::remove_file(&path).map_err(io)?;
+                    let saved: Vec<Value> =
+                        serde_json::from_slice(&bytes).map_err(|_| "Неверный экспорт журнала")?;
+                    if saved.len() != count
+                        || saved
+                            .iter()
+                            .any(|r| r["level"] != "INFO" || r["response"][0]["Name"] != "СтрДлина")
+                    {
+                        return Err("Ошибка отбора журнала".into());
+                    }
+                }
+                return Ok(json!({"path":path,"count":count}));
+            }
+            _ => return Err("Неизвестная команда журнала".into()),
+        }
+        let mut page = journal.page(&filter, request.offset)?;
+        // Передаём тела как форматированный текст, чтобы JavaScript не округлял числа 1С.
+        for row in page["rows"]
+            .as_array_mut()
+            .ok_or("Ошибка формата журнала")?
+        {
+            for key in ["request", "response", "http_request", "http_response"] {
+                if let Some(data) = row.get_mut(key) {
+                    *data = Value::String(
+                        serde_json::to_string_pretty(data).map_err(|_| "Ошибка JSON журнала")?,
+                    );
+                }
+            }
+        }
+        page["status"] = journal.status();
+        Ok(page)
+    })
+    .await
+    .map_err(|_| "Ошибка чтения журнала MCP".to_string())?
+}
+
 #[tauri::command]
 pub fn mcp_settings(store: State<Store>) -> Result<Value> {
     using(store, |p| {
         Ok(
-            json!({"license":mcp_1c_rust::LICENSE,"settings":Config::load(p)?,"both":Server::catalog(true,true),"http":Server::catalog(true,false),"offline":Server::catalog(false,true),"reference":Server::catalog(false,false)}),
+            json!({"diagnostics":p.mcp_log.status(),"license":mcp_1c_rust::LICENSE,"settings":Config::load(p)?,"both":Server::catalog(true,true),"http":Server::catalog(true,false),"offline":Server::catalog(false,true),"reference":Server::catalog(false,false)}),
         )
     })
 }
@@ -261,15 +353,21 @@ pub async fn mcp_check(
     settings: Settings,
     password: Option<String>,
 ) -> Result<String> {
-    let pass = using(store, |p| {
-        settings.prepare(&Config::load(p)?.old(revision, settings.id)?, password)
+    let server = using(store, |p| {
+        settings.logged(
+            settings.prepare(&Config::load(p)?.old(revision, settings.id)?, password),
+            &p.mcp_log,
+        )
     })?;
-    let server = settings.server(pass)?;
     if settings.reference {
+        server
+            .call("bsl_syntax_help", json!({"query":"StrLen"}))
+            .await?;
         return Ok("Локальная справка BSL и шаблоны форм доступны".into());
     }
     let mut parts = vec![];
     if server.dump.is_some() {
+        server.call("reload_dump", json!({})).await?;
         parts.push("XML открыт".to_owned())
     }
     if server.online.is_some() {
@@ -343,13 +441,13 @@ pub(super) struct Bridge {
     pub(super) allowed: Vec<String>,
 }
 pub(super) fn connect(store: State<Store>, choice: Selection) -> Result<Bridge> {
-    let config = using(store, |p| Config::load(p))?;
+    let (config, journal) = using(store, |p| Ok((Config::load(p)?, p.mcp_log.clone())))?;
     let s = &config.bases[config.index(choice)?];
     if config.allowed.is_empty() {
         return Err("Проверьте общий список инструментов MCP".into());
     }
     Ok(Bridge {
-        server: s.server(s.password()?)?,
+        server: s.logged(s.password(), &journal)?,
         allowed: config.allowed,
     })
 }
@@ -369,11 +467,7 @@ impl Bridge {
         if !self.allowed.iter().any(|n| n == name) {
             return Err("Инструмент 1С запрещён".into());
         }
-        let result = self.server.call(name, args).await?;
-        if result.to_string().len() > 64000 {
-            return Err("Ответ 1С больше 64 КБ. Уточните отбор".into());
-        }
-        Ok(result)
+        self.server.call_limited(name, args, Some(64000)).await
     }
 }
 

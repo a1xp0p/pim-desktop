@@ -19,7 +19,9 @@ async function mcpContext(){
   const names=base?mcpCatalog(data,mcpSource(base)).filter(t=>s.allowed.includes(t.name)).map(t=>t.name):[];
   access.disabled=!names.length;
   access.dataset.revision=s.revision;
-  $('aiMcpInfo').textContent=base?base.name+' · '+(names.length?names.join(', '):'Выберите инструменты в настройках'):'';
+  const logging=data.diagnostics;
+  const warning=logging.enabled?(logging.bodies?'Запись JSON включена · ':'Журнал включён · '):'';
+  $('aiMcpInfo').textContent=base?warning+base.name+' · '+(names.length?names.join(', '):'Выберите инструменты в настройках'):'';
  };
  pick.onchange()
 }
@@ -31,6 +33,7 @@ async function mcpSettings(body,right,reload){
  const data=await invoke('mcp_settings');
  if(!form.isConnected)return;
  const {bases,allowed,active,revision}=data.settings;
+ mcpDiagnostics(form,data.diagnostics);
  right.insertAdjacentHTML('beforeend','<details><summary>mcp-1c-rust · MIT</summary><p style="white-space:pre-wrap">'+esc(data.license)+'</p></details>');
  form.innerHTML=`<label>Подключение<select id="mcpBase">${mcpOptions(bases)}<option value="">＋ Новое подключение</option></select></label>
  <label>Название<input name="label" maxlength="100" required placeholder="Например, Учебная база"></label>
@@ -102,4 +105,107 @@ async function mcpSettings(body,right,reload){
  $('mcpRemove').onclick=()=>action('mcp_remove');
  $('mcpTest').onclick=()=>action('mcp_check');
  form.onsubmit=e=>{e.preventDefault();action('mcp_save')};
+}
+
+// Отладка управляется независимо от формы базы и не требует её сохранения.
+function mcpDiagnostics(form,initial){
+ const bar=document.createElement('div');
+ bar.id='mcpDebugBar';
+ bar.innerHTML=`<button type="button" class="outline" id="mcpLogOpen">Журнал и отладка</button><small id="mcpLogState"></small>`;
+ form.before(bar);
+ let state=initial;
+ function badge(){
+  $('mcpLogState').textContent=state.error?'Ошибка записи журнала':state.enabled?(state.bodies?'Запись с JSON':'Запись событий'):'Отладка выключена';
+  bar.classList.toggle('recording',state.enabled);
+ }
+ badge();
+ $('mcpLogOpen').onclick=async()=>{
+  const dialog=document.createElement('dialog');
+  dialog.id='mcpLogDialog';
+  dialog.setAttribute('aria-labelledby','mcpLogTitle');
+  dialog.innerHTML=`<div class="row"><h2 id="mcpLogTitle">Журнал MCP · 1С</h2><button class="primary" id="mcpLogClose">Закрыть</button></div>
+  <div class="row logOptions">
+    <label><input type="checkbox" id="mcpDebug"> Отладочный режим</label>
+    <label><input type="checkbox" id="mcpBodies"> Записывать запросы и ответы в JSON</label>
+  </div>
+  <small>Настройки действуют сразу и сбрасываются при выходе. Хранятся до ${state.files} файлов по ${state.mib} МиБ. Журнал остаётся на устройстве до очистки или замены старых записей.</small>
+  <p class="logPrivacy">JSON может содержать персональные данные и код 1С. Проверьте записи перед передачей. Для каждого поля JSON действует предел 64 КиБ.</p>
+  <div class="logFilters">
+   <select id="logBase" aria-label="База"></select><select id="logTool" aria-label="Инструмент"></select>
+   <select id="logLevel" aria-label="Уровень"><option value="">Все уровни</option><option>DEBUG</option><option>INFO</option><option>ERROR</option></select>
+   <input type="search" id="logText" placeholder="Поиск по журналу" aria-label="Поиск по журналу">
+  </div>
+  <div class="row logCommands">
+   <button id="logRefresh" class="outline">Обновить</button><button id="logReset">Сбросить фильтры</button>
+   <button id="logExport" class="outline" title="Все найденные записи в папку загрузок">Экспорт JSON</button>
+   <button id="logClear">Очистить всё</button>
+  </div>
+  <div id="logConfirm" hidden>Удалить весь журнал, включая архивы и записи вне фильтра? Экспортированные файлы сохранятся.
+   <div class="row"><button id="logCancel">Отмена</button><button id="logErase" class="outline">Удалить журнал</button></div>
+  </div>
+  <div role="status" id="logNotice"></div>
+  <div id="logList"></div>
+  <div class="row"><small id="logCount"></small><button id="logPrev">← Новее</button><button id="logNext">Старше →</button></div>`;
+  document.body.append(dialog);
+  const debug=$('mcpDebug'),bodies=$('mcpBodies'),list=$('logList'),notice=$('logNotice');
+  const base=$('logBase'),tool=$('logTool'),level=$('logLevel'),search=$('logText');
+  let offset=0,timer;
+  function toggles(){
+   debug.checked=state.enabled;bodies.checked=state.bodies;bodies.disabled=!debug.checked;
+  }
+  function options(el,title,values){
+   const old=el.value;
+   el.replaceChildren(new Option(title,''));
+   for(const v of values)if(v)el.add(new Option(v,v));
+   if(old&&values.includes(old))el.value=old;
+  }
+  function entry(r){
+   const item=document.createElement('details'),head=document.createElement('summary');
+   const when=new Date(r.time);
+   head.textContent=[when.toLocaleString('ru-RU'),r.level,r.base,r.tool,r.event==='start'?'Начало':r.source,r.method,r.status,r.event==='finish'?r.ms+' мс':'',r.bytes!=null?r.bytes+' Б':''].filter(Boolean).join(' · ');
+   item.append(head);item.dataset.level=r.level;
+   const note=document.createElement('small');note.textContent=[r.id,r.route,r.error].filter(Boolean).join(' · ');item.append(note);
+   // Не интерпретируем HTML из базы. Числа в JSON уже отформатированы на стороне Rust.
+   for(const [key,title] of [['request','Запрос MCP'],['response','Ответ MCP'],['http_request','Запрос HTTP'],['http_response','Ответ HTTP']]){
+    if(r[key]==null)continue;
+    const label=document.createElement('b'),pre=document.createElement('pre');
+    label.textContent=title;pre.textContent=r[key];item.append(label,pre);
+   }
+   return item;
+  }
+  async function load(action='list',start=0){
+   clearTimeout(timer);
+   if(!dialog.open||dialog.inert)return;
+   const focus=document.activeElement;
+   dialog.inert=true;notice.textContent='';$('logConfirm').hidden=true;
+   try{
+    const request={action,enabled:debug.checked,bodies:debug.checked&&bodies.checked,base:base.value,tool:tool.value,level:level.value,search:search.value.trim(),offset:start};
+    const data=await invoke('mcp_log',{request});
+    if(!dialog.open)return;
+    if(action==='export'){notice.textContent='Сохранено записей — '+data.count+'. Файл — '+data.path;return}
+    state=data.status;badge();offset=start;
+    options(base,'Все базы',data.bases);options(tool,'Все инструменты',data.tools);
+    list.replaceChildren(...data.rows.map(entry));list.scrollTop=0;
+    if(!data.rows.length)list.textContent='Записей нет. Проверьте фильтры или включите отладку и выполните вызов 1С.';
+    $('logCount').textContent=data.rows.length?(start+1)+'–'+(start+data.rows.length)+' из '+data.total:'Нет записей';
+    $('logPrev').disabled=start===0;$('logNext').disabled=start+data.rows.length>=data.total;
+    $('logExport').disabled=!data.total;
+    if(state.error)notice.textContent='Не удалось записать события. Проверьте права и свободное место.';
+   }catch(e){notice.textContent=String(e)}finally{dialog.inert=false;toggles();if(dialog.open&&dialog.contains(focus)&&!focus.disabled)focus.focus({preventScroll:true})}
+  }
+  $('mcpLogClose').onclick=()=>dialog.close();
+  dialog.onclose=()=>{clearTimeout(timer);dialog.remove()};
+  debug.onchange=bodies.onchange=()=>load('configure');
+  base.onchange=level.onchange=tool.onchange=()=>load();
+  search.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>load(),350)};
+  $('logReset').onclick=()=>{base.value=level.value=tool.value=search.value='';return load()};
+  $('logRefresh').onclick=()=>load();
+  $('logPrev').onclick=()=>load('list',Math.max(0,offset-25));
+  $('logNext').onclick=()=>load('list',offset+25);
+  $('logExport').onclick=()=>load('export');
+  $('logClear').onclick=()=>{$('logConfirm').hidden=false};
+  $('logCancel').onclick=()=>{$('logConfirm').hidden=true};
+  $('logErase').onclick=()=>{base.value=level.value=tool.value=search.value='';return load('clear')};
+  toggles();dialog.showModal();await load();
+ };
 }

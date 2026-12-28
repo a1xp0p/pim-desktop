@@ -120,6 +120,8 @@ impl Task {
 #[derive(Serialize)]
 struct Profile {
     self_test: bool,
+    #[serde(skip)]
+    mcp_log: mcp_1c_rust::diagnostics::Journal,
     tasks: Vec<Task>,
     notes: Vec<Note>,
     #[serde(skip)]
@@ -266,6 +268,11 @@ impl Profile {
         let mut profile = Self {
             people,
             self_test: false,
+            // Как и настройки подключения, журнал живёт рядом с каталогом профиля.
+            mcp_log: mcp_1c_rust::diagnostics::Journal::new(path.with_file_name(format!(
+                "{}-mcp.log",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ))),
             path,
             tasks: vec![],
             notes: vec![],
@@ -698,6 +705,7 @@ fn main() {
             transfer::profile_transfer,
             write_task,
             mcp::mcp_settings,
+            mcp::mcp_log,
             mcp::mcp_epf,
             mcp::mcp_save,
             mcp::mcp_remove,

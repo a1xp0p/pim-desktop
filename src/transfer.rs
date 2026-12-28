@@ -398,13 +398,26 @@ mod tests {
             p.path.file_name().unwrap().to_string_lossy()
         ));
         fs::write(&local_mcp, br#"{"bases":[{"name":"PrivateDemo"}]}"#).unwrap();
+        p.mcp_log.configure(true, true, false, true).unwrap();
+        p.mcp_log.failed("Test", "test", "demo");
+        let local_log = local_mcp.with_extension("log");
+        assert!(local_log.is_file());
         let snapshot = export(&p, &base).unwrap();
+        assert!(!snapshot.join(local_log.file_name().unwrap()).exists());
         assert!(!snapshot.join(local_mcp.file_name().unwrap()).exists());
         assert!(!snapshot.join("Файлы").exists());
         assert!(!snapshot.join("profile.lock").exists());
         let id = import(&p, &snapshot, Path::new("")).unwrap();
         let restored = folder(&base, id);
         assert!(local_mcp.exists());
+        assert!(
+            !restored
+                .with_file_name(format!(
+                    "{}-mcp.log",
+                    restored.file_name().unwrap().to_string_lossy()
+                ))
+                .exists()
+        );
         assert!(
             !restored
                 .with_file_name(format!(

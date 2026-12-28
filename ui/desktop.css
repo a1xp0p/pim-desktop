@@ -168,3 +168,29 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 #agendaDialog button:disabled{opacity:.5;cursor:default}
 #mcpForm{max-width:680px;margin:0 auto;padding:10px}#mcpForm label{margin-bottom:10px}#mcpForm .aiCheck{padding:5px 0;border-bottom:1px solid var(--line)}#mcpForm small,#aiMcpInfo{color:var(--muted);overflow-wrap:anywhere}#mcpForm [hidden]{display:none}
 #mcpForm .mcpLimits{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}#mcpForm .mcpLimits input,#aiMcpBase{width:100%;min-width:0}#mcpForm [role=status]{overflow-wrap:anywhere}#mcpDelete{margin-right:auto}#aiMcpBase{margin-bottom:8px}
+
+/* Диагностика отделена от редактирования подключения. */
+#mcpDebugBar{max-width:660px;margin:0 auto 12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#mcpDebugBar.recording small,#mcpLogDialog [data-level=ERROR] summary,#logClear,#logErase{color:#943e25}
+#mcpLogDialog{width:min(980px,95vw);max-height:94vh;overflow:auto;padding:20px 24px}
+#mcpLogDialog h2,#mcpLogDialog input{margin:0}
+#mcpLogDialog .row{flex-wrap:wrap;gap:6px 12px}
+#mcpLogClose,#logPrev,#logExport{margin-left:auto}
+#mcpLogDialog .logOptions{margin:14px 0 6px;gap:12px 24px}
+#mcpLogDialog label{display:flex;align-items:center;gap:7px;cursor:pointer}
+#mcpLogDialog input[type=checkbox]{width:17px;height:17px}
+#mcpLogDialog .logPrivacy,#logConfirm{padding:9px 12px;background:var(--soft);border-radius:8px;font-size:13px}
+#mcpLogDialog .logFilters{display:grid;grid-template-columns:1fr 1.4fr 1fr 1.5fr;gap:8px}
+#mcpLogDialog select,#mcpLogDialog input{width:100%;min-width:0;font:inherit}
+#mcpLogDialog select{background:white;border:1px solid var(--line);border-radius:7px;padding:8px}
+#mcpLogDialog button:disabled{opacity:.5;cursor:default}
+#mcpLogDialog .logCommands{margin:10px 0}
+#logList{height:clamp(150px,40vh,500px);background:white;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px;margin:10px 0}
+#logList details{padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#logList summary{cursor:pointer;font-size:14px}
+#logList [data-level=DEBUG] summary{color:var(--dim)}
+#logList details[open] summary{font-weight:600;margin-bottom:6px}
+#logList b{display:block;font-size:13px;margin:10px 0 4px}
+#logList pre{background:#f3f6f7;padding:12px;border-radius:6px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;margin:0;user-select:text}
+#logNotice{overflow-wrap:anywhere;user-select:text;color:var(--gold)}
+@media(max-width:780px){#mcpLogDialog .logFilters{grid-template-columns:1fr 1fr}}

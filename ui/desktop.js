@@ -359,6 +359,24 @@ function desktopWorkspace(){
   before.requestSubmit();
   for(let i=0;i<100&&(before.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
   if(before.isConnected||$('mcpMode')?.value!=='reference'||!body.querySelector('[value="bsl_syntax_help"]')?.checked)throw Error('MCP save');
+  // В тестовом профиле записываем только встроенную справку, без данных рабочей базы.
+  await $('mcpLogOpen').onclick();
+  if($('mcpDebug').checked||$('mcpBodies').checked||!$('mcpBodies').disabled)throw Error('MCP debug default');
+  await $('logErase').onclick();
+  $('mcpDebug').checked=true;await $('mcpDebug').onchange();
+  $('mcpBodies').checked=true;await $('mcpBodies').onchange();
+  if(!$('mcpBodies').checked)throw Error('MCP debug enable '+$('logNotice').textContent);
+  await $('mcpTest').onclick();
+  await $('logRefresh').onclick();
+  if(!$('logList').textContent.includes('СтрДлина')||!$('logList').textContent.includes('StrLen'))throw Error('MCP debug JSON '+$('logNotice').textContent);
+  $('logLevel').value='INFO';await $('logLevel').onchange();
+  if($('logList').querySelectorAll('details').length!==1)throw Error('MCP debug filter');
+  await $('logExport').onclick();
+  if(!$('logNotice').textContent.includes('Сохранено записей — 1.'))throw Error('MCP debug export');
+  $('mcpDebug').checked=false;await $('mcpDebug').onchange();
+  $('logClear').click();await $('logErase').onclick();
+  if($('mcpBodies').checked||$('logList').querySelector('details'))throw Error('MCP debug clear');
+  $('mcpLogClose').click();
   // Вторая база проверяет выбор в чате без отправки данных и сетевого подключения.
   $('mcpBase').value='';$('mcpBase').onchange();
   const second=$('mcpForm');
