@@ -45,7 +45,10 @@ header #aiNav{margin-left:0;padding:6px 12px;font-size:16px}
 #aiComposer{border:1px solid #c5c6bf;border-radius:12px;padding:9px 12px;background:white}
 #aiComposer:focus-within{border-color:#ad854c}
 #aiComposer textarea{border:0;outline:0;max-height:30vh;min-height:54px;padding:5px}
-#aiComposer>div{display:flex;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
+button.recording{background:#a23133;color:white;border-color:#a23133}
+.voiceNote:empty{display:none}
+#aiDestination{flex:1}
+#aiComposer>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 #aiSend:disabled{opacity:.55}
 .aiChange{padding:10px 0}
 .aiChange div{background:#e5f1ed;padding:8px;margin-top:4px}

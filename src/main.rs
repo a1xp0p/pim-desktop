@@ -20,6 +20,7 @@ mod notes;
 mod telegram;
 mod transfer;
 mod updates;
+mod voice;
 use notes::Note;
 type Result<T> = std::result::Result<T, String>;
 fn now() -> i64 {
@@ -720,6 +721,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            voice::dictate,
             load,
             messenger::messenger,
             connectors::channel_request,

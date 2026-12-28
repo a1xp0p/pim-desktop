@@ -135,9 +135,10 @@ function internalMessenger(left,body,right,run,local){
   body.innerHTML='<div id="messages"></div>'+(task?'<div class="buttons"><button id="cancelTopic">×</button>Комментарий к задаче · '+esc(task.title)+'</div><small>Участники получат название и идентификатор задачи вместе с комментарием.</small>':'')+'<form class="internalForm"><textarea required rows="3" maxlength="8000" placeholder="Сообщение"></textarea><div class="buttons"><button class="primary">Отправить</button><small>Ctrl+Enter</small></div></form>';
   if(task)$('cancelTopic').onclick=()=>{s.task=null;conversation(s)};
   const form=body.lastChild,input=form.firstChild;
+  dictation.attach(input,form.querySelector('button.primary'));
   input.value=draft.text;input.oninput=()=>{draft.text=input.value;draft.id=crypto.randomUUID()};
   form.onsubmit=e=>{
-   e.preventDefault();if(draft.sending||!draft.text.trim())return;
+   e.preventDefault();if(dictation.busy(input)||draft.sending||!draft.text.trim())return;
    draft.sending=true;form.inert=true;
    const id=draft.id;
    api({op:'send',to,text:draft.text,id,task}).then(()=>{

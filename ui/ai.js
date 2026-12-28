@@ -169,7 +169,9 @@ function aiWorkspace(){
   $('aiSend').disabled=!active();
   $('aiDestination').textContent=active()?new URL(active().url).host+' · до 32 сообщений':'Нет подключения';
  }
+ dictation.attach($('aiInput'),$('aiSend'));
  function reset(c){
+  dictation.cancel($('aiInput'));
   $('aiMcp').checked=false;
   extras.clear();chat=c||blank();scope=[];$('aiInput').value='';$('aiSearch').value='';info('');render();
   if(chat.messages.length)info('Материалы выбираются заново. Предыдущие ответы остаются в истории.');
@@ -189,7 +191,7 @@ function aiWorkspace(){
   const again=document.createElement('button');again.textContent=key==='tools'?'Изменить инструменты':'Настроить профиль';
   again.onclick=()=>key==='tools'?permissions():settings(chat.model);host.append(again);again.click();
  }
- function hide(){extras.clear();detach();panel.hidden=true;document.body.classList.remove('aiShown');scope=[];$('aiNav').classList.remove('active')}
+ function hide(){dictation.cancel($('aiInput'));extras.clear();detach();panel.hidden=true;document.body.classList.remove('aiShown');scope=[];$('aiNav').classList.remove('active')}
  async function open(where){
   if(!panel.hidden)return close();
   if(!ready||desk.busy()||notes.busy()||!await flush()||!await notes.finish()||!await agenda.finish())return;
@@ -245,6 +247,7 @@ function aiWorkspace(){
   return {mcp:$('aiMcp').checked?{id:$('aiMcpBase').value,revision:$('aiMcp').dataset.revision}:null,model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed};
  }
  async function send(){
+  if(dictation.busy($('aiInput')))return;
   if(!active()||pending||busy)return;
   const template=extras.selected(db.templates||[]);
   const content=$('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':extras.names().length?'Проанализируй вложения':'');if(!content)return;
@@ -322,7 +325,7 @@ function aiWorkspace(){
   async find(q){await init();return db.chats.filter(c=>[c.title,...c.messages.map(m=>m.content)].join(' ').toLowerCase().includes(q))},
   async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
   active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
-  await open();if(panel.hidden||tools.length!==8)throw Error('ai tools');
+  await open();await dictation.test($('aiInput'));if(panel.hidden||tools.length!==8)throw Error('ai tools');
   const first=items.find(d=>d.kind==='task');add(first.id);
   const req=await request();if(req.scope.length!==1||req.scope[0].id!==first.id)throw Error('ai scope');
   const files=new DataTransfer();files.items.add(new File(['fixture'],'sample.txt'));$('aiPickFiles').files=files.files;$('aiPickFiles').onchange();

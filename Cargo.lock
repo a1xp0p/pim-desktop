@@ -2438,9 +2438,10 @@ dependencies = [
 
 [[package]]
 name = "pim"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "base64 0.21.7",
+ "flate2",
  "futures-util",
  "imap",
  "keyring",
@@ -2448,6 +2449,7 @@ dependencies = [
  "mail-parser",
  "mcp-1c-rust",
  "native-tls",
+ "pim-speech-model",
  "reqwest",
  "serde",
  "serde_json",
@@ -2455,9 +2457,14 @@ dependencies = [
  "tauri",
  "tauri-build",
  "time",
+ "tinyasr",
  "uuid",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "pim-speech-model"
+version = "0.1.0"
 
 [[package]]
 name = "pin-project-lite"
@@ -3524,6 +3531,10 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

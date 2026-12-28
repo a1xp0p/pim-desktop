@@ -262,6 +262,7 @@ function desktopWorkspace(){
   from.onchange=()=>draft.sender=from.value;
   const sync=()=>$('fromBox').hidden=prefs.channels.find(c=>c.id===channel)?.method!=='email';
   $('route').onchange=e=>{channel=e.target.value;sync()};sync();
+  dictation.attach($('talkText'),$('sendTalk'));
   $('talkText').oninput=e=>draft.text=e.target.value;
   $('attachTalk').onclick=()=>$('talkFiles').click();
   $('talkFiles').onchange=run(async e=>{
@@ -278,6 +279,7 @@ function desktopWorkspace(){
    if(d.detach!==undefined){draft.parts.splice(+d.detach,1);roster()}
   });
   $('sendTalk').onclick=run(async()=>{
+   if(dictation.busy($('talkText')))return;
    if(readOnly||!channel||!draft.text.trim()&&!draft.parts.length)return;
    const route=prefs.channels.find(c=>c.id===channel);
    const msg={id:crypto.randomUUID(),contact:p.id,channel,address:p.routes[channel],at:Math.floor(Date.now()/1000),body:draft.text,parts:draft.parts,queued:true};
