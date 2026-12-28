@@ -35,6 +35,20 @@ header #aiNav{margin-left:0;padding:6px 12px;font-size:16px}
 #aiConversation .aiUser{align-self:flex-end;background:#f6f1e7;border-radius:12px 12px 2px 12px;padding:12px 16px;max-width:88%}
 #aiConversation .aiUser b{color:#8e6636}
 #aiConversation .aiAnswer{padding:0 6px;font-size:15px;line-height:1.6}
+#aiConversation .aiAnswer>div{white-space:normal}
+.aiAnswer :is(p,ul,ol){margin:.45em 0}
+.aiAnswer h3{margin:1em 0 .4em;color:#215e58;font-size:17px}
+.aiAnswer code{background:#edf2f1;padding:2px 4px;border-radius:4px;font-size:.92em}
+.aiAnswer pre{background:#edf2f1;border-radius:8px;overflow:auto;padding:12px}
+.aiAnswer img{display:block;max-width:100%;max-height:52vh;border-radius:8px}
+.aiGrid{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:12px 0}
+.aiGrid table{width:100%;border-spacing:0;font-size:14px;font-variant-numeric:tabular-nums}
+.aiGrid :is(th,td){position:static;text-align:left;vertical-align:top;min-width:7em;padding:8px 12px;border:0}
+.aiGrid th{background:#e2eee9;color:#215e58}
+.aiGrid tr:nth-child(even){background:#f6f8f7}
+#aiWorkspace .aiLink,#aiWorkspace #aiSyntax{display:inline;padding:0;color:#15695f;text-decoration:underline;text-underline-offset:3px;white-space:normal;overflow-wrap:anywhere}
+#aiWorkspace #aiSuggestions{justify-content:flex-start;max-height:14vh;overflow:auto;font-size:13px;color:var(--dim)}
+#aiWorkspace #aiSuggestions button{background:#e6f1ec;color:#215e58;padding:4px 8px}
 #aiConversation .aiLog{border-left:2px solid #549588;padding:3px 8px;margin:2px 0}
 #aiConversation .aiLog button{display:inline;padding:2px 6px;color:#226c62}
 .aiWelcome{margin:auto;text-align:center;padding:12px 0}

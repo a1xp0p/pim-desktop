@@ -68,14 +68,14 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
   <section><div class="head"><button id="aiFold">«</button><select aria-label="Профиль модели" id="aiModel"></select><button id="aiEdit">Настроить</button><button id="aiDelete" title="Удалить диалог">Удалить</button></div>
    <div id="aiConversation"></div>
    <div id="aiInfo" role="status"></div>
-   <form id="aiComposer"><textarea rows="3" maxlength="16000" id="aiInput" placeholder="Сообщение для ИИ · Ctrl+Enter для отправки, Enter для переноса"></textarea>
-   <div><small id="aiDestination"></small><button class="primary" id="aiSend">Отправить ↗</button></div></form>
+   <form id="aiComposer"><div id="aiSuggestions" hidden></div><textarea rows="3" maxlength="16000" id="aiInput" placeholder="Сообщение для ИИ · Ctrl+Enter для отправки, Enter для переноса"></textarea>
+   <div><button type="button" id="aiSyntax">@ Контакт · Словарь</button><small id="aiDestination"></small><button class="primary" id="aiSend">Отправить ↗</button></div></form>
   </section>
   <aside id="aiRight"><div class="head"><h2>Контекст</h2><button id="aiClose" title="Закрыть">×</button></div>
    <div id="aiUsage"></div><select id="aiTemplate" aria-label="Инструмент ИИ"></select>
    <div id="aiFilesList"></div><input id="aiPickFiles" type="file" multiple hidden><button class="outline" id="aiAttachments">＋ Файлы к запросу</button>
    <div id="aiSelected"></div><button class="outline" id="aiCurrent">＋ Текущий объект</button>
-   <label>Добавить материалы<select id="aiKind"><option value="task">Задачи</option><option value="note">Заметки</option><option value="file">Текстовые файлы</option><option value="mail">Почта</option><option value="event">События</option><option value="record">Записи</option><option value="service">ИТ-сервисы</option><option value="person">Контакты</option></select></label>
+   <label>Добавить материалы<select id="aiKind"><option value="task">Задачи</option><option value="note">Заметки</option><option value="file">Файлы (текст или карточка)</option><option value="mail">Почта</option><option value="event">События</option><option value="record">Записи</option><option value="service">ИТ-сервисы</option><option value="person">Контакты</option></select></label>
    <input type="search" id="aiSearch" placeholder="Найти по названию или тексту"><div id="aiList"></div>
    <label id="aiMode"><input type="checkbox" id="aiDirect" checked> Передавать текст сразу</label>
    <small id="aiHint"></small>
@@ -104,4 +104,4 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
 <div class="columnActions"><button type="button" id="defaultColumns">Сбросить</button><button type="button" id="cancelColumns">Отмена</button><button class="primary">Применить</button></div>
 </form>
 </dialog>
-<dialog id="newTask"></dialog><script src="forms.js"></script><script src="task-form.js"></script><script src="rich.js"></script><script src="columns.js"></script><script src="layout.js"></script><script src="files.js"></script><script src="data-table.js"></script><script src="notes.js"></script><script src="calendar.js"></script><script src="mail.js"></script><script src="agenda.js"></script><script src="voice.js"></script><script src="ai.js"></script><script src="mcp-picker.js"></script><script src="mcp.js"></script><script src="messenger.js"></script><script src="desktop.js"></script><script src="records.js"></script><script src="profile.js"></script><script src="services.js"></script><script src="global.js"></script><script src="objects.js"></script><script src="assistant-tools.js"></script><script src="connectors.js"></script><script src="app.js"></script></html>
+<dialog id="newTask"></dialog><script src="forms.js"></script><script src="task-form.js"></script><script src="rich.js"></script><script src="columns.js"></script><script src="layout.js"></script><script src="files.js"></script><script src="data-table.js"></script><script src="notes.js"></script><script src="calendar.js"></script><script src="mail.js"></script><script src="agenda.js"></script><script src="voice.js"></script><script src="ai-format.js"></script><script src="ai.js"></script><script src="mcp-picker.js"></script><script src="mcp.js"></script><script src="messenger.js"></script><script src="desktop.js"></script><script src="records.js"></script><script src="profile.js"></script><script src="services.js"></script><script src="global.js"></script><script src="objects.js"></script><script src="assistant-tools.js"></script><script src="connectors.js"></script><script src="app.js"></script></html>

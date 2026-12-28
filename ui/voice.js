@@ -108,7 +108,7 @@ const dictation=(()=>{
  }
  function attach(field,before){
   const button=document.createElement('button'),note=document.createElement('small');
-  button.type='button';button.textContent='🎙 Диктовать';
+  button.type='button';button.className='voiceButton';button.textContent='🎙 Диктовать';
   button.title='Голосовой ввод на русском языке · до 2 минут';
   note.className='voiceNote';note.setAttribute('role','status');
   before.before(button,note);
@@ -124,7 +124,8 @@ const dictation=(()=>{
  window.addEventListener('pagehide',()=>{if(current)finish(current)});
  // Самопроверка использует искусственную тишину без доступа к микрофону.
  async function test(field){
-  const button=field.form.querySelector("button[type=button]"),note=button.nextElementSibling;
+  // В форме могут быть и другие кнопки, например словарь помощника.
+  const button=field.form.querySelector(".voiceButton"),note=button.nextElementSibling;
   field.value="До после";
   field.setSelectionRange(2,2);
   if(insert(field,"слово")||field.value!=="До слово после")throw Error("voice insertion");

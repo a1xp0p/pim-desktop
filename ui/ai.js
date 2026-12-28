@@ -2,7 +2,7 @@
 function aiWorkspace(){
  const panel=$('aiPanel'),modal=$('aiModal'),layout=panelLayout($('aiWorkspace'),$('aiLeft'),$('aiFold'));
  const extras=aiExtras();
- const labels={person:'Контакт',event:'Событие',service:'ИТ-сервис',record:'Запись',task:'Задача',note:'Заметка',file:'Файл',mail:'Письмо'};
+ const labels=aiWords;
  const presets={
   'OpenAI':'https://api.openai.com/v1/responses','Chat Completions':'https://api.openai.com/v1/chat/completions',
   DeepSeek:'https://api.deepseek.com/chat/completions','Ollama':'http://127.0.0.1:11434/v1/chat/completions','LM Studio':'http://127.0.0.1:1234/v1/chat/completions'};
@@ -120,6 +120,7 @@ function aiWorkspace(){
   $('aiList').innerHTML=filtered.slice(0,60).map(d=>`<button data-add="${d.id}">＋ ${esc(d.title||'Без темы')}</button>`).join('')||'<small>Нет доступных материалов</small>';
  }
  function context(){
+  suggest();
   extras.update(db.templates||[],chat.stats);
   $('aiSelected').innerHTML=scope.map(id=>`<span><button data-goto="${id}" title="Открыть карточку">${labels[entry(id).kind]} · ${esc(entry(id).title||'Без темы')}</button><button data-drop="${id}" title="Убрать из контекста">×</button></span>`).join('')||'<small>Материалы не выбраны</small>';
   $('aiCatalog').textContent='Инструменты ИИ · '+db.allowed.length;
@@ -138,7 +139,8 @@ function aiWorkspace(){
   for(const n of notes.entries())if(!n.trash&&!entry(n.id)){
    if(n.service)push(n,'service',n.title,[n.purpose,n.vendor,n.state,n.environment].filter(Boolean).join('\n'));
    if(n.custom)push(n,'record',n.title,n.body.join('\n'));
-   if(n.file)push(n,'record',n.title,'Карточка файла · '+n.size+' байт. Содержимое не прикреплено.')
+   // Для двоичных и отсутствующих файлов доступна только ссылка на карточку.
+   if(n.file)items.push({id:n.id,kind:'file',title:n.title,revision:0,cardOnly:true,text:'Карточка файла · '+n.size+' байт. Содержимое не прикреплено.'})
   }
   for(const m of agenda.mail.entries())if(m.folder!=='trash'&&!entry(m.id))push(m,'mail',m.subject||'Без темы',[m.to,m.body].join('\n'));
   scope=scope.filter(entry);
@@ -152,14 +154,19 @@ function aiWorkspace(){
   const docs=[];
   for(const id of scope){
    const d=entry(id);
-   const text=d.kind==='file'?new TextDecoder().decode(await invoke('preview_file',{id})):d.text;
+   const text=d.kind==='file'&&!d.cardOnly?new TextDecoder().decode(await invoke('preview_file',{id})):d.text;
    docs.push({...d,text:d.kind==='mail'?text:Array.from(text.slice(0,24000)).slice(0,12000).join('')});
   }
   return docs;
  }
  function conversation(){
   const area=$('aiConversation');
-  area.innerHTML=chat.messages.map((m,i)=>`<article class="${m.role==='user'?'aiUser':'aiAnswer'}"><b>${m.role==='user'?'Вы':esc(active()?.name||'ИИ')}</b><div>${esc(m.content)}</div></article>${chat.events.filter(e=>e.index===i).map(e=>`<small class="aiLog">${esc(e.label)} ${e.id?`<button data-open="${e.id}" data-type="${e.kind}">Открыть →</button>`:''}</small>`).join('')}`).join('')||
+  area.innerHTML=chat.messages.map((m,i)=>{
+   const events=chat.events.filter(e=>e.index===i),user=m.role==='user';
+   const body=user?esc(m.content):aiMarkdown(m.content,new Set(events.map(e=>e.id).filter(Boolean)));
+   return `<article class="${user?'aiUser':'aiAnswer'}"><b>${user?'Вы':esc(active()?.name||'ИИ')}</b><div>${body}</div></article>`+
+    events.map(e=>`<small class="aiLog">${esc(e.label)} ${e.id?`<button data-open="${esc(e.id)}">Открыть →</button>`:''}</small>`).join('')
+  }).join('')||
    `<div class="aiWelcome"><div>✧</div><h1>Помощник PIM</h1><p>${active()?'Выберите материалы справа или начните с вопроса.':'Добавьте подключение к модели, чтобы начать диалог.'}</p>
    ${active()?['Составь план по выбранным задачам','Сделай краткую выжимку из заметок','Подготовь черновик ответа на письмо'].map(t=>`<button data-prompt="${t}">${t}</button>`).join(''):'<button class="primary" data-setup>＋ Подключить модель</button>'}</div>`;
   area.scrollTop=area.scrollHeight;
@@ -257,7 +264,7 @@ function aiWorkspace(){
   busy=true;$('aiWorkspace').inert=true;info('Ожидание ответа…');
   try{
    const req=await request(true);
-   req.history=req.history.slice(-31);req.history.push({role:'user',content});
+   req.history=req.history.slice(-31);req.history.push({role:'user',content:aiQuery(content,req.scope,req.mcp)});
    $('aiStop').hidden=false;
    const start=performance.now();
    const result=await invoke('ai_ask',{request:req});
@@ -298,19 +305,56 @@ function aiWorkspace(){
  $('aiPreview').onclick=run(async()=>{
   const r=await request();
   popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>История · до 31 предыдущего сообщения из этого диалога, текущий вопрос и правила. ${esc($('aiHint').textContent)}</p>
-   <div class="aiPlain">${esc([r.rules,...r.history.slice(-31).map(t=>t.content),$('aiInput').value].filter(Boolean).join('\n\n'))}</div>
+   <div class="aiPlain">${esc([r.rules,...r.history.slice(-31).map(t=>t.content),aiQuery($('aiInput').value.trim(),r.scope,r.mcp)].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${esc(d.text)}</div>`).join('')}`);
  });
  $('aiConversation').onclick=run(async e=>{
   const b=e.target.closest('button');if(!b)return;
   const d=b.dataset;
+  if(d.web)return invoke('open_web_link',{address:d.web});
+  if(d.image){
+   const img=new Image();
+   img.referrerPolicy='no-referrer';img.alt=b.textContent;
+   img.onerror=()=>{img.replaceWith(b);info('Не удалось загрузить изображение',true)};
+   b.replaceWith(img);img.src=d.image;return
+  }
   if('setup' in d)return settings();
   if(d.prompt){$('aiInput').value=d.prompt;$('aiInput').focus()}
   if(d.open){await close();if(!panel.hidden)return;
    return objects.jump(d.open);
   }
  });
+ // Выбор в подсказке — явное добавление материала. Простое упоминание
+ // не раскрывает модели имена однофамильцев или содержимое карточек.
+ const input=$('aiInput'),suggestions=$('aiSuggestions');
+ function suggest(){
+  const caret=input.selectionStart;
+  const match=input.value.slice(0,caret).match(/(?<![\p{L}\p{N}_.+@-])@([\p{L}\p{N}_-]*)$/u);
+  suggestions.replaceChildren();suggestions.hidden=!match;
+  if(!match)return;
+  const q=match[1].toLowerCase();
+  const peopleFound=items.filter(d=>d.kind==='person'&&d.title.toLowerCase().includes(q));
+  suggestions.textContent=peopleFound.length?'В контекст · ':'Контакт не найден. Модель получит только текст упоминания.';
+  for(const person of peopleFound.slice(0,8)){
+   const button=document.createElement('button');button.type='button';
+   button.textContent=(scope.includes(person.id)?'✓ ':'＋ ')+person.title;
+   button.title=person.text||person.title;
+   button.onclick=()=>{
+    const name=person.title.replaceAll('"','”');
+    const token='@'+(/^[\p{L}\p{N}_-]+$/u.test(name)?name:'"'+name+'"')+' ';
+    const end=caret+input.value.slice(caret).match(/^[\p{L}\p{N}_-]*/u)[0].length;
+    if(input.value.length+token.length-(end-match.index)>input.maxLength)return info('Слишком длинный запрос',true);
+    add(person.id);if(!scope.includes(person.id))return;
+    input.setRangeText(token,match.index,end,'end');input.focus();suggest()
+   };
+   suggestions.append(button)
+  }
+ }
+ input.addEventListener('input',suggest);
+ input.addEventListener('click',suggest);
+ input.addEventListener('keyup',e=>{if(e.key.startsWith('Arrow')||['Home','End'].includes(e.key))suggest()});
+ $('aiSyntax').onclick=()=>popup('Словарь PIM',`<p>Начните с @ и выберите контакт. Карточка появится справа в контексте. Чтобы убрать её, нажмите ×. Без выбора @Анна и @"Анна Орлова" передают только введённое имя.</p><p>${Object.values(labels).join(' · ')}</p><p>${aiOnecWords.join(" · ")} — данные 1С через mcp-1c-rust. Выберите подключение справа и разрешите доступ к 1С. Модель получит указание использовать инструменты выбранной базы.</p><p>Пишите название объекта с заглавной буквы в указанной форме. Это подсказка модели. Доступ к данным задаёт контекст.</p><p>Пример · Сравни сроки в таблице. Задача и Письмо от @Анна.</p>`);
  $('aiComposer').onsubmit=e=>{e.preventDefault();run(send)()};
 
  panel.oncancel=e=>{e.preventDefault();run(close)()};
@@ -328,6 +372,21 @@ function aiWorkspace(){
   async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
   active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
   await open();await dictation.test($('aiInput'));if(panel.hidden||tools.length!==8)throw Error('ai tools');
+  const sample=document.createElement('div');
+  // Проверка подсказки не открывает соединение с реальной базой.
+  for(const word of aiOnecWords){
+   if(!aiQuery(word+'?',[],{id:'test'}).includes('используй подходящие инструменты onec_')||
+      !aiQuery(word,[]).includes('Доступ к 1С выключен'))throw Error('AI MCP hint')
+  }
+  if(aiQuery('база Базальт УТ110',[])!=='база Базальт УТ110')throw Error('AI MCP words');
+  sample.innerHTML=aiMarkdown('| A | B |\n| --- | --- |\n| **1** | [файл](pim:ok) |\n![рисунок](https://example.invalid/a.png)\n<img onerror=alert()> [x](javascript:alert) [y](pim:no)',new Set(['ok']));
+  if(!sample.querySelector('tbody strong')||sample.querySelectorAll('[data-open]').length!==1||!sample.querySelector('[data-image]')||sample.querySelector('img,[data-web]'))throw Error('AI markdown');
+  const contact={kind:'person',id:uid(),title:'Анна Орлова',text:'Тестовый контакт',revision:0};
+  items.push(contact);input.value='Задача @Анна';suggest();
+  Array.from(suggestions.children).find(b=>b.textContent.includes(contact.title)).click();
+  const query=aiQuery(input.value,await documents());
+  if(!query.includes(contact.id)||!query.includes('Задача = task')||aiMentions('name@example.invalid').length)throw Error('AI mentions');
+  items.pop();scope=[];input.value='';context();
   const first=items.find(d=>d.kind==='task');add(first.id);
   const req=await request();if(req.scope.length!==1||req.scope[0].id!==first.id)throw Error('ai scope');
   const files=new DataTransfer();files.items.add(new File(['fixture'],'sample.txt'));$('aiPickFiles').files=files.files;$('aiPickFiles').onchange();
