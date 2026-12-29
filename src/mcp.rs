@@ -562,6 +562,10 @@ impl Bridge {
         {
             return Err("Нет разрешения на изменение данных 1С".into());
         }
+        // Не показываем устаревшую команду как безобидную пометку.
+        if args.get("permanent").is_some() {
+            return Err("Доступна только пометка на удаление без параметра permanent".into());
+        }
         let text = serde_json::to_string_pretty(args).map_err(|_| "Ошибка параметров")?;
         if text.len() > 262144
             || text
@@ -646,13 +650,10 @@ mod tests {
             server: restored.server(String::new()).unwrap(),
             allowed: vec!["delete_record".into()],
         };
-        let args = json!({"confirm":true,"permanent":true,"uuid":"x"});
-        assert!(
-            bridge
-                .preview("delete_record", &args)
-                .unwrap()
-                .contains("permanent")
-        );
+        let legacy = json!({"confirm":true,"permanent":true,"uuid":"x"});
+        assert!(bridge.preview("delete_record", &legacy).is_err());
+        let args = json!({"confirm":true,"uuid":"x"});
+        assert!(bridge.preview("delete_record", &args).is_ok());
         assert!(bridge.preview("create_record", &args).is_err());
         assert!(
             tauri::async_runtime::block_on(bridge.call("delete_record", args))

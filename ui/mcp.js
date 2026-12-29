@@ -71,7 +71,7 @@ async function mcpSettings(body,right,reload){
  <button type="button" class="outline" id="epfPair">Получить новый код</button> <button type="button" id="epfStop">Отключить</button><p id="epfCode"></p></div>
  <div id="mcpHttp"><label>Адрес сервиса (HTTP или HTTPS)<input name="endpoint" type="url" required aria-describedby="mcpHttpWarning" placeholder="https://example.org/base/hs/mcp-1c"></label>
  <p id="mcpHttpWarning" class="late" role="status" hidden>По HTTP логин, пароль и данные 1С передаются без шифрования. Если доступен HTTPS, используйте его.</p>
- <label>Режим работы с базой<select id="mcpAccess" name="dbAccess"><option value="read_only">Только чтение</option><option value="full">Полный доступ · создание, изменение, удаление</option></select></label>
+ <label>Режим работы с базой<select id="mcpAccess" name="dbAccess"><option value="read_only">Только чтение</option><option value="full">Полный доступ · создание, изменение, пометка на удаление</option></select></label>
  <p id="mcpWriteWarning" class="late" hidden>Требуется наше расширение с ролью MCP_Запись. Отметьте нужные команды ниже. Перед записью PIM покажет данные и запросит подтверждение.</p>
  <label>Пользователь<input name="user" autocomplete="off"></label>
  <label>Пароль<input name="password" type="password" autocomplete="new-password"></label>

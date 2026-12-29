@@ -12,7 +12,7 @@ tauri-build = "2"
 flate2 = "1"
 pim-speech-model = { path = "speech-model" }
 tinyasr = { path = "vendor/tinyasr" }
-mcp-1c-rust = { git = "https://github.com/a1xp0p/mcp-1c-rust.git", rev = "15d4939d859b98532143157c57a6b58b598ff647" }
+mcp-1c-rust = { git = "https://github.com/a1xp0p/mcp-1c-rust.git", rev = "bb9bc910a2fc691d258b5b15045e2ac5b16ec96d" }
 base64="0.21"
 futures-util = "0.3"
 reqwest = {version="0.13", default-features=false, features=["native-tls","json"]}

@@ -1880,8 +1880,8 @@ dependencies = [
 
 [[package]]
 name = "mcp-1c-rust"
-version = "0.10.5"
-source = "git+https://github.com/a1xp0p/mcp-1c-rust.git?rev=15d4939d859b98532143157c57a6b58b598ff647#15d4939d859b98532143157c57a6b58b598ff647"
+version = "1.0.0"
+source = "git+https://github.com/a1xp0p/mcp-1c-rust.git?rev=bb9bc910a2fc691d258b5b15045e2ac5b16ec96d#bb9bc910a2fc691d258b5b15045e2ac5b16ec96d"
 dependencies = [
  "base64 0.23.1",
  "encoding_rs",

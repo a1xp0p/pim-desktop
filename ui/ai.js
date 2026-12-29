@@ -221,9 +221,9 @@ function aiWorkspace(){
  function proposal(p){
   pending=p;
   if(p.preview){
-   const remove=p.tool==='onec_delete_record',hard=remove&&p.args.permanent===true;
-   const action=hard?'Удалить окончательно':remove?'Пометить на удаление':p.tool==='onec_create_record'?'Создать запись':'Изменить запись';
-   const warning=hard?'Удаление необратимо. Будут проверены ссылки в области данных сеанса.':p.args.sections?'Переданные табличные части заменяются целиком.':'Проверьте объект и данные перед записью.';
+   const remove=p.tool==='onec_delete_record';
+   const action=remove?'Пометить на удаление':p.tool==='onec_create_record'?'Создать запись':'Изменить запись';
+   const warning=remove?'Запись останется в базе с пометкой на удаление.':p.args.sections?'Переданные табличные части заменяются целиком.':'Проверьте объект и данные перед записью.';
    popup('Изменение данных 1С',`<strong>${esc(p.base)} · ${action}</strong><p class="late">${warning}</p><pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.preview)}</pre>`,()=>decide(true),action);
   }else{
   const args=p.args,d=entry(args.id),t=tasks.find(x=>x.id===args.id);
@@ -246,7 +246,7 @@ function aiWorkspace(){
   try{
    const result=await invoke('ai_decide',{token:p.token,approve});
    if(result?.kind==='onec'){
-    const label=(result.deleted?'Удалено':result.marked?'Помечено на удаление':p.tool==='onec_create_record'?'Создано':'Изменено')+' · 1С · '+result.uuid;
+    const label=(result.marked?'Помечено на удаление':p.tool==='onec_create_record'?'Создано':'Изменено')+' · 1С · '+result.uuid;
     record(label);info(label);return;
    }
    if(result){
