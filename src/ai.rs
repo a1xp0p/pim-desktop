@@ -324,6 +324,38 @@ fn apply(p: &mut Profile, op: Proposal) -> Result<Value> {
                 f.description
                     .push_str(&format!("\n\nКомментарий ИИ · {text}"))
             }
+            // Подтверждённое изменение общей задачи сохраняем вместе с очередью.
+            // Помощник не выбирает сервер, участников и адреса файлов.
+            if let Some(s) = &mut f.shared {
+                if s["removed"] == true || !s["conflict"].is_null() {
+                    return Err("Проверьте доступ и конфликт версий в карточке задачи".into());
+                }
+                if a["state"].is_u64() {
+                    s["phase"] = json!(match f.state {
+                        3 => "assigned",
+                        4 => "review",
+                        5 => "accepted",
+                        6 => "cancelled",
+                        _ => "active",
+                    });
+                }
+                let item = json!({
+                    "op":Uuid::new_v4(),"comment":"Правка через помощника PIM","attachments":f.attachments,
+                    "body":{"name":f.name,"description":f.description,"rich":f.rich,"due":f.due,
+                    "priority":f.priority,"state":f.state,"wait":f.wait,"result":f.result,
+                    "phase":s["phase"],"requester":s["roles"]["requester"]["id"],"assignee":s["roles"]["assignee"]["id"]}
+                });
+                if item.to_string().len() > 220000
+                    || item["body"]["requester"].is_null()
+                    || item["body"]["assignee"].is_null()
+                {
+                    return Err("Проверьте участников и размер общей задачи".into());
+                }
+                s["queue"]
+                    .as_array_mut()
+                    .ok_or("Нет очереди задачи")?
+                    .push(item);
+            }
             let t = p.upsert(id, rev, f)?;
             Ok(json!({"kind":"task","item":t}))
         }
@@ -907,6 +939,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.notes[0].body.len(), 2);
+        let path = p.path.clone();
+        drop(p);
+        fs::remove_dir_all(path).unwrap()
+    }
+    #[test]
+    fn shared_edit_queues_only_public_fields() {
+        let mut p = Profile::open(std::env::temp_dir().join(Uuid::new_v4().to_string())).unwrap();
+        let mut r = sample();
+        let t=p.upsert(None,0,Fields{name:"Общая".into(),shared:Some(json!({
+            "queue":[],"roles":{"requester":{"id":Uuid::new_v4()},"assignee":{"id":Uuid::new_v4()}}
+        })),..Default::default()}).unwrap();
+        r.scope[0].id = t.id;
+        apply(
+            &mut p,
+            propose(&r, "update_task", json!({"id":t.id,"state":2})),
+        )
+        .unwrap();
+        let body = &p.tasks[0].fields.shared.as_ref().unwrap()["queue"][0]["body"];
+        assert_eq!(body["state"], 2);
+        assert_eq!(body["phase"], "active");
+        assert!(body.get("cat").is_none() && body.get("notify").is_none());
         let path = p.path.clone();
         drop(p);
         fs::remove_dir_all(path).unwrap()

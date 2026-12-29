@@ -89,6 +89,10 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 #filters [aria-pressed=false]{background:white;color:#6a7981}
 .taskMenu #configure{margin:0}
 #assigneeFilter{width:134px;padding:6px 2px;font-size:13px}
+#sharedFilter{width:158px;padding:6px 3px;font-size:13px}
+.sharedControls:not(:empty){border-left:3px solid #35877c;padding:6px 9px;margin:6px 0;background:#eff7f5;overflow-wrap:anywhere}
+.sharedControls .buttons{flex-wrap:wrap;margin-top:6px}
+#events .event,#agendaDialog pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .taskMenu #resetFilters{padding:5px}
 #quick{margin-bottom:10px}
 #quick input{margin:0}

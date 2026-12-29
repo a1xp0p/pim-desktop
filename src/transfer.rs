@@ -350,6 +350,7 @@ mod tests {
                 0,
                 Fields {
                     name: "Тест".into(),
+                    shared:Some(json!({"server":"https://team.invalid","revision":2,"queue":[{"comment":"Тест"}]})),
                     notify: vec![Uuid::nil()],
                     methods: [(Uuid::nil(), "local".into())].into(),
                     attachments: vec![Attachment {
@@ -413,6 +414,7 @@ mod tests {
             p.contact(None, "Дубль".into(), false, Some(routes.clone().into()))
                 .is_err()
         );
+        save(&p.path.join("preferences.json"), &json!({"pollSeconds":17})).unwrap();
         let snapshot = export(&p, &base).unwrap();
         assert!(!snapshot.join(local_log.file_name().unwrap()).exists());
         assert!(!snapshot.join(local_mcp.file_name().unwrap()).exists());
@@ -452,6 +454,11 @@ mod tests {
         assert_eq!(fs::read(restored.join(&key)).unwrap(), b"abc");
         let copy: Task = parse(&restored.join(format!("tasks/{}.json", task.id))).unwrap();
         assert_eq!(copy.fields.attachments[0].id, part);
+        assert_eq!(copy.fields.shared, task.fields.shared);
+        assert_eq!(
+            parse::<Value>(&restored.join("preferences.json")).unwrap()["pollSeconds"],
+            17
+        );
         assert_eq!(copy.fields.methods[&Uuid::nil()], "local");
         for name in [
             "calendar.json",

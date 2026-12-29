@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use uuid::Uuid;
@@ -73,8 +74,10 @@ struct Session {
 pub struct Messenger(Mutex<Current>);
 
 async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Result<Value, String> {
+    let file = url.path() == "/v1/files";
     let mut response = client
         .post(url)
+        .timeout(std::time::Duration::from_secs(if file { 120 } else { 10 }))
         .json(&body)
         .send()
         .await
@@ -90,7 +93,7 @@ async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Resul
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "Соединение прервано")?
     {
-        if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
+        if bytes.len() + chunk.len() > (if file { 90 } else { 16 }) * 1024 * 1024 {
             return Err("Слишком большой ответ сервера".into());
         }
         bytes.extend_from_slice(&chunk)
@@ -106,7 +109,7 @@ pub async fn messenger(
 ) -> Result<Value, String> {
     let session = || state.0.lock().map_err(|_| "Ошибка сеанса");
     let op = request["op"].as_str().ok_or("Нет команды")?;
-    let profile = super::using(store, |p| {
+    let profile = super::using(store.clone(), |p| {
         Ok(p.path
             .file_name()
             .ok_or("Нет имени профиля")?
@@ -190,7 +193,39 @@ pub async fn messenger(
         }
         return Ok(Value::Null);
     }
-    let s = s.ok_or("AUTH")?;
+    let mut s = s.ok_or("AUTH")?;
+    // Клиент обращается к файлам только по локальным UUID. Серверное имя
+    // не становится путём на диске и не заменяет существующее вложение.
+    if matches!(op, "upload" | "download") {
+        s.url.set_path("/v1/files");
+        let image = request["image"] == true;
+        if op == "upload" {
+            let local: Uuid =
+                serde_json::from_value(request["local"].clone()).map_err(|_| "Нет файла")?;
+            let path = super::using(store, |p| {
+                Ok(if image {
+                    p.path.join("images").join(format!("{local}.png"))
+                } else {
+                    super::mail::part(&p.path, local)
+                })
+            })?;
+            let bytes = std::fs::read(path).map_err(super::io)?;
+            return post(&s.client,s.url,json!({"op":"upload","token":s.token,"id":request["id"],"bytes":STANDARD.encode(&bytes)})).await.map(|file|json!({"file":file,"size":bytes.len()}));
+        }
+        request["token"] = json!(s.token);
+        let reply = post(&s.client, s.url, request).await?;
+        let bytes = STANDARD
+            .decode(reply["bytes"].as_str().ok_or("Нет вложения")?)
+            .map_err(|_| "Повреждено вложение")?;
+        let local = super::using(store, |p| {
+            if image {
+                p.add_image(&bytes)
+            } else {
+                super::mail::store_part(&p.path, &bytes)
+            }
+        })?;
+        return Ok(json!(local));
+    }
     request["token"] = json!(s.token);
     post(&s.client, s.url, request).await
 }

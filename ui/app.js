@@ -49,8 +49,8 @@ function redrawFilters(){
 function row(t){
  const day=!t.due?'—':t.due===date()?'Сегодня':t.due===date(1)?'Завтра':t.due===date(-1)?'Вчера':t.due.split('-').reverse().join('.');
  const cells={
-  number:esc(t.number),name:(t.star?'★ ':'')+esc(t.name),
-  state:`<span class="tag t${[2,1,0,2,1,3,3][t.state]}">${states[t.state]}</span>`,
+  number:esc(t.number),name:(t.star?'★ ':'')+(t.shared?'⇄ ':'')+esc(t.name),
+  state:`<span class="tag t${[2,1,0,2,1,3,3][t.state]}">${sharedTasks.phaseName(t)}</span>`,
   due:day,requester:esc(personName(t.requester)),assignee:esc(personName(t.assignee)),cat:esc(catName(t.cat)),
   priority:levels[t.priority],created:stamp(t.created),modified:stamp(t.modified)
  };
@@ -66,11 +66,11 @@ function list(keep=false){
  const q=localFilter.trim().toLowerCase();
  const from=$('requesterFilter').value,by=$('assigneeFilter').value,cat=$('categoryFilter').value;
  const matches=s=>s.toLowerCase().includes(q);
- const visible=tasks.filter(t=>(!from||t.requester===from)&&(!by||t.assignee===by)&&(!cat||inside(t.cat,cat))&&
+ const visible=tasks.filter(t=>sharedTasks.matches(t,$('sharedFilter').value)&&(!from||t.requester===from)&&(!by||t.assignee===by)&&(!cat||inside(t.cat,cat))&&
  (!q||matches([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],catName(t.cat),personName(t.assignee),personName(t.requester)].join(' '))));
  const all=visible.filter(t=>!t.trash);
  const rows=(!q&&view==='trash'?visible.filter(t=>t.trash):all.filter(t=>q||view===null||view.has(t.state))).sort(compare);
- $('resetFilters').disabled=!from&&!by&&!cat&&view===null;
+ $('resetFilters').disabled=!from&&!by&&!cat&&!$('sharedFilter').value&&view===null;
  $('matches').innerHTML=q?[...people,...cats].filter(o=>matches(o.name)).map(o=>{
   const person=people.includes(o);
   return `<button data-kind="${person?'person':'cat'}" data-id="${o.id}">${person?'Контакт':'Категория'} · ${esc(o.name)}</button>`;
@@ -97,12 +97,18 @@ $('requesterFilter').onchange=$('assigneeFilter').onchange=$('categoryFilter').o
 };
 $('activeTasks').onclick=async()=>{
  if(!await flush())return;
+ $('sharedFilter').value='';
  view=new Set([0,1,2,3,4]);localFilter='';
  $('categoryFilter').value=$('assigneeFilter').value=$('requesterFilter').value='';list()
 };
 $('resetFilters').onclick=async()=>{
  if(!await flush())return;
+ $('sharedFilter').value='';
  view=null;$('requesterFilter').value=$('assigneeFilter').value=$('categoryFilter').value='';list();
+};
+$('sharedFilter').onchange=async()=>{
+ if(!await flush())return;
+ view=null;localFilter='';$('requesterFilter').value=$('assigneeFilter').value=$('categoryFilter').value='';list()
 };
 function clearDrag(){
  draggingId='';
@@ -157,7 +163,7 @@ function catOptions(value,exclude){
  `<option value="${c.id}" ${value===c.id?'selected':''}>${'　'.repeat(c.depth)}${esc(c.name)}</option>`).join('');
 }
 function history(t){
- return `<div class="sub">Создана ${stamp(t.created)}<br>Изменена ${stamp(t.modified)}${t.closed?'<br>Закрыта '+stamp(t.closed):''}</div>`+
+ return sharedTasks.events(t)+`<div class="sub">Создана ${stamp(t.created)}<br>Изменена ${stamp(t.modified)}${t.closed?'<br>Закрыта '+stamp(t.closed):''}</div>`+
  t.history.slice().reverse().map(e=>`<div class="event">${stamp(e.at)}　${e.trash?'В корзине':states[e.state]}</div>`).join('');
 }
 function card(){
@@ -169,7 +175,13 @@ function card(){
  (t.trash?`<h2>${esc(t.name)}</h2><p>${states[t.state]}</p><button class="primary" data-action="trash">Восстановить</button>`:
  `<div class="editTask"></div><button class="serverOnly" data-action="discuss">Обсудить в PIM</button><div class="row taskActions"><button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button><button data-action="trash">В корзину</button></div>
  ${t.state===5?'<button data-action="summary">Создать заметку с итогом</button>':''}`);
- if(!t.trash){taskForm(box.querySelector('.editTask'),t,change);objects.panel(box,t.id)}
+ if(!t.trash){
+  taskForm(box.querySelector('.editTask'),t,change);objects.panel(box,t.id);
+  if(t.shared){
+   box.querySelector('[data-action=close]').remove();
+   box.querySelector('[data-action=trash]').textContent='В локальную корзину'
+  }
+ }
 }
 
 // Сохраняем изменения последовательно, чтобы запоздавший ответ не затёр новый ввод.
@@ -179,6 +191,10 @@ async function flush(){
  if(!dirty)return true;
  const t=selected;
  if(!t.name.trim()){status('Введите название или нажмите Esc для отмены правок',true);return false}
+ if(t.shared&&t.needsSync){
+  try{sharedTasks.enqueue(t);delete t.needsSync}
+  catch(err){status(String(err),true);return false}
+ }
  dirty=false;
  const wasCompleting=t.state===5&&!t.closed&&!t.trash;
  writing=invoke('write_task',{id:t.id,revision:t.revision,fields:{...t}}).then(saved=>{
@@ -197,6 +213,10 @@ async function flush(){
 }
 function change(k,v){
  selected[k]=v;
+ if(selected.shared&&['name','state','priority','requester','assignee','due','description','rich','wait','result','attachments'].includes(k)){
+  if(k==='state')selected.shared.phase=sharedTasks.phaseFor(v);
+  selected.needsSync=true
+ }
  dirty=true;
  status('Сохранение…');
  clearTimeout(timer);
@@ -211,11 +231,15 @@ function summaryNote(t){
  },'Создать');
 }
 $('detail').onclick=async e=>{
-
+ const share=e.target.closest('button')?.dataset.share;
+ if(share){
+  if(selected&&await flush())sharedTasks.action(selected,share).catch(err=>status(String(err),true));
+  return
+ }
  const action=e.target.closest('button')?.dataset.action;
  if(!action||!await flush()||!selected)return;
  const t=selected;
- if(action==='discuss')return desk.internal(t);
+ if(action==='discuss')return desk.internal(t.shared?{id:t.shared.id,name:t.name}:t);
  if(action==='summary')return summaryNote(t);
  if(action==='close')change('state',t.state<5?5:2);
  else change(action,!t[action]);
@@ -404,7 +428,8 @@ async function smoke(){
  const event=target=>({target,preventDefault(){}});
  const action=k=>$('detail').onclick(event(document.querySelector('[data-action="'+k+'"]')));
  if(tasks.length){
-  check(tasks.every(t=>t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
+  // Общие задачи тестового сеанса завершаются приёмкой, локальные остаются в работе.
+  check(tasks.every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
  }
  $('titleInput').value='Tauri <test>';
 

@@ -136,7 +136,7 @@ impl Profile {
         }
         Ok(note)
     }
-    fn add_image(&self, bytes: &[u8]) -> Result<Uuid> {
+    pub(super) fn add_image(&self, bytes: &[u8]) -> Result<Uuid> {
         if bytes.len() > 64 * 1024 * 1024
             || bytes.len() < 24
             || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")

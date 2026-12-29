@@ -1,7 +1,8 @@
 'use strict';
 // Серверные диалоги живут только в текущем сеансе. Профиль, экспорт
 // и локальные контакты не получают чужую переписку и данные входа.
-function internalMessenger(left,body,right,run,local){
+function internalMessenger(left,body,right,run,local,prefs,save){
+ const period=()=>Number.isInteger(prefs.pollSeconds)&&prefs.pollSeconds>=1&&prefs.pollSeconds<=3600?prefs.pollSeconds:3;
  let session=null,connecting=false;
  const api=request=>invoke('messenger',{request});
  const visible=()=>!$('hubView').hidden&&!!$('internalList');
@@ -9,7 +10,7 @@ function internalMessenger(left,body,right,run,local){
  const authMessage='Проверьте логин и пароль. Для повторного входа удалите сохранённые данные.';
  const account=(address,user,remember)=>({address,user,remember,rows:[],cursor:0,rooms:new Map(),read:{},drafts:new Map(),to:'',task:null});
  function updateState(s){
-  const label=s.blocked?s.error:s.error?'Локальный режим · '+s.error+'. Повтор через 15 с':s.resume?'Подключение…':'На связи · '+s.user;
+  const label=s.blocked?s.error:s.error?'Локальный режим · '+s.error+'. Повтор через '+period()+' с':s.resume?'Подключение…':'На связи · '+s.user;
   if($('internalState'))$('internalState').textContent=label;
   if($('serverState'))$('serverState').textContent=label;
   if($('toChats'))$('toChats').disabled=!s.online;
@@ -29,7 +30,16 @@ function internalMessenger(left,body,right,run,local){
  }
  function settings(){
   const s=session;
-  right.innerHTML='<h2>Сервер PIM</h2><p>Используйте доверенную сеть или WireGuard. По HTTP пароль и сообщения передаются открыто.</p><p>Автовход хранит адрес, логин и пароль в диспетчере учётных данных Windows для этого профиля. Экспорт профиля их не содержит.</p><p>Если связи нет, PIM работает локально и повторяет попытку через 15 секунд.</p>';
+  right.innerHTML=`<h2>Сервер PIM</h2><form id="pollSettings"><label>Периодичность опроса сервера, сек<input type="number" value="${period()}" min="1" max="3600" required></label><button class="primary">Сохранить</button></form><p>Единый интервал для сообщений, задач и повторного подключения. От 1 до 3600 секунд.</p><p>Используйте доверенную сеть или WireGuard. По HTTP пароль, задачи, файлы и сообщения передаются открыто.</p><p>Автовход использует диспетчер учётных данных Windows. Экспорт профиля не содержит пароль и ключ сеанса.</p>`;
+  $('pollSettings').onsubmit=e=>{
+   e.preventDefault();
+   const before=period(),form=e.currentTarget;
+   prefs.pollSeconds=form.elements[0].valueAsNumber;form.inert=true;
+   save().then(()=>{
+    status('Интервал опроса сохранён');
+    if(session&&!session.busy&&!session.blocked){clearTimeout(session.timer);const current=session;current.timer=setTimeout(()=>sync(current),period()*1000);updateState(current)}
+   }).catch(err=>{prefs.pollSeconds=before;status(String(err),true)}).finally(()=>form.inert=false)
+  };
   if(s){
    body.innerHTML='<h2>'+esc(s.user)+'</h2><p>'+esc(s.address)+'</p><p id="serverState" role="status"></p><p>'+(s.remember?'Автовход включён':'Вход до конца сеанса')+'</p><div class="buttons"><button class="primary" id="toChats">К диалогам</button><button id="retryServer">Повторить сейчас</button><button id="signOut">'+(s.remember?'Выйти и забыть данные':'Выйти')+'</button></div>';
    updateState(s);
@@ -80,7 +90,12 @@ function internalMessenger(left,body,right,run,local){
     else if(!s.to&&rooms.size&&!s.task){s.to=rooms.keys().next().value;conversation(s)}
     else if(r.messages.some(m=>channel(s,m)===s.to))history(s);
    }
-   roster(s)
+   roster(s);
+   s.accounts=r.accounts;
+   if(r.tasks&&r.accounts){
+    try{await sharedTasks.sync(directory(),r.tasks,api,()=>session===s&&!s.leaving)}
+    catch(err){if(String(err)==='AUTH')throw err;status('Обмен задачами · '+err,true)}
+   }
   }catch(err){
    s.online=false;s.again=false;
    // После перезапуска сервера старый ключ недействителен. Один раз
@@ -95,7 +110,7 @@ function internalMessenger(left,body,right,run,local){
    if(session===s){
     if(visible()&&!s.error)$('messages')?.onscroll?.();
     updateState(s);
-    if(!s.blocked)s.timer=setTimeout(()=>sync(s),s.again?0:s.error?15000:3000);
+    if(!s.blocked)s.timer=setTimeout(()=>sync(s),s.again?0:period()*1000);
     s.again=false
    }
   }
@@ -194,7 +209,7 @@ function internalMessenger(left,body,right,run,local){
  function directory(){
   const s=session;
   if(!s?.online)return null;
-  return {server:new URL(s.address).origin,user:s.user,users:[...s.rooms.keys()].filter(k=>!k.startsWith('@')).sort()}
+  return {server:new URL(s.address).origin,user:s.user,accounts:s.accounts,users:[...s.rooms.keys()].filter(k=>!k.startsWith('@')).sort()}
  }
  return {settings,show,auto,directory,active:()=>!!session?.online,visible}
 }
@@ -233,6 +248,24 @@ async function testInternal(port,phase){
   await send('ready');
   await wait(()=>$('messages')?.textContent.includes('restarted'),'server restart');
   if($('messages').querySelectorAll('article').length!==3)throw Error('duplicate');
+  // Имитируем второе устройство с тем же аккаунтом. Локальная правка
+  // должна сохраниться до явного выбора одной из двух редакций.
+  const cached=tasks.find(t=>t.shared&&t.requester===people[0].id);
+  if(cached){
+   selected=cached;card();
+   const request={op:'task',id:cached.shared.id};
+   const remote=await invoke('messenger',{request});
+   change('name','Локальная версия');clearTimeout(timer);
+   remote.body.name='Вторая версия';
+   await invoke('messenger',{request:{...request,edit:{base:remote.revision,body:remote.body,comment:'Второе окно',op:crypto.randomUUID()}}});
+   if(!await flush())throw Error('save conflict');
+   await wait(()=>cached.shared.conflict,'conflict');
+   if(cached.name!=='Локальная версия')throw Error('lost edit');
+   await sharedTasks.action(cached,'resolve');
+   const compare=$('agendaDialog').firstChild;
+   compare.elements.choice.value='remote';compare.requestSubmit();
+   await wait(()=>!$('agendaDialog').open&&cached.name==='Вторая версия'&&!cached.shared.queue.length,'resolve conflict')
+  }
   await logout();
   if(await invoke('messenger',{request:{op:'saved'}}))throw Error('forget');
   return
@@ -241,21 +274,35 @@ async function testInternal(port,phase){
  if(phase==='save'){
   const saved=await invoke('messenger',{request:{op:'saved'}});
   if(saved?.user!=='one'||saved.password!==undefined)throw Error('credentials');
+  const cached=tasks.find(t=>t.shared&&t.requester===people[0].id);
+  if(cached)await wait(()=>cached.shared.history.at(-1)?.comment==='После выхода'&&!cached.shared.queue.length,'offline queue');
   return
  }
+ // Один таймер для чатов и задач. Изменяем через форму, проверяем запись в профиль.
+ await desk.open('settings');document.querySelector('[data-page=internal]').click();
+ const polling=$('pollSettings');polling.elements[0].value=1;polling.requestSubmit();
+ await wait(()=>!polling.inert,'poll');
+ if((await invoke('agenda_load',{area:'preferences'})).pollSeconds!==1)throw Error('poll setting');
+ await desk.internal();
  // Проверяем выбор именно пользователя сервера и повторное открытие карточки.
  await desk.contact(null,{name:'Peer '+crypto.randomUUID()});
- const card=$('agendaDialog').firstChild;
- card.elements.pimChoice.value='two';card.requestSubmit();
+ const contactCard=$('agendaDialog').firstChild;
+ contactCard.elements.pimChoice.value='two';contactCard.requestSubmit();
  await wait(()=>!$('agendaDialog').open,'bind');
- const peer=people.find(p=>p.name===card.elements.title.value);
+ const peer=people.find(p=>p.name===contactCard.elements.title.value);
  if(peer?.routes.pimServer!=='http://127.0.0.1:'+port||peer.routes.pimLogin!=='two')throw Error('account');
  await desk.contact(peer.id);
  const edit=$('agendaDialog').firstChild;
  if(edit.elements.pimChoice.value!=='two')throw Error('reopen');
+ const fields=newFields('Общее поручение');
+ fields.assignee=peer.id;fields.sendToServer=true;
+ fields.attachments=[{name:'example.txt',size:3,id:await invoke('mail_part',new Uint8Array([1,2,3]))}];
+ await createTask(fields);
+ const original=selected;
  edit.elements.pimChoice.value='';edit.requestSubmit();
  await wait(()=>!$('agendaDialog').open,'unlink');
  if(people.find(p=>p.id===peer.id).routes.pimLogin)throw Error('unlink');
+ await wait(()=>original.shared.revision===1,'publish');
  await desk.internal();document.querySelector('[data-room="two"]').click();
  await send('direct <hello>');
  $('addGroup').click();
@@ -269,5 +316,33 @@ async function testInternal(port,phase){
  if(!$('messages').textContent.includes('direct <hello>'))throw Error('private');
  document.querySelector('[data-room^="@"]').click();
  if(!$('messages').textContent.includes('Test task'))throw Error('task');
- $('messages').querySelector('[data-reply]').click();await send('reply');await logout()
+ $('messages').querySelector('[data-reply]').click();await send('reply');
+ const received=()=>tasks.find(t=>t!==original&&t.shared?.id===original.shared.id);
+ await wait(received,'receive');
+ const second=received();
+ if(second.assignee!==people[0].id||(await invoke('get_part',{id:second.attachments[0].id})).byteLength!==3)throw Error('assigned file');
+ async function transition(t,key,text,rev){
+  selected=t;card();
+  await sharedTasks.action(t,key);
+  const form=$('agendaDialog').firstChild;
+  form.elements.text.value=text;form.requestSubmit();
+  await wait(()=>!$('agendaDialog').open&&t.shared.revision===rev,key)
+ }
+ await transition(second,'review','Готово',2);
+ await logout();await login('one');
+ await wait(()=>original.shared.phase==='review','review received');
+ await transition(original,'returned','Уточнить',3);
+ await logout();await login('two');
+ await wait(()=>second.shared.phase==='returned','returned received');
+ await transition(second,'review','Исправлено',4);
+ await logout();await login('one');
+ await wait(()=>original.result==='Исправлено','result received');
+ await transition(original,'accepted','Принято',5);
+ await logout();await login('two');
+ await wait(()=>second.state===5,'accepted received');
+ if(second.shared.history.length!==5||second.shared.history[2].comment!=='Уточнить')throw Error('shared history');
+ await logout();
+ // Следующий процесс должен отправить эту правку после восстановления сеанса.
+ selected=original;sharedTasks.enqueue(original,'После выхода');change('shared',original.shared);
+ if(!await flush())throw Error('offline save')
 }

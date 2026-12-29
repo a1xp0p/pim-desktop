@@ -41,6 +41,10 @@ struct Attachment {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Fields {
+    // Серверная редакция, история и очередь сохраняются атомарно вместе с карточкой.
+    // Личные задачи старых профилей не получают сетевых атрибутов.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shared: Option<serde_json::Value>,
     #[serde(default)]
     notify: Vec<Uuid>,
     // Старые карточки открываются без вложений и с выбором канала по контакту.
@@ -741,6 +745,12 @@ fn main() {
                 env!("CARGO_PKG_VERSION"),
                 env!("PIM_DATE")
             ))?;
+            if testing
+                && win.title()?
+                    != concat!("PIM ", env!("CARGO_PKG_VERSION"), "  ·  ", env!("PIM_DATE"))
+            {
+                return Err("Заголовок окна не соответствует сборке".into());
+            }
             if !testing {
                 win.show()?;
             }

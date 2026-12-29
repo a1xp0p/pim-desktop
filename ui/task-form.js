@@ -12,6 +12,7 @@ function taskForm(root,t,write){
  <label>Название<input data-key="name" maxlength="200" value="${esc(t.name)}" required></label>
  <div class="row"><label>Постановщик<select data-key="requester">${personOptions(t.requester)}</select></label>
  <label>Исполнитель<select data-key="assignee">${personOptions(t.assignee)}</select></label></div>
+ <div class="sharedControls"></div>
  <div class="row"><label>Крайний срок<input type="date" min="0001-01-01" max="9999-12-31" data-key="due" value="${esc(t.due)}"></label>${field('priority','Приоритет',levels)}</div>
  <div class="sub">Описание</div><div class="buttons richBar">${richBar()}</div>
  <div data-key="description" class="mailHTML" role="textbox" aria-label="Описание" contenteditable="true"></div>
@@ -19,6 +20,25 @@ function taskForm(root,t,write){
  <div class="row"><label>Категория<select data-key="cat">${catOptions(t.cat)}</select></label>${field('state','Статус',states)}</div>
  </div>`;
  const notify=root.querySelector('.notifyPanel');
+ function sharing(){
+  const box=root.querySelector('.sharedControls');
+  if(t.id)box.innerHTML=sharedTasks.controls(t);
+  else{
+   t.sendToServer=false;
+   box.innerHTML=sharedTasks.eligible(t)?'<label class="personCheck"><input type="checkbox">Передать исполнителю через PIM, включая файлы и снимки</label>':'';
+   if(box.firstChild)box.querySelector('input').onchange=e=>t.sendToServer=e.target.checked
+  }
+ }
+ sharing();
+ if(t.shared){
+  const state=root.querySelector('[data-key=state]');
+  state.options[3].textContent='Назначена';state.options[4].textContent='Ожидает приёмки';state.options[5].textContent='Принята и закрыта';
+  for(const key of ['requester','assignee']){
+   const select=root.querySelector('[data-key='+key+']');
+   for(const option of select.options)option.disabled=!sharedTasks.account(t.shared,option.value);
+  }
+  if(t.shared.removed)root.querySelector('[data-tab=task]').inert=true
+ }
  if(t.id)notify.id='taskNotify';
  const count=()=>root.querySelector('[data-page=notify]').textContent='Оповестить · '+t.notify.length;
  count();
@@ -39,6 +59,7 @@ function taskForm(root,t,write){
   if(!k||k==='name'||el.tagName==='TEXTAREA')return;
   if(!el.validity.valid){el.reportValidity();return}
   write(k,['priority','state'].includes(k)?Number(el.value):el.value);
+  if(k==='assignee'||k==='requester')sharing();
   root.querySelector('.waiting').hidden=t.state!==4;
   // Chromium присылает change после каждой цифры года. Не пересоздаём поле в фокусе.
   if(t.id&&k!=='due'&&await flush())list(k!=='state')
@@ -50,7 +71,9 @@ function newFields(name){
  state:0,priority:1,due:date(5),methods:{},attachments:[],description:'',rich:'',result:'',wait:'',star:false,trash:false,notify:[]}
 }
 async function createTask(fields){
+ if(fields.sendToServer)sharedTasks.begin(fields);
  const saved=await invoke('write_task',{id:null,revision:0,fields});
+ $('sharedFilter').value='';
  if($('requesterFilter').value!==saved.requester)$('requesterFilter').value='';
  if($('assigneeFilter').value!==saved.assignee)$('assigneeFilter').value='';
  if(!inside(saved.cat,$('categoryFilter').value))$('categoryFilter').value='';

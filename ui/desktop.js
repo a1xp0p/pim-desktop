@@ -7,7 +7,7 @@ function desktopWorkspace(){
  const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
  let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
- const chats=internalMessenger(left,body,right,run,renderTalk);
+ const chats=internalMessenger(left,body,right,run,renderTalk,prefs,()=>save());
  const save=()=>agendaSave('preferences',prefs);
  const agendaSave=(area,data)=>invoke('agenda_save',{area,data});
  const routes=p=>prefs.channels.filter(c=>p?.routes?.[c.id]);
@@ -163,11 +163,13 @@ function desktopWorkspace(){
   agenda.modal(id?'Изменить контакт':'Добавить контакт',`<label>Имя<input name="title" value="${esc(p.name||'')}" required maxlength="80" ${id===people[0].id?'readonly':''}></label><label>Категория<select name="cat">${catOptions(p.cat||cats[0].id)}</select></label>${binding}<label>Описание<textarea name="description" rows="3">${esc(p.description||'')}</textarea></label>${prefs.channels.map(c=>`<label>${esc(c.name)}<input name="${c.id}" value="${esc(p.routes?.[c.id]||'')}" type="${c.id==='email'?'email':'text'}"></label>`).join('')}<label>Предпочтительный канал<select name="preferred"><option value="">Первый доступный</option>${options(prefs.channels,p.routes?.preferred)}</select></label>`,async v=>{
    const {title,description,cat,pimChoice,...routes}=v;
    if(pimChoice==='@keep'){
-    routes.pimLogin=old;routes.pimServer=server
+    routes.pimLogin=old;routes.pimServer=server;
+    if(p.routes.pimId)routes.pimId=p.routes.pimId
    }else if(pimChoice){
     const live=chats.directory();
     if(!live||live.server!==directory.server||live.user!==directory.user||!(id===people[0].id?[live.user]:live.users).includes(pimChoice))throw Error('Список пользователей изменился. Откройте контакт заново.');
     routes.pimLogin=pimChoice;routes.pimServer=live.server
+    if(live.accounts?.[pimChoice])routes.pimId=live.accounts[pimChoice]
    }
    if(routes.preferred&&!routes[routes.preferred]?.trim())throw Error('Заполните адрес предпочтительного канала');
    people=await invoke('person',{id:id||null,name:title.trim(),remove:false,description,cat,routes});
@@ -517,7 +519,7 @@ function desktopWorkspace(){
     if(el){el.scrollIntoView({block:'center'});el.style.outline='2px solid #cb8731'}
    }
   },
-  autoConnect:chats.auto,transport,categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly||transport.busy(),
+  directory:chats.directory,autoConnect:chats.auto,transport,categories,test,refreshMessages,prefs,open,leave,editCat,contact,removeContact,checkList,taskTree,active:()=>section,busy:()=>readOnly||transport.busy(),
  async init(){
   Object.assign(prefs,await invoke('agenda_load',{area:'preferences'}));
   talk=await invoke('agenda_load',{area:'talk'})||talk;
