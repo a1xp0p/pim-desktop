@@ -1,6 +1,6 @@
 # PIM Chat для Android
 
-Отдельный клиент для Android 9 и новее, ARM64. Нужен актуальный Android System WebView. Работает с [pim-server 0.8.4](../server/README.md) по API /v1. Десктопный профиль не требуется.
+Отдельный клиент для Android 9 и новее, ARM64. Нужен актуальный Android System WebView. Работает с [pim-server 0.8.4](https://github.com/a1xp0p/pim-server) по API /v1. Десктопный профиль не требуется.
 
 ## Вход
 

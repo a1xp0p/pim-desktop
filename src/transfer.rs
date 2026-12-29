@@ -402,6 +402,17 @@ mod tests {
         p.mcp_log.failed("Test", "test", "demo");
         let local_log = local_mcp.with_extension("log");
         assert!(local_log.is_file());
+        // Переносится публичная пара адреса и логина, без данных авторизации.
+        let routes = [
+            ("pimServer".to_string(), "https://team.invalid".to_string()),
+            ("pimLogin".to_string(), "two".to_string()),
+        ];
+        p.contact(None, "Коллега".into(), false, Some(routes.clone().into()))
+            .unwrap();
+        assert!(
+            p.contact(None, "Дубль".into(), false, Some(routes.clone().into()))
+                .is_err()
+        );
         let snapshot = export(&p, &base).unwrap();
         assert!(!snapshot.join(local_log.file_name().unwrap()).exists());
         assert!(!snapshot.join(local_mcp.file_name().unwrap()).exists());
@@ -409,6 +420,15 @@ mod tests {
         assert!(!snapshot.join("profile.lock").exists());
         let id = import(&p, &snapshot, Path::new("")).unwrap();
         let restored = folder(&base, id);
+        let contacts: Vec<Person> = parse(&restored.join("people.json")).unwrap();
+        assert_eq!(
+            contacts
+                .iter()
+                .find(|c| c.name == "Коллега")
+                .unwrap()
+                .routes,
+            routes.into()
+        );
         assert!(local_mcp.exists());
         assert!(
             !restored

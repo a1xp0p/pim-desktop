@@ -190,7 +190,13 @@ function internalMessenger(left,body,right,run,local){
   const m=s.rows.findLast(m=>m.task?.id===id);
   return m?channel(s,m):''
  }
- return {settings,show,auto,active:()=>!!session?.online,visible}
+ // Контактам нужны только адрес и логины. Группы и данные входа не передаём.
+ function directory(){
+  const s=session;
+  if(!s?.online)return null;
+  return {server:new URL(s.address).origin,user:s.user,users:[...s.rooms.keys()].filter(k=>!k.startsWith('@')).sort()}
+ }
+ return {settings,show,auto,directory,active:()=>!!session?.online,visible}
 }
 
 // Интеграционная проверка в отдельном профиле с двумя учебными пользователями.
@@ -237,6 +243,20 @@ async function testInternal(port,phase){
   if(saved?.user!=='one'||saved.password!==undefined)throw Error('credentials');
   return
  }
+ // Проверяем выбор именно пользователя сервера и повторное открытие карточки.
+ await desk.contact(null,{name:'Peer '+crypto.randomUUID()});
+ const card=$('agendaDialog').firstChild;
+ card.elements.pimChoice.value='two';card.requestSubmit();
+ await wait(()=>!$('agendaDialog').open,'bind');
+ const peer=people.find(p=>p.name===card.elements.title.value);
+ if(peer?.routes.pimServer!=='http://127.0.0.1:'+port||peer.routes.pimLogin!=='two')throw Error('account');
+ await desk.contact(peer.id);
+ const edit=$('agendaDialog').firstChild;
+ if(edit.elements.pimChoice.value!=='two')throw Error('reopen');
+ edit.elements.pimChoice.value='';edit.requestSubmit();
+ await wait(()=>!$('agendaDialog').open,'unlink');
+ if(people.find(p=>p.id===peer.id).routes.pimLogin)throw Error('unlink');
+ await desk.internal();document.querySelector('[data-room="two"]').click();
  await send('direct <hello>');
  $('addGroup').click();
  const form=document.querySelector('dialog[open] .internalForm');

@@ -21,7 +21,6 @@
 /gen/
 /mcp-rust/
 
-/server/target/
+/server/
 /pim-server-data/
-/server/pim-server-data/
 *.cfe

@@ -429,6 +429,22 @@ impl Profile {
             return Err("Категория не найдена".into());
         }
         let mut people = self.people.clone();
+        // Логин уникален только в пределах сервера. Проверяем до записи всего справочника.
+        if !remove && let Some(values) = &routes {
+            match (values.get("pimServer"), values.get("pimLogin")) {
+                (Some(server), Some(login)) if !server.is_empty() && !login.is_empty() => {
+                    if people.iter().any(|other| {
+                        Some(other.id) != id
+                            && other.routes.get("pimServer") == Some(server)
+                            && other.routes.get("pimLogin") == Some(login)
+                    }) {
+                        return Err("Аккаунт PIM уже привязан к другому контакту".into());
+                    }
+                }
+                (None, None) => {}
+                _ => return Err("Для привязки нужны сервер и логин PIM".into()),
+            }
+        }
         let name_for_routes = name.trim().to_owned();
         let name = name.trim().to_owned();
         if id == Some(Uuid::nil()) && (remove || name != "Я") {

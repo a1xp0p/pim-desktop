@@ -152,8 +152,23 @@ function desktopWorkspace(){
  async function contact(id,seed={},done){
   if(!await flush()||!await agenda.finish())return;
   const p=byId(id)||seed;
-  agenda.modal(id?'Изменить контакт':'Добавить контакт',`<label>Имя<input name="title" value="${esc(p.name||'')}" required maxlength="80" ${id===people[0].id?'readonly':''}></label><label>Категория<select name="cat">${catOptions(p.cat||cats[0].id)}</select></label><label>Описание<textarea name="description" rows="3">${esc(p.description||'')}</textarea></label>${prefs.channels.map(c=>`<label>${esc(c.name)}<input name="${c.id}" value="${esc(p.routes?.[c.id]||'')}" type="${c.id==='email'?'email':'text'}"></label>`).join('')}<label>Предпочтительный канал<select name="preferred"><option value="">Первый доступный</option>${options(prefs.channels,p.routes?.preferred)}</select></label>`,async v=>{
-   const {title,description,cat,...routes}=v;
+  // При редактировании без сети или на другом сервере сохраняем прежний адрес.
+  const directory=chats.directory(),old=p.routes?.pimLogin,server=p.routes?.pimServer;
+  const users=directory?(id===people[0].id?[directory.user]:directory.users):[];
+  const current=directory?.server===server&&users.includes(old);
+  const binding=`<label>Аккаунт PIM · ${esc(directory?.server||'войдите в Настройки → Сервер PIM')}
+   <select name="pimChoice"><option value="">Без привязки</option>
+   ${old&&!current?`<option value="@keep" selected>${esc(old)} · ${esc(server)} (сохранить)</option>`:''}
+   ${users.map(u=>`<option value="${esc(u)}" ${current&&old===u?'selected':''}>${esc(u)}</option>`).join('')}</select></label>`;
+  agenda.modal(id?'Изменить контакт':'Добавить контакт',`<label>Имя<input name="title" value="${esc(p.name||'')}" required maxlength="80" ${id===people[0].id?'readonly':''}></label><label>Категория<select name="cat">${catOptions(p.cat||cats[0].id)}</select></label>${binding}<label>Описание<textarea name="description" rows="3">${esc(p.description||'')}</textarea></label>${prefs.channels.map(c=>`<label>${esc(c.name)}<input name="${c.id}" value="${esc(p.routes?.[c.id]||'')}" type="${c.id==='email'?'email':'text'}"></label>`).join('')}<label>Предпочтительный канал<select name="preferred"><option value="">Первый доступный</option>${options(prefs.channels,p.routes?.preferred)}</select></label>`,async v=>{
+   const {title,description,cat,pimChoice,...routes}=v;
+   if(pimChoice==='@keep'){
+    routes.pimLogin=old;routes.pimServer=server
+   }else if(pimChoice){
+    const live=chats.directory();
+    if(!live||live.server!==directory.server||live.user!==directory.user||!(id===people[0].id?[live.user]:live.users).includes(pimChoice))throw Error('Список пользователей изменился. Откройте контакт заново.');
+    routes.pimLogin=pimChoice;routes.pimServer=live.server
+   }
    if(routes.preferred&&!routes[routes.preferred]?.trim())throw Error('Заполните адрес предпочтительного канала');
    people=await invoke('person',{id:id||null,name:title.trim(),remove:false,description,cat,routes});
    who=people.find(p=>p.name===title.trim()).id;channel='';redrawFilters();list();
