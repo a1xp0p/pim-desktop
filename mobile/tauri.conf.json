@@ -5,7 +5,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [{"title":"PIM Chat"}],
-    "security": {"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost https://ipc.localhost; object-src 'none'; base-uri 'none'"}
+    "security": {"csp":"default-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost https://ipc.localhost; object-src 'none'; base-uri 'none'"}
   },
   "bundle": {"android":{"minSdkVersion": 28}}
 }

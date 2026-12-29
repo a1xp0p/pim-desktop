@@ -75,6 +75,7 @@ pub struct Messenger(Mutex<Current>);
 
 async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Result<Value, String> {
     let file = url.path() == "/v1/files";
+    let chat_file = matches!(body["op"].as_str(), Some("sendfile" | "chatfile"));
     let mut response = client
         .post(url)
         .timeout(std::time::Duration::from_secs(if file { 120 } else { 10 }))
@@ -85,6 +86,7 @@ async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Resul
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
             401 => "AUTH",
+            422 | 404 if chat_file => "Для файлов чата обновите pim-server до 0.8.12",
             400 | 413 | 422 => "Проверьте адресата и размер сообщения",
             _ => "Сервер PIM не принял запрос",
         }
@@ -225,6 +227,9 @@ pub async fn messenger(
             }
         })?;
         return Ok(json!(local));
+    }
+    if matches!(op, "sendfile" | "chatfile") {
+        s.url.set_path("/v1/files");
     }
     request["token"] = json!(s.token);
     post(&s.client, s.url, request).await

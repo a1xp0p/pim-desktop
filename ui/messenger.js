@@ -123,10 +123,47 @@ function internalMessenger(left,body,right,run,local,prefs,save){
   if(!visible())return;
   $('internalList').innerHTML=[...s.rooms].map(([id,g])=>`<button data-room="${esc(id)}" class="${id===s.to?'active':''} ${counts.has(id)?'unread':''}">${id.startsWith('@')?'● ':''}${esc(g.name)}${counts.has(id)?' · '+counts.get(id):''}</button>`).join('');
  }
+ // Содержимое загружаем по требованию. Исполняемые файлы и HTML не открываем.
+ async function attachment(s,m,button,preview){
+  button.disabled=true;
+  try{
+   const reply=await api({op:'chatfile',seq:m.seq});
+   if(session!==s||!button.isConnected)return;
+   const binary=atob(reply.bytes);
+   if(binary.length!==m.file.size||reply.name!==m.file.name)throw Error('Вложение изменилось');
+   const bytes=new Uint8Array(binary.length);
+   for(let i=0;i<bytes.length;i++)bytes[i]=binary.charCodeAt(i);
+   const type=preview?'image/'+m.file.name.split('.').pop().toLowerCase().replace(/^jpg$/,'jpeg'):'application/octet-stream';
+   const url=URL.createObjectURL(new Blob([bytes],{type}));
+   if(preview){
+    const img=new Image();
+    img.alt=m.file.name;
+    img.onload=()=>URL.revokeObjectURL(url);
+    img.onerror=()=>{URL.revokeObjectURL(url);img.remove();button.hidden=false;status('Изображение не читается',true)};
+    img.src=url;button.after(img);button.hidden=true
+   }else{
+    const a=document.createElement('a');
+    a.download=m.file.name.replace(/[\\/:*?"<>|\u202a-\u202e]/g,'_');a.href=url;a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),60000)
+   }
+  }catch(err){status(String(err),true)}
+  finally{button.disabled=false}
+ }
  function history(s,first=false){
   const el=$('messages'),end=first||el.scrollHeight-el.scrollTop-el.clientHeight<45;
   const rows=s.rows.filter(m=>channel(s,m)===s.to);
   el.innerHTML=rows.map(m=>`<article class="${m.from===s.user?'outgoing':'incoming'}"><small>${esc(m.from)} · ${stamp(m.at)}</small>${m.task?'<button data-reply="'+esc(m.seq)+'">↩ Задача · '+esc(m.task.title)+'</button>':''}<div>${esc(m.text)}</div></article>`).join('')||'<p class="sub">Здесь пока нет сообщений</p>';
+  rows.forEach((m,index)=>{
+   if(!m.file)return;
+   const article=el.children[index];
+   for(const preview of [false,true]){
+    if(preview&&!/\.(jpe?g|png|gif|webp)$/i.test(m.file.name))continue;
+    const button=document.createElement('button');
+    button.textContent=preview?'Показать изображение':'↓ '+m.file.name+' · '+Math.ceil(m.file.size/1024)+' КБ';
+    button.onclick=()=>attachment(s,m,button,preview);
+    article.append(button)
+   }
+  });
   if(end)el.scrollTop=el.scrollHeight;
   el.onclick=e=>{
    const seq=e.target.closest('[data-reply]')?.dataset.reply;
@@ -150,13 +187,44 @@ function internalMessenger(left,body,right,run,local,prefs,save){
   body.innerHTML='<div id="messages"></div>'+(task?'<div class="buttons"><button id="cancelTopic">×</button>Комментарий к задаче · '+esc(task.title)+'</div><small>Участники получат название и идентификатор задачи вместе с комментарием.</small>':'')+'<form class="internalForm"><textarea required rows="3" maxlength="8000" placeholder="Сообщение"></textarea><div class="buttons"><button class="primary">Отправить</button><small>Ctrl+Enter</small></div></form>';
   if(task)$('cancelTopic').onclick=()=>{s.task=null;conversation(s)};
   const form=body.lastChild,input=form.firstChild;
+  input.required=false;
+  const pick=document.createElement('input'),attach=document.createElement('button');
+  pick.type='file';pick.hidden=true;attach.type='button';
+  form.querySelector('.buttons').prepend(attach,pick);
+  const refresh=()=>attach.textContent=draft.file?'× '+draft.file.name:'Прикрепить файл';
+  function choose(file){
+   if(file?.size>8*1024*1024)return status('Файл больше 8 МиБ',true);
+   draft.file=file;draft.id=crypto.randomUUID();refresh()
+  }
+  attach.onclick=()=>draft.file?choose(null):pick.click();
+  pick.onchange=()=>{if(pick.files.length)choose(pick.files[0]);pick.value=''};
+  input.onpaste=e=>{
+   const file=e.clipboardData?.files[0];
+   if(file&&!draft.file){e.preventDefault();choose(file)}
+  };
+  refresh();
   dictation.attach(input,form.querySelector('button.primary'));
   input.value=draft.text;input.oninput=()=>{draft.text=input.value;draft.id=crypto.randomUUID()};
   form.onsubmit=e=>{
-   e.preventDefault();if(dictation.busy(input)||draft.sending||!draft.text.trim())return;
+   e.preventDefault();if(dictation.busy(input)||draft.sending||(!draft.text.trim()&&!draft.file))return;
    draft.sending=true;form.inert=true;
-   const id=draft.id;
-   api({op:'send',to,text:draft.text,id,task}).then(()=>{
+   const {id,file,text}=draft;
+   // UUID сохраняется при повторе. Старый сервер отклонит sendfile целиком.
+   const send=async()=>{
+    const message={op:'send',to,text,id,task};
+    if(file){
+     const bytes=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.onerror=()=>reject(Error('Не удалось прочитать файл'));
+      reader.readAsDataURL(file)
+     });
+     message.op='sendfile';message.file={name:file.name,bytes}
+    }
+    if(session!==s||s.leaving)throw Error('Сеанс завершён');
+    return api(message)
+   };
+   send().then(()=>{
     if(session!==s)return;
     if(id===draft.id){
      s.drafts.delete(key);
@@ -304,6 +372,10 @@ async function testInternal(port,phase){
  if(people.find(p=>p.id===peer.id).routes.pimLogin)throw Error('unlink');
  await wait(()=>original.shared.revision===1,'publish');
  await desk.internal();document.querySelector('[data-room="two"]').click();
+ const transfer=new DataTransfer();
+ transfer.items.add(new File([new Uint8Array([0,1,2,255])],'Файл.txt'));
+ const picker=document.querySelector('.internalForm input[type=file]');
+ picker.files=transfer.files;picker.onchange();
  await send('direct <hello>');
  $('addGroup').click();
  const form=document.querySelector('dialog[open] .internalForm');
@@ -314,6 +386,8 @@ async function testInternal(port,phase){
  await logout();await login('two');
  document.querySelector('[data-room="one"]').click();
  if(!$('messages').textContent.includes('direct <hello>'))throw Error('private');
+ if(!$('messages').textContent.includes('Файл.txt')||
+    (await invoke('messenger',{request:{op:'chatfile',seq:1}})).bytes!=='AAEC/w==')throw Error('chat file');
  document.querySelector('[data-room^="@"]').click();
  if(!$('messages').textContent.includes('Test task'))throw Error('task');
  $('messages').querySelector('[data-reply]').click();await send('reply');

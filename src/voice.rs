@@ -1,6 +1,7 @@
 //! Диктовка обрабатывается в памяти. В профиль и журнал звук не попадает.
 use flate2::read::GzDecoder;
 use std::io::Read;
+#[cfg(not(target_os = "android"))]
 use tauri::ipc::{InvokeBody, Request};
 use tinyasr::{Files, Models, Transcription};
 
@@ -16,7 +17,7 @@ fn unpack(data: &[u8]) -> Result<Vec<u8>, String> {
 
 // Web Audio передаёт один канал PCM16 LE, 16 кГц. Модели освобождаем после
 // диктовки, чтобы не занимать память всё время работы органайзера.
-fn recognize(bytes: &[u8]) -> Result<String, String> {
+pub(crate) fn recognize(bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > LIMIT || !bytes.len().is_multiple_of(2) {
         return Err("Пустая или повреждённая запись".into());
     }
@@ -45,6 +46,7 @@ fn recognize(bytes: &[u8]) -> Result<String, String> {
 }
 
 // Распознавание не должно блокировать окно и обработку сообщений.
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn dictate(request: Request<'_>) -> Result<String, String> {
     let InvokeBody::Raw(data) = request.body() else {

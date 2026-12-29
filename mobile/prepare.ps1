@@ -15,6 +15,10 @@ if (!$xml.Contains('ACCESS_NETWORK_STATE')) {
     $xml.Replace('<application','<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application android:allowBackup="false"').Replace('@mipmap/ic_launcher','@drawable/pim').Replace('android:launchMode=', 'android:windowSoftInputMode="adjustResize" android:launchMode=') | Set-Content "$main/AndroidManifest.xml" -Encoding utf8
 }
+if (!(Select-String -Quiet -SimpleMatch 'android.permission.RECORD_AUDIO' "$main/AndroidManifest.xml")) {
+    (Get-Content "$main/AndroidManifest.xml" -Raw).Replace('<application','<uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <application') | Set-Content "$main/AndroidManifest.xml" -Encoding utf8
+}
 Copy-Item android/*.kt "$main/java/ru/pim/chat/"
 Copy-Item android/pim.xml "$main/res/drawable/"
 

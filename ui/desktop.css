@@ -24,6 +24,8 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 #messages article{align-self:flex-end;background:#e6f1ee;max-width:85%;border-radius:12px 12px 2px 12px;padding:12px 16px;overflow-wrap:anywhere}
 #messages .incoming{align-self:flex-start;border-radius:12px 12px 12px 2px;background:#f5f2ea}
 #messages article div{white-space:pre-wrap}
+#messages article img{display:block;max-width:min(100%,520px);max-height:450px;margin-top:8px;object-fit:contain}
+#messages article button,.internalForm .buttons button{max-width:100%;overflow-wrap:anywhere;white-space:normal}
 #messages small{display:block;color:var(--dim);margin:3px 0}
 #hubView .unread{font-weight:650;box-shadow:inset 3px 0 #278071}
 #roster .unread span{background:#287b72;color:white;padding:2px 7px;border-radius:10px}

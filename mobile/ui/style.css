@@ -24,7 +24,16 @@ header button{width:auto;background:#205351;color:white;border:0;margin:0}
 #report .passed{color:#096651}
 #report .failed{color:#982f15;font-weight:600}
 #report p{margin:9px 0}
-#show{width:18px;height:18px;vertical-align:middle;margin:0 6px 0 0}
+#show,#remember{width:18px;height:18px;vertical-align:middle;margin:0 6px 0 0}
+.saveLogin{margin-bottom:5px}
+#exit{max-width:112px;font-size:13px;padding:8px}
+#tools{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px 0;background:white}
+#tools button,article button{font-size:14px;min-height:42px;padding:6px 10px;margin:0;overflow-wrap:anywhere}
+#tools button{width:auto;flex:1}
+#tools #selectedFile{flex-basis:100%;text-align:left;background:#e5f4ef}
+#voice.recording{background:#a13729;color:white}
+article img{display:block;width:100%;max-height:55vh;object-fit:contain}
+article button{margin:4px 0;display:block}
 #spaces{color:#892f14;margin-top:8px}
 .primary,b{background:#086b59;color:white;border:none}
 #error{background:#ffe5da;color:#892f14;padding:10px 18px;font-size:14px}
