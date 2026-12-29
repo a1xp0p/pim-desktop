@@ -1,5 +1,7 @@
 <h1 align="center">PIM Desktop</h1>
 
+**Стабильные выпуски для Windows x64** · [PIM Desktop 0.8.12](https://github.com/a1xp0p/pim-desktop/releases/tag/v0.8.12) · [PIM Server 0.8.12](https://github.com/a1xp0p/pim-server/releases/tag/v0.8.12). Перед обновлением сервера остановите его и сохраните копию всего каталога данных.
+
 **0.8.13 · [PIM Chat для Android ARM64](https://github.com/a1xp0p/pim-chat-apk#фоновая-доставка).** Фоновый опрос через VPN и звуковые уведомления при выключенном экране. Разрешите уведомления и откройте настройки доставки над списком чатов. Windows и pim-server остаются на 0.8.12.
 
 **0.8.12 · Windows x64 и Android ARM64.** [Внутренний чат](https://github.com/a1xp0p/pim-chat-apk) поддерживает файлы и картинки до 8 МиБ. На телефоне доступны автовход с WireGuard и русская диктовка через tinyASR. Для вложений сначала обновите [pim-server](https://github.com/a1xp0p/pim-server) до 0.8.12. На обоих устройствах можно входить под одной учётной записью.

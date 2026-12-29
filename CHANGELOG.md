@@ -2,6 +2,8 @@
 
 ## Изменения в репозитории · 29.12.2026
 
+- Опубликованы стабильные выпуски [PIM Desktop 0.8.12](https://github.com/a1xp0p/pim-desktop/releases/tag/v0.8.12) и [PIM Server 0.8.12](https://github.com/a1xp0p/pim-server/releases/tag/v0.8.12) для Windows x64. У каждого выпуска свой файл SHA256SUMS.txt.
+
 - Android-клиент с историей изменений выделен в [pim-chat-apk](https://github.com/a1xp0p/pim-chat-apk). Версии приложений сохранены.
 
 ## 0.8.13 · 29.12.2026 · PIM Chat для Android
