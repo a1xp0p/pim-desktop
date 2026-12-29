@@ -40,6 +40,7 @@ async fn request(
             | "disconnect"
             | "post"
             | "probe"
+            | "notifications"
             | "restore"
             | "resumeLogin"
             | "forget"

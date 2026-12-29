@@ -57,6 +57,7 @@ async function post(s, op, payload = {}) {
   const body = JSON.stringify(op === "login" ? {op, ...payload} : {op, token:s.token, ...payload});
   try {
     const data = {...s.endpoint,body};
+    if (op === "sync") data.openChat = current?.id || "";
     if (op === "login") data.remember = s.remember;
     if (op === "sendfile") data.pickedId = payload.pickedId;
     return await request("post", data);
@@ -162,6 +163,8 @@ function begin(s,result) {
   // Старый клиент оставлял логин и адрес в localStorage. Теперь хранит только Android.
   for (const id of ["ip","port","user"]) localStorage.removeItem(id);
   session = s;
+  $("delivery").open = false;
+  $("deliveryStatus").textContent = "Фоновые уведомления · загрузка…";
   $("login").hidden = true;
   $("forget").hidden = !s.remember;
   $("retryLogin").hidden = !s.remember;
@@ -214,6 +217,8 @@ function leave() {
   request("discardChat",{id:""}).catch(()=>{});
   const s = session;
   session = null;
+  $("delivery").hidden = true;
+  if (s) request("notifications",{mode:"logout"}).catch(()=>{});
   clearTimeout(timer);
   current = null;
   $("draft").value = "";
@@ -251,6 +256,7 @@ function openChat(chat) {
   current = chat;
   $("title").textContent = chat ? chat.name : "Чаты";
   $("list").hidden = !!chat;
+  $("delivery").hidden = !!chat;
   $("back").hidden = $("history").hidden = $("compose").hidden = $("tools").hidden = !chat;
   $("draft").value = chat?.draft || "";
   $("send").disabled = !!chat?.sending;
@@ -310,6 +316,30 @@ async function markRead() {
 }
 $("history").onscroll = markRead;
 
+// Первый запуск службы только после последней страницы истории.
+// При возврате из системных настроек повторно проверяем разрешения.
+async function delivery(s,mode) {
+  if (!s?.loaded || s !== session || s.configuring) return;
+  s.configuring = true;
+  try {
+    const r = await request("notifications",{mode,token:s.token,cursor:s.cursor});
+    if (s !== session) return;
+    s.enabled = r.enabled;
+    $("deliveryStatus").textContent = !r.allowed ? "Уведомления запрещены · настроить" :
+      !r.enabled ? "Фоновая доставка выключена" : !r.audible ? "Уведомления без звука" :
+      !r.battery ? "Доставка включена · настроить батарею" : "Фоновая доставка · со звуком";
+    $("toggleDelivery").textContent = r.enabled ? "Отключить" : "Включить";
+    $("deliveryBattery").hidden = r.battery;
+    $("deliveryTest").disabled = !r.allowed;
+  } catch (e) {
+    if (s === session) $("deliveryStatus").textContent = String(e);
+  } finally { s.configuring = false; }
+}
+$("toggleDelivery").onclick = () => delivery(session,session?.enabled ? "disable" : "enable");
+$("deliverySound").onclick = () => delivery(session,"sound");
+$("deliveryTest").onclick = () => delivery(session,"test");
+$("deliveryBattery").onclick = () => delivery(session,"battery");
+
 async function sync(s) {
   if (!s || session !== s || s.busy || document.hidden) return;
   clearTimeout(timer);
@@ -334,6 +364,10 @@ async function sync(s) {
     }
     s.cursor = r.cursor;
     s.ready = true;
+    if (!r.more && !s.loaded && !document.hidden) {
+      s.loaded = true;
+      delivery(s,"start");
+    }
     // Успешная синхронизация завершает восстановление. Следующий перезапуск
     // сервера снова разрешит одну попытку входа вместо бесконечного цикла.
     s.renewing = false;
@@ -352,6 +386,7 @@ async function sync(s) {
           if (!r.token || r.account.user!==s.user || r.account.ip!==s.endpoint.ip ||
               r.account.port!==s.endpoint.port) throw "Другой аккаунт";
           s.token = r.token;
+          s.loaded = false;
           delay = 0;
           return;
         } catch { if (session!==s) return; }
@@ -366,7 +401,7 @@ async function sync(s) {
 }
 document.onvisibilitychange = () => {
   if (document.hidden) { hidePassword(); cancelVoice(); }
-  else sync(session);
+  else { delivery(session,"start"); sync(session); }
 };
 
 // В памяти интерфейса только имя и одноразовый идентификатор Android.

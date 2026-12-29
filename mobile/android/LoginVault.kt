@@ -15,11 +15,14 @@ import org.json.JSONObject
 // Адрес, учётная запись и туннель зашифрованы одной записью. Изменение поля
 // адреса в интерфейсе не может направить сохранённый пароль другому серверу.
 class LoginVault(context: Context) {
+    // Служба и окно используют разные экземпляры. Не допускаем чтение
+    // между началом записи AtomicFile и её подтверждением.
+    private companion object { val lock = Any() }
     private val file = AtomicFile(File(context.noBackupFilesDir, "login.v1"))
     private val alias = "pim.chat.login.v1"
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    fun save(entry: JSONObject) {
+    fun save(entry: JSONObject) = synchronized(lock) {
         val key = store().getKey(alias, null) as? SecretKey ?: run {
             val generator = KeyGenerator.getInstance("AES", "AndroidKeyStore")
             generator.init(KeyGenParameterSpec.Builder(alias,
@@ -43,7 +46,7 @@ class LoginVault(context: Context) {
         }
     }
 
-    fun read(): JSONObject? {
+    fun read(): JSONObject? = synchronized(lock) {
         if (!file.baseFile.exists()) return null
         val data = file.readFully()
         val aes = Cipher.getInstance("AES/GCM/NoPadding")
@@ -51,7 +54,7 @@ class LoginVault(context: Context) {
         return JSONObject(String(aes.doFinal(data, 12, data.size - 12), Charsets.UTF_8))
     }
 
-    fun forget() {
+    fun forget() = synchronized(lock) {
         file.delete()
         val keys = store()
         if (keys.containsAlias(alias)) keys.deleteEntry(alias)

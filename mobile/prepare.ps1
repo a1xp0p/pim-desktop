@@ -19,7 +19,21 @@ if (!(Select-String -Quiet -SimpleMatch 'android.permission.RECORD_AUDIO' "$main
     (Get-Content "$main/AndroidManifest.xml" -Raw).Replace('<application','<uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application') | Set-Content "$main/AndroidManifest.xml" -Encoding utf8
 }
+# Служба синхронизирует чаты между телефоном и компьютером. Служебное
+# уведомление обязательно и использует отдельный тихий канал.
+$xml = Get-Content "$main/AndroidManifest.xml" -Raw
+if (!$xml.Contains('.ChatService')) {
+    $xml.Replace('<application','<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <application').Replace('</application>','    <service android:name=".ChatService" android:exported="false"
+            android:stopWithTask="false" android:foregroundServiceType="remoteMessaging" />
+    </application>') | Set-Content "$main/AndroidManifest.xml" -Encoding utf8
+}
 Copy-Item android/*.kt "$main/java/ru/pim/chat/"
+Copy-Item android/chat_notice.xml "$main/res/drawable/"
 Copy-Item android/pim.xml "$main/res/drawable/"
 
 # HTTP нужен API pim-server. PimPlugin перед каждым запросом проверяет VPN и привязывает соединение к нему.

@@ -7,6 +7,10 @@ header div,.contact div,textarea,.row label:first-child{flex:1;min-width:0}
 header strong,.contact strong,.contact small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header small{color:#aeebd8}
 main{flex:1;overflow:auto}
+#delivery{background:#dcece7;padding:10px 16px;font-size:14px;max-height:55vh;overflow:auto}
+#delivery summary{font-weight:600;cursor:pointer}
+#delivery div{display:flex;flex-wrap:wrap;gap:6px}
+#delivery button{font-size:14px;padding:8px 12px}
 #login{padding:10px 24px 24px;width:min(100%,480px);margin:auto}
 h1{font-size:25px;margin-bottom:24px}
 label,small,p{display:block;font-size:14px;color:#516969}

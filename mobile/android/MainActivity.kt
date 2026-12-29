@@ -7,6 +7,16 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+    override fun onResume() {
+        super.onResume()
+        ChatService.visibility(true)
+    }
+
+    override fun onPause() {
+        ChatService.visibility(false)
+        super.onPause()
+    }
+
     // Назад возвращает из переписки к списку, на главном экране сворачивает приложение.
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)

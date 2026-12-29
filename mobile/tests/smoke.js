@@ -2,12 +2,21 @@
 let attempts = [], reads = [], rejectLogin = true, rejectSync = false;
 const sample = ' Пример#A+7"\\🦊 ';
 let exact = false;
+let enabled = false, tested = false;
 let failAt = "", probes = [];
 let stored=false, attached=false, savedFile=false;
 window.__TAURI__ = {core:{invoke:async (name,args) => {
   if (name === "version") return "test";
   const account={user:"alice",ip:"10.0.0.1",port:8940,internal:true};
   switch(args.action){
+    case "notifications": {
+      const {mode,token,cursor} = args.data;
+      if (mode === "start") enabled = token === "test" && cursor === 2;
+      if (mode === "disable" || mode === "logout") enabled = false;
+      if (mode === "enable") enabled = true;
+      if (mode === "test") tested = true;
+      return {enabled,allowed:true,audible:true,battery:false};
+    }
     case "restore": return stored?account:{};
     case "resumeLogin": if (!stored) throw "Нет сохранённого входа"; return {account,token:"test"};
     case "forget": stored=false;return {};
@@ -85,7 +94,13 @@ window.addEventListener("load",async () => {
     await $("enter").onclick();
     await new Promise(resolve => setTimeout(resolve,0));
     check($("list").children.length === 2,"чаты");
+    check(enabled && !$("delivery").hidden,"фоновый опрос после истории");
+    await $("deliveryTest").onclick();
+    await $("toggleDelivery").onclick();
+    check(tested && !enabled,"звук и отключение опроса");
+    await $("toggleDelivery").onclick();
     $("list").lastChild.click();
+    check(enabled && $("delivery").hidden,"настройки скрыты в чате");
     check($("history").textContent.includes("<i>") && !$("history").querySelector("i"),"текст");
     $("draft").value="ответ";
     $("draft").oninput();
