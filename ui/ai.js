@@ -220,12 +220,19 @@ function aiWorkspace(){
  // При подтверждении отображаем именно те поля, которые проверил Rust.
  function proposal(p){
   pending=p;
+  if(p.preview){
+   const remove=p.tool==='onec_delete_record',hard=remove&&p.args.permanent===true;
+   const action=hard?'Удалить окончательно':remove?'Пометить на удаление':p.tool==='onec_create_record'?'Создать запись':'Изменить запись';
+   const warning=hard?'Удаление необратимо. Будут проверены ссылки в области данных сеанса.':p.args.sections?'Переданные табличные части заменяются целиком.':'Проверьте объект и данные перед записью.';
+   popup('Изменение данных 1С',`<strong>${esc(p.base)} · ${action}</strong><p class="late">${warning}</p><pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.preview)}</pre>`,()=>decide(true),action);
+  }else{
   const args=p.args,d=entry(args.id),t=tasks.find(x=>x.id===args.id);
   const old={title:d?.title,state:t?.state,due:t?.due};
   const names={title:'Название',text:'Текст',state:'Статус',due:'Срок'};
   const show=(k,v)=>esc(k==='state'?states[v]:v||'—');
   const changes=Object.keys(names).filter(k=>k in args).map(k=>`<div class="aiChange"><b>${names[k]}</b>${old[k]!=null?`<del>${show(k,old[k])}</del>`:''}<div>${show(k,args[k])}</div></div>`).join('');
   popup('Проверить предложение',`<p>${esc(toolName(p.tool))}</p><strong>${esc(d?.title||catName(p.category))}</strong>${p.tool==='draft_reply'?`<p>${esc(d.text.split('\n')[0])} · Только черновик</p>`:''}${changes}`,()=>decide(true),'Применить');
+  }
   $('aiBack').textContent='Отклонить';
   $('aiBack').onclick=run(async()=>{await decide(false);modal.close()});
   modal.oncancel=e=>{e.preventDefault();if(!modal.firstChild.inert)$('aiBack').click()};
@@ -238,6 +245,10 @@ function aiWorkspace(){
   const p=pending;pending=null;
   try{
    const result=await invoke('ai_decide',{token:p.token,approve});
+   if(result?.kind==='onec'){
+    const label=(result.deleted?'Удалено':result.marked?'Помечено на удаление':p.tool==='onec_create_record'?'Создано':'Изменено')+' · 1С · '+result.uuid;
+    record(label);info(label);return;
+   }
    if(result){
     const {item,kind}=result;
     if(kind==='task'){

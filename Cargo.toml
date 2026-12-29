@@ -1,6 +1,6 @@
 [package]
 name = "pim"
-version = "0.8.6"
+version = "0.8.7"
 edition = "2024"
 publish = false
 
@@ -12,7 +12,7 @@ tauri-build = "2"
 flate2 = "1"
 pim-speech-model = { path = "speech-model" }
 tinyasr = { path = "vendor/tinyasr" }
-mcp-1c-rust = { git = "https://github.com/a1xp0p/mcp-1c-rust.git", rev = "12e35b69dc7c024bf5289e2d67811813424e8c9e" }
+mcp-1c-rust = { git = "https://github.com/a1xp0p/mcp-1c-rust.git", rev = "15d4939d859b98532143157c57a6b58b598ff647" }
 base64="0.21"
 futures-util = "0.3"
 reqwest = {version="0.13", default-features=false, features=["native-tls","json"]}

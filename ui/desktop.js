@@ -363,12 +363,16 @@ function desktopWorkspace(){
   if(!$('mcpTest')?.onclick||!$('mcpForm')?.onsubmit)throw Error('MCP: форма подключения не инициализирована');
   $('mcpMode').value='http';$('mcpMode').onchange();
   if(!body.querySelector('[value="execute_query"]'))throw Error('MCP HTTP');
+  // Режим записи выбирается отдельно даже при наличии общих разрешений.
+  if($('mcpAccess').value!=='read_only'||body.querySelector('[value="create_record"]'))throw Error('MCP read default');
+  $('mcpAccess').value='full';$('mcpAccess').onchange();
+  for(const name of ['create_record','update_record','delete_record'])if(!body.querySelector('[value="'+name+'"]'))throw Error('MCP full '+name);
   $('mcpMode').value='both';$('mcpMode').onchange();
   if(!body.querySelector('[value="execute_query"]')||!body.querySelector('[value="list_extensions"]')||$('mcpFolder').hidden||$('mcpHttp').hidden)throw Error('MCP hybrid');
   $('mcpMode').value='offline';$('mcpMode').onchange();
   if(!body.querySelector('[value="search_code"]')||body.querySelector('[value="execute_query"]'))throw Error('MCP dump');
   $('mcpMode').value='reference';$('mcpMode').onchange();
-  if(body.querySelectorAll('[name=access]').length!==2||!body.querySelector('[value="bsl_syntax_help"]'))throw Error('MCP offline help');
+  if(body.querySelector('[value="create_record"]')||body.querySelector('[value="execute_query"]')||!body.querySelector('[value="bsl_syntax_help"]'))throw Error('MCP offline help');
   // Самопроверка в отдельном профиле не обращается к настоящей базе.
   const before=$('mcpForm');before.elements.label.value='Учебная справка';
   before.querySelector('[value="bsl_syntax_help"]').checked=true;
@@ -401,8 +405,10 @@ function desktopWorkspace(){
   if(!$('mcpHttpWarning').hidden)throw Error('MCP HTTPS warning');
   second.elements.endpoint.value='http://server-1c:8081/hs/mcp-1c';second.elements.endpoint.oninput();
   if($('mcpHttpWarning').hidden)throw Error('MCP HTTP warning');
+  $('mcpAccess').value='full';$('mcpAccess').onchange();
   second.elements.timeout.value=45;second.elements.max_mib.value=24;second.requestSubmit();
   for(let i=0;i<100&&(second.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
+  if($('mcpAccess').value!=='full'||!body.querySelector('[value="delete_record"]'))throw Error('MCP saved access');
   if(second.isConnected||$('mcpHttpWarning').hidden||$('mcpForm').elements.timeout.value!=='45'||$('mcpForm').elements.max_mib.value!=='24')throw Error('MCP limits');
   await mcpContext();
   const selector=$('aiMcpBase');

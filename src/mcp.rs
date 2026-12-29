@@ -82,6 +82,7 @@ pub struct Settings {
     user: String,
     dump: String,
     epf: bool,
+    full_access: bool,
     reference: bool,
     secret: bool,
     timeout: u64,
@@ -96,6 +97,7 @@ impl Default for Settings {
             user: String::new(),
             dump: String::new(),
             epf: false,
+            full_access: false,
             reference: false,
             secret: false,
             timeout: 30,
@@ -187,7 +189,7 @@ impl Config {
         if s.epf && self.bases.iter().any(|b| b.id != old && b.epf) {
             return Err("Уже есть подключение к открытой базе".into());
         }
-        let catalog = Server::catalog(true, true);
+        let catalog = Server::catalog_access(true, true, true);
         allowed.retain(|n| catalog.iter().any(|t| t["name"] == *n));
         self.allowed = allowed;
         self.active = s.id;
@@ -230,7 +232,13 @@ impl Settings {
         Err("Нет защищённого хранилища".into())
     }
     fn server(&self, password: String) -> Result<Server> {
-        let mut server = Server::default();
+        if self.full_access && (self.reference || self.epf || self.url.is_empty()) {
+            return Err("Полный доступ поддерживается только для HTTP".into());
+        }
+        let mut server = Server {
+            label: self.name.clone(),
+            ..Server::default()
+        };
         if self.reference {
             return Ok(server);
         }
@@ -255,13 +263,20 @@ impl Settings {
             if !password.is_empty() && self.user.is_empty() {
                 return Err("Введите пользователя".into());
             }
-            server.online = Some(Connection::with_limits(
-                &self.url,
-                self.user.clone(),
-                password,
-                self.timeout,
-                self.max_mib,
-            )?);
+            server.online = Some(
+                Connection::with_limits(
+                    &self.url,
+                    self.user.clone(),
+                    password,
+                    self.timeout,
+                    self.max_mib,
+                )?
+                .with_access(if self.full_access {
+                    "full"
+                } else {
+                    "read_only"
+                })?,
+            );
         }
         if server.online.is_none() && server.dump.is_none() {
             return Err("Укажите HTTP-сервис или XML-выгрузку".into());
@@ -396,7 +411,7 @@ pub async fn mcp_log(
 pub fn mcp_settings(store: State<Store>) -> Result<Value> {
     using(store, |p| {
         Ok(
-            json!({"diagnostics":p.mcp_log.status(),"license":mcp_1c_rust::LICENSE,"settings":Config::load(p)?,"both":Server::catalog(true,true),"http":Server::catalog(true,false),"offline":Server::catalog(false,true),"reference":Server::catalog(false,false)}),
+            json!({"diagnostics":p.mcp_log.status(),"license":mcp_1c_rust::LICENSE,"settings":Config::load(p)?,"both":Server::catalog_access(true,true,true),"http":Server::catalog_access(true,false,true),"epf":Server::catalog(true,false).into_iter().filter(|v|!matches!(v["name"].as_str(),Some("service_info"|"extension_inventory"|"read_record"|"compare_records"|"query_package"|"live_extensions"))).collect::<Vec<_>>(),"offline":Server::catalog(false,true),"reference":Server::catalog(false,false)}),
         )
     })
 }
@@ -431,6 +446,13 @@ pub async fn mcp_check(
             if settings.epf { "EPF" } else { "HTTP" },
             info["name"].as_str().ok_or("Нет имени конфигурации")?
         ))
+    }
+    if settings.full_access {
+        let v = server.call("service_info", json!({})).await?;
+        if v["can_write"] != true {
+            return Err("Чтение работает. Для записи нужны MCP_HTTPService с поддержкой records-1 и роль MCP_Запись".into());
+        }
+        parts.push("Доступна запись с подтверждением".into());
     }
     Ok(parts.join(" · "))
 }
@@ -521,8 +543,51 @@ impl Bridge {
         if !self.allowed.iter().any(|n| n == name) {
             return Err("Инструмент 1С запрещён".into());
         }
+        if mcp_1c_rust::is_mutation(name) {
+            return Err("Для записи требуется подтверждённое предложение".into());
+        }
         self.server.call_limited(name, args, Some(64000)).await
     }
+
+    // Пользователь видит полные исходные значения, в том числе числа без округления JS.
+    pub fn preview(&self, name: &str, args: &Value) -> Result<String> {
+        if !self
+            .server
+            .online
+            .as_ref()
+            .is_some_and(Connection::full_access)
+            || !self.allowed.iter().any(|a| a == name)
+            || !mcp_1c_rust::is_mutation(name)
+            || args["confirm"] != true
+        {
+            return Err("Нет разрешения на изменение данных 1С".into());
+        }
+        let text = serde_json::to_string_pretty(args).map_err(|_| "Ошибка параметров")?;
+        if text.len() > 262144
+            || text
+                .chars()
+                .any(|c| matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        {
+            return Err("Недопустимый размер или символы направления текста".into());
+        }
+        Ok(text)
+    }
+}
+
+// Повторно разрешаем выбор по UUID и ревизии настроек только после решения человека.
+// Сменившаяся база или отозванный режим не позволяют применить старое предложение.
+pub async fn approved(
+    store: State<'_, Store>,
+    choice: Selection,
+    name: &str,
+    args: Value,
+) -> Result<Value> {
+    let bridge = connect(store, choice)?;
+    bridge.preview(name, &args)?;
+    let result = bridge.server.call_limited(name, args, Some(64000)).await?;
+    Ok(
+        json!({"kind":"onec","uuid":result["uuid"],"marked":result["marked"],"deleted":result["deleted"]}),
+    )
 }
 
 #[cfg(test)]
@@ -558,6 +623,42 @@ mod tests {
         assert_eq!(first.user, "reader");
         assert_eq!(first.url, "https://example.org/demo");
         assert!(Config::decode(b"null").is_err());
+    }
+    #[test]
+    fn database_mode_is_local_and_defaults_to_read_only() {
+        let mut s: Settings =
+            serde_json::from_value(json!({"name":"Демо","url":"https://example.org/demo"}))
+                .unwrap();
+        let allows = |s: &Settings| {
+            s.server(String::new())
+                .unwrap()
+                .tools()
+                .iter()
+                .any(|t| t["name"] == "delete_record")
+        };
+        assert!(!allows(&s));
+        s.full_access = true;
+        let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert!(allows(&restored));
+        s.reference = true;
+        assert!(s.server(String::new()).is_err());
+        let bridge = Bridge {
+            server: restored.server(String::new()).unwrap(),
+            allowed: vec!["delete_record".into()],
+        };
+        let args = json!({"confirm":true,"permanent":true,"uuid":"x"});
+        assert!(
+            bridge
+                .preview("delete_record", &args)
+                .unwrap()
+                .contains("permanent")
+        );
+        assert!(bridge.preview("create_record", &args).is_err());
+        assert!(
+            tauri::async_runtime::block_on(bridge.call("delete_record", args))
+                .unwrap_err()
+                .contains("предложение")
+        );
     }
     #[test]
     fn connection_change_never_reuses_password() {

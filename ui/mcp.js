@@ -3,9 +3,12 @@
 const mcpSource=s=>s.reference?'reference':s.epf?'epf':s.dump?(s.url?'both':'offline'):'http';
 const mcpKinds={http:'HTTP-сервис 1С',both:'HTTP + XML',offline:'XML-выгрузка',reference:'Справка BSL и формы · без базы',epf:'Открытая база · MCPConnector.epf'};
 function mcpOptions(bases){
- return bases.map(b=>`<option value="${esc(b.id)}">${esc(b.name)} · ${mcpKinds[mcpSource(b)]}</option>`).join('');
+ return bases.map(b=>`<option value="${esc(b.id)}">${esc(b.name)} · ${mcpKinds[mcpSource(b)]} · ${b.full_access?'Полный доступ':'Только чтение'}</option>`).join('');
 }
-function mcpCatalog(data,mode){return data[mode==='epf'?'http':mode]}
+// Общий список разрешений не повышает права конкретного подключения.
+function mcpCatalog(data,mode,full=false){
+ return data[mode].filter(t=>full||!['create_record','update_record','delete_record'].includes(t.name))
+}
 
 // Разрешение живёт только в открытом диалоге. В историю и профиль оно не попадает.
 function resetMcpAccess(){
@@ -32,12 +35,12 @@ async function mcpContext(){
  pick.onchange=()=>{
   resetMcpAccess();
   const base=s.bases.find(b=>b.id===pick.value);
-  const names=base?mcpCatalog(data,mcpSource(base)).filter(t=>s.allowed.includes(t.name)).map(t=>t.name):[];
+  const names=base?mcpCatalog(data,mcpSource(base),base.full_access).filter(t=>s.allowed.includes(t.name)).map(t=>t.name):[];
   access.disabled=!names.length;
   access.dataset.revision=s.revision;
   const logging=data.diagnostics;
   const warning=logging.enabled?(logging.bodies?'Запись JSON включена · ':'Журнал включён · '):'';
-  $('aiMcpInfo').textContent=base?warning+base.name+' · '+(names.length?names.join(', '):'Выберите инструменты в настройках'):'';
+  $('aiMcpInfo').textContent=base?warning+(base.full_access?'Полный доступ · изменения с подтверждением · ':'Только чтение · ')+base.name+' · '+(names.length?names.join(', '):'Выберите инструменты в настройках'):'';
  };
  pick.onchange()
 }
@@ -47,7 +50,7 @@ async function mcpSettings(body,right,reload){
  // Даже при ошибке инициализации браузер не должен отправить реквизиты в URL и перезагрузить PIM.
  form.addEventListener('submit',e=>e.preventDefault());
  form.id='mcpForm';body.append(form);
- right.innerHTML='<div class="cap">Настройки ИИ</div><h2>MCP · 1С</h2><p>Выберите базу в чате и разрешите доступ на один запрос или до закрытия чата. Инструменты общие для всех баз.</p><p>HTTP получает данные из базы. XML позволяет изучать код, формы и расширения. Модель может получить конфиденциальные данные. Используйте учётную запись только для чтения.</p><p>Пароли остаются в Windows. Подключения не переносятся при экспорте профиля.</p>';
+ right.innerHTML='<div class="cap">Настройки ИИ</div><h2>MCP · 1С</h2><p>Выберите базу в чате и разрешите доступ на один запрос или до закрытия чата. Инструменты общие для всех баз.</p><p>HTTP получает данные из базы. XML позволяет изучать код, формы и расширения. Модель может получить конфиденциальные данные. Для чтения используйте отдельную учётную запись без прав записи. Полный доступ требует роли MCP_Запись, прав 1С и подтверждения каждой операции.</p><p>Пароли остаются в Windows. Подключения не переносятся при экспорте профиля.</p>';
  const data=await invoke('mcp_settings');
  if(!form.isConnected)return;
  const {bases,allowed,active,revision}=data.settings;
@@ -68,6 +71,8 @@ async function mcpSettings(body,right,reload){
  <button type="button" class="outline" id="epfPair">Получить новый код</button> <button type="button" id="epfStop">Отключить</button><p id="epfCode"></p></div>
  <div id="mcpHttp"><label>Адрес сервиса (HTTP или HTTPS)<input name="endpoint" type="url" required aria-describedby="mcpHttpWarning" placeholder="https://example.org/base/hs/mcp-1c"></label>
  <p id="mcpHttpWarning" class="late" role="status" hidden>По HTTP логин, пароль и данные 1С передаются без шифрования. Если доступен HTTPS, используйте его.</p>
+ <label>Режим работы с базой<select id="mcpAccess" name="dbAccess"><option value="read_only">Только чтение</option><option value="full">Полный доступ · создание, изменение, удаление</option></select></label>
+ <p id="mcpWriteWarning" class="late" hidden>Требуется наше расширение с ролью MCP_Запись. Отметьте нужные команды ниже. Перед записью PIM покажет данные и запросит подтверждение.</p>
  <label>Пользователь<input name="user" autocomplete="off"></label>
  <label>Пароль<input name="password" type="password" autocomplete="new-password"></label>
  <label class="aiCheck"><input type="checkbox" name="clear">Удалить сохранённый пароль</label>
@@ -82,6 +87,7 @@ async function mcpSettings(body,right,reload){
  // Проверяем также при выборе сохранённой базы, когда событие input не возникает.
  f.endpoint.oninput=f.user.oninput=()=>{
   $('mcpHttpWarning').hidden=!/^http:/i.test(f.endpoint.value.trim());
+  if(current?.full_access&&(current.url!==f.endpoint.value.trim()||current.user!==f.user.value.trim())&&f.dbAccess.value==='full'){f.dbAccess.value='read_only';mode.onchange()}
   const changed=current?.url!==f.endpoint.value.trim()||current?.user!==f.user.value.trim();
   f.password.placeholder=current?.secret?(changed?'Введите заново для нового адреса или логина':'Сохранён для текущего адреса и логина'):'Не задан';
  };
@@ -96,15 +102,18 @@ async function mcpSettings(body,right,reload){
  mode.onchange=()=>{
   const http=['http','both'].includes(mode.value),xml=['offline','both'].includes(mode.value);
   $('mcpEpf').hidden=mode.value!=='epf';$('mcpHttp').hidden=!http;
-  for(const field of $('mcpHttp').querySelectorAll('input'))field.disabled=!http;
+  for(const field of $('mcpHttp').querySelectorAll('input,select'))field.disabled=!http;
+  if(!http)f.dbAccess.value='read_only';
+  $('mcpWriteWarning').hidden=f.dbAccess.value!=='full';
   $('mcpFolder').hidden=f.dump.disabled=!xml;
-  $('mcpTools').innerHTML=mcpCatalog(data,mode.value).map(t=>`<label class="aiCheck"><input name="access" type="checkbox" value="${esc(t.name)}" ${grants.has(t.name)?'checked':''}><span>${esc(t.description)}<br><small>${esc(t.name)}</small></span></label>`).join('');
+  $('mcpTools').innerHTML=mcpCatalog(data,mode.value,f.dbAccess.value==='full').map(t=>`<label class="aiCheck"><input name="access" type="checkbox" value="${esc(t.name)}" ${grants.has(t.name)?'checked':''}><span>${esc(t.description)}<br><small>${esc(t.name)}</small></span></label>`).join('');
   $('mcpConfirm').hidden=true;message.textContent='';
  };
+ f.dbAccess.onchange=()=>{readGrants();mode.onchange()};
  pick.onchange=()=>{
   current=bases.find(b=>b.id===pick.value);
   const s=current||{name:'',user:'',url:'',dump:'',timeout:30,max_mib:16};
-  mode.value=mcpSource(s);f.label.value=s.name;f.endpoint.value=s.url;f.user.value=s.user;f.endpoint.oninput();f.dump.value=s.dump;
+  mode.value=mcpSource(s);f.label.value=s.name;f.endpoint.value=s.url;f.user.value=s.user;f.dbAccess.value=s.full_access?'full':'read_only';f.endpoint.oninput();f.dump.value=s.dump;
   f.timeout.value=s.timeout;f.max_mib.value=s.max_mib;f.clear.checked=false;f.password.value='';
   $('mcpDelete').hidden=!current;$('epfCode').textContent='';mode.onchange();
  };
@@ -118,7 +127,7 @@ async function mcpSettings(body,right,reload){
   if(command!=='mcp_remove'&&!form.reportValidity())return;
   form.inert=true;message.textContent='Подождите…';readGrants();
   const id=current?.id||'00000000-0000-0000-0000-000000000000',http=!f.endpoint.disabled;
-  const settings={id,name:f.label.value.trim(),reference:mode.value==='reference',epf:mode.value==='epf',url:http?f.endpoint.value.trim():'',user:http?f.user.value.trim():'',dump:f.dump.disabled?'':f.dump.value.trim(),timeout:http?+f.timeout.value:30,max_mib:http?+f.max_mib.value:16};
+  const settings={id,name:f.label.value.trim(),full_access:http&&f.dbAccess.value==='full',reference:mode.value==='reference',epf:mode.value==='epf',url:http?f.endpoint.value.trim():'',user:http?f.user.value.trim():'',dump:f.dump.disabled?'':f.dump.value.trim(),timeout:http?+f.timeout.value:30,max_mib:http?+f.max_mib.value:16};
   try{
    const password=!http||f.clear.checked?'':f.password.value||null;
    const reply=await invoke(command,command==='mcp_remove'?{choice:{revision,id}}:{settings,password,revision,allowed:[...grants]});
