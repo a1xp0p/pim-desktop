@@ -18,16 +18,26 @@ function element(parent, tag, text) {
   return item;
 }
 
+// Не оставляем на форме результат проверки другого узла или туннеля.
+function clearReport() {
+  $("report").replaceChildren();
+  $("report").hidden = true;
+}
+$("ip").oninput = $("port").oninput = clearReport;
+function lockConnection(busy) {
+  for (const id of ["enter","vpn","test","ip","port"]) $(id).disabled = busy;
+}
 $("vpn").onclick = async () => {
   error();
-  $("vpn").disabled = $("enter").disabled = true;
+  clearReport();
+  lockConnection(true);
   try {
     await request(internal ? "disconnect" : "connect");
     internal = !internal;
     $("vpn").textContent = internal ? "Отключить WireGuard" : "Выбрать WireGuard .conf";
     $("hint").textContent = internal ? "Туннель запущен. Войдите для проверки сервера." : "Можно включить VPN на телефоне.";
   } catch (e) { error(e); }
-  finally { $("vpn").disabled = $("enter").disabled = false; }
+  finally { lockConnection(false); }
 };
 
 // Пробелы могут быть частью пароля. Показываем предупреждение, но не меняем строку.
@@ -49,25 +59,91 @@ async function post(s, op, payload = {}) {
     return await request("post", {...s.endpoint, body});
   } catch (e) {
     if (!String(e).includes("PIM_HTTP_401")) throw e;
-    if (op === "login") throw "401 · Вход отклонён. Сверьте адрес и порт с панелью, регистр логина и блокировку учётной записи.";
+    if (op === "login") throw "401 · Вход отклонён. Сверьте заглавные и строчные буквы логина с панелью, затем пароль и блокировку учётной записи.";
     throw "401 · Сервер отклонил сеанс после входа. Войдите снова.";
   }
 }
-$("enter").onclick = async () => {
-  const ip = $("ip").value.trim(), port = Number($("port").value), user = $("user").value.trim();
+function endpoint() {
+  const ip = $("ip").value.trim(), port = Number($("port").value);
   if (!/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip) ||
-      ip.split(".").length !== 4 || ip.split(".").some(x => !/^\d{1,3}$/.test(x) || +x > 255) ||
-      !Number.isInteger(port) || port < 1 || port > 65535)
-    return error("Укажите частный IPv4 и порт от 1 до 65535");
-  if (port === 48884) return error("48884 — порт панели. Укажите порт сообщений из панели, обычно 8940.");
+      ip.split(".").length !== 4 || ip.split(".").some(x => !/^(0|[1-9]\d{0,2})$/.test(x) || +x > 255) ||
+      !/^\d+$/.test($("port").value.trim()) || !Number.isInteger(port) || port < 1 || port > 65535)
+    throw "Укажите частный IPv4 и порт от 1 до 65535";
+  if (port === 48884) throw "48884 — порт панели. Укажите порт сообщений из панели, обычно 8940.";
+  return {ip,port,internal};
+}
+
+// Тест никогда не читает поля учётной записи и останавливается на первом сбое.
+$("test").onclick = async () => {
+  const report = $("report");
+  clearReport();
+  hidePassword();
+  error();
+  lockConnection(true);
+  report.hidden = false;
+  let step = 0, target, http;
+  async function check(name, run) {
+    const label = (++step) + ". " + name;
+    const row = element(report,"div",label + " …");
+    row.scrollIntoView({block:"nearest"});
+    try {
+      const detail = await run();
+      row.textContent = label + " ✓ " + detail;
+      row.className = "passed";
+    } catch (e) {
+      row.textContent = label + " ✕ " + String(e);
+      row.className = "failed";
+      throw e;
+    }
+  }
+  const probe = stage => request("probe", {...target,stage});
+  try {
+    await check("Адрес и порт", () => {
+      target = endpoint();
+      return target.ip + ":" + target.port;
+    });
+    await check("VPN", async () => {
+      await probe("vpn");
+      return internal ? "Встроенный WireGuard активен" : "VPN доступен приложению";
+    });
+    await check("Маршрут", async () => {
+      await probe("route");
+      return "Адрес входит в маршруты VPN";
+    });
+    await check("TCP", async () => {
+      await probe("tcp");
+      return "Порт " + target.port + " принял соединение";
+    });
+    await check("HTTP", async () => {
+      http = await probe("http");
+      return "Получен ответ на POST /v1";
+    });
+    await check("API PIM", () => {
+      if (!http.pim) throw "HTTP " + http.status + ". Ответ не распознан. Проверьте порт и версию pim-server.";
+      return "Ответ соответствует pim-server";
+    });
+    element(report,"p","Соединение работает. Логин и пароль не проверялись.");
+  } catch {
+    element(report,"p","Тест остановлен на шаге " + step + ".");
+  } finally {
+    lockConnection(false);
+    report.lastChild.scrollIntoView({block:"nearest"});
+  }
+};
+
+$("enter").onclick = async () => {
+  let target;
+  try { target = endpoint(); } catch (e) { return error(e); }
+  const {ip,port} = target, user = $("user").value.trim();
   if (!user || !$("password").value) return error("Введите логин и пароль");
   if (!/^[\p{L}\p{N}_.-]+$/u.test(user) || new TextEncoder().encode(user).length > 64)
     return error("Проверьте логин. Допустимы буквы, цифры, точка, дефис и подчёркивание, до 64 байт.");
   hidePassword();
   $("password").oninput();
   error();
-  const s = {endpoint:{ip, port, internal}, user, chats:new Map(), cursor:0};
-  $("enter").disabled = $("vpn").disabled = true;
+  clearReport();
+  const s = {endpoint:target, user, chats:new Map(), cursor:0};
+  lockConnection(true);
   try {
     const result = await post(s, "login", {user, password:$("password").value});
     if (!result.token) throw "Неверный ответ сервера";
@@ -82,7 +158,7 @@ $("enter").onclick = async () => {
     openChat(null);
     sync(s);
   } catch (e) { error(e); }
-  finally { $("enter").disabled = $("vpn").disabled = false; }
+  finally { lockConnection(false); }
 };
 
 function leave() {

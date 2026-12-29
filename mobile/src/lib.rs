@@ -15,7 +15,7 @@ async fn request(
     action: String,
     data: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if !matches!(action.as_str(), "connect" | "disconnect" | "post") {
+    if !matches!(action.as_str(), "connect" | "disconnect" | "post" | "probe") {
         return Err("Неизвестная команда".into());
     }
     plugin

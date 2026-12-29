@@ -18,6 +18,8 @@
   <p id="hint">Или включите VPN на телефоне. Без VPN войти нельзя.</p>
   <div class="row"><label>Внутренний IPv4<input id="ip" placeholder="10.0.0.1" inputmode="decimal" enterkeyhint="next"></label>
   <label>Порт<input id="port" inputmode="numeric" value="8940" enterkeyhint="next"></label></div>
+  <button id="test" type="button">Тест соединения</button>
+  <section id="report" hidden aria-live="polite" aria-label="Результаты теста"></section>
   <label>Логин с учётом регистра<input id="user" autocorrect="off" spellcheck="false" autocapitalize="none" autocomplete="off" enterkeyhint="next"></label>
   <label>Пароль<input id="password" type="password" autocorrect="off" spellcheck="false" autocapitalize="none" autocomplete="off" enterkeyhint="next"></label>
   <label id="reveal"><input type="checkbox" id="show"> Показать пароль</label>

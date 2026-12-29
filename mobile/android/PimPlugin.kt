@@ -18,6 +18,10 @@ import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.Config
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.Executors
@@ -118,25 +122,39 @@ class PimPlugin(private val host: Activity) : Plugin(host), Tunnel {
         worker.shutdown()
     }
 
-    // pim-server использует HTTP. Привязываем каждый запрос к сети VPN,
-    // проверяем маршрут и запрещаем прокси и перенаправления на другой узел.
     @Command
-    fun post(invoke: Invoke) {
+    fun post(invoke: Invoke) = exchange(invoke, false)
+
+    @Command
+    fun probe(invoke: Invoke) = exchange(invoke, true)
+
+    // У теста и чата один путь через VPN. Проверяем сеть заново на каждом шаге,
+    // потому что Android может сменить её между двумя вызовами.
+    private fun exchange(invoke: Invoke, testing: Boolean) {
         worker.execute {
             try {
                 val args = invoke.getArgs()
+                val stage = if (testing) args.getString("stage") else "post"
+                if (testing) require(stage in setOf("vpn", "route", "tcp", "http"))
                 val ip = args.getString("ip")
                 val port = args.getInt("port")
-                require(ip.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) && port in 1..65535)
+                require(ip.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) && port in 1..65535 && port != 48884)
                 val address = InetAddress.getByName(ip)
                 require(address.isSiteLocalAddress && address.hostAddress == ip)
                 val cm = host.getSystemService(ConnectivityManager::class.java)
                 val net = cm.activeNetwork
                 if (net == null || cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true ||
-                    cm.getLinkProperties(net)?.routes?.none { it.matches(address) } != false ||
                     (args.getBoolean("internal") && !up)) {
-                    invoke.reject("Нет VPN или маршрута к серверу. Проверьте AllowedIPs")
-                    return@execute
+                    return@execute invoke.reject("VPN недоступен для PIM. Включите туннель и проверьте список приложений.")
+                }
+                if (stage == "vpn") return@execute invoke.resolve(JSObject())
+                if (cm.getLinkProperties(net)?.routes?.any { it.matches(address) } != true) {
+                    return@execute invoke.reject("Нет маршрута через VPN. Проверьте AllowedIPs для адреса сервера.")
+                }
+                if (stage == "route") return@execute invoke.resolve(JSObject())
+                if (stage == "tcp") {
+                    net.socketFactory.createSocket().use { it.connect(InetSocketAddress(address, port), 6000) }
+                    return@execute invoke.resolve(JSObject())
                 }
                 val conn = net.openConnection(URL("http://$ip:$port/v1"), Proxy.NO_PROXY) as HttpURLConnection
                 try {
@@ -148,9 +166,32 @@ class PimPlugin(private val host: Activity) : Plugin(host), Tunnel {
                     conn.setRequestProperty("Content-Type", "application/json")
                     // Сохраняем исходную строку JSON без повторного разбора полей
                     // Android. Длина запроса задаётся в байтах UTF-8.
-                    val body = args.getString("body").toByteArray(Charsets.UTF_8)
+                    // В 0.8.9 нет отдельного метода проверки. Неизвестная операция
+                    // отклоняется до авторизации, записи в журнал и изменения данных.
+                    val json = if (testing) """{"op":"pim_connection_test"}""" else args.getString("body")
+                    val body = json.toByteArray(Charsets.UTF_8)
                     conn.setFixedLengthStreamingMode(body.size)
                     conn.outputStream.use { it.write(body) }
+                    if (testing) {
+                        val status = conn.responseCode
+                        if (status !in 100..599) return@execute invoke.reject("Нет корректного ответа HTTP")
+                        // Не передаём в интерфейс произвольные страницы и тексты ошибок.
+                        val reply = if (status == 422) conn.errorStream?.bufferedReader()?.use { reader ->
+                            val buf = CharArray(1024)
+                            var n = 0
+                            while (n < buf.size) {
+                                val count = reader.read(buf, n, buf.size - n)
+                                if (count <= 0) break
+                                n += count
+                            }
+                            String(buf, 0, n)
+                        }.orEmpty() else ""
+                        val result = JSObject()
+                        result.put("status", status)
+                        result.put("pim", listOf("pim_connection_test", "login", "sync", "send", "group", "read")
+                            .all { reply.contains(it) })
+                        return@execute invoke.resolve(result)
+                    }
                     when (conn.responseCode) {
                         200 -> invoke.resolve(JSObject(conn.inputStream.bufferedReader().use { it.readText() }))
                         401 -> invoke.reject("PIM_HTTP_401")
@@ -159,6 +200,12 @@ class PimPlugin(private val host: Activity) : Plugin(host), Tunnel {
                         else -> invoke.reject("Ошибка сервера HTTP " + conn.responseCode)
                     }
                 } finally { conn.disconnect() }
+            } catch (_: SocketTimeoutException) {
+                invoke.reject("Истекло время ожидания. Проверьте туннель, доступность сервера и брандмауэр.")
+            } catch (_: NoRouteToHostException) {
+                invoke.reject("Узел недоступен. Проверьте маршрутизацию VPN и обратный маршрут.")
+            } catch (_: ConnectException) {
+                invoke.reject("Не удалось подключиться. Проверьте запуск pim-server, адрес прослушивания и порт.")
             } catch (_: Exception) { invoke.reject("Сервер недоступен. Проверьте VPN, адрес и порт") }
         }
     }

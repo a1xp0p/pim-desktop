@@ -2,8 +2,17 @@
 let attempts = [], reads = [], rejectLogin = true, rejectSync = false;
 const sample = ' Пример#A+7"\\🦊 ';
 let exact = false;
+let failAt = "", probes = [];
 window.__TAURI__ = {core:{invoke:async (name,args) => {
   if (name === "version") return "test";
+  if (args.action === "probe") {
+    const stage = args.data.stage;
+    if (Object.keys(args.data).sort().join() !== "internal,ip,port,stage")
+      throw "Лишние данные в запросе";
+    probes.push(stage);
+    if (stage === failAt) throw "Тестовый сбой";
+    return failAt === "api" ? {status:404,pim:false} : {status:422,pim:true};
+  }
   const body = JSON.parse(args.data.body);
   if (body.op === "login") {
     exact = body.password === sample && body.user === "alice" && !("token" in body);
@@ -29,8 +38,29 @@ window.addEventListener("load",async () => {
   const check = (v,msg) => { if (!v) throw Error(msg); };
   try {
     $("ip").value="10.0.0.1";
+    $("port").value="8940";
+    $("user").value="";
+    $("password").value="";
+    await $("test").onclick();
+    check($("report").querySelectorAll(".passed").length === 6,"проверка без авторизации");
+    check(probes.join() === "vpn,route,tcp,http","порядок проверок");
     $("user").value="alice";
     $("password").value=sample;
+    for (const [index,stage] of ["vpn","route","tcp","http","api"].entries()) {
+      probes = [];
+      failAt = stage;
+      await $("test").onclick();
+      check(probes.length === Math.min(index+1,4),"остановка на " + stage);
+      check($("report").querySelector(".failed")?.textContent.startsWith((index+2)+"."),stage);
+      check(!$("enter").disabled && !$("test").disabled && !$("report").textContent.includes(sample),"разблокировка");
+    }
+    probes = [];
+    $("port").value="48884";
+    await $("test").onclick();
+    check(!probes.length && $("report").querySelector(".failed"),"запрет порта панели");
+    $("port").value="8940";
+    $("port").oninput();
+    check($("report").hidden,"сброс диагностики");
     $("show").click();
     check($("password").type === "text","показ пароля");
     await $("enter").onclick();

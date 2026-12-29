@@ -18,6 +18,12 @@ button:active{background:#cae8dc}
 button:disabled{opacity:.55}
 header button{width:auto;background:#205351;color:white;border:0;margin:0}
 #enter,#version{margin-top:24px;text-align:center}
+#test{margin-top:12px;background:#d6eee5}
+#report{margin:12px 0;padding:4px 14px;background:white;border-radius:14px;font-size:14px}
+#report div{padding:9px 0;border-bottom:1px solid #e6efeb;overflow-wrap:anywhere}
+#report .passed{color:#096651}
+#report .failed{color:#982f15;font-weight:600}
+#report p{margin:9px 0}
 #show{width:18px;height:18px;vertical-align:middle;margin:0 6px 0 0}
 #spaces{color:#892f14;margin-top:8px}
 .primary,b{background:#086b59;color:white;border:none}
