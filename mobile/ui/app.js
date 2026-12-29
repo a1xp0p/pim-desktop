@@ -30,9 +30,28 @@ $("vpn").onclick = async () => {
   finally { $("vpn").disabled = $("enter").disabled = false; }
 };
 
-// Сеанс привязан к одному серверу. Ответы после выхода игнорируем.
-function post(s, op, payload = {}) {
-  return request("post", {...s.endpoint, body:{op, token:s.token, ...payload}});
+// Пробелы могут быть частью пароля. Показываем предупреждение, но не меняем строку.
+$("password").oninput = () => {
+  const value = $("password").value;
+  $("spaces").hidden = value === value.trim();
+};
+function hidePassword() {
+  $("show").checked = false;
+  $("password").type = "password";
+}
+$("show").onchange = () => { $("password").type = $("show").checked ? "text" : "password"; };
+
+// Отказ при входе и отзыв действующего сеанса требуют разных действий.
+// Не добавляем в ошибку тело запроса, пароль и ключ сеанса.
+async function post(s, op, payload = {}) {
+  const body = JSON.stringify(op === "login" ? {op, ...payload} : {op, token:s.token, ...payload});
+  try {
+    return await request("post", {...s.endpoint, body});
+  } catch (e) {
+    if (!String(e).includes("PIM_HTTP_401")) throw e;
+    if (op === "login") throw "401 · Вход отклонён. Сверьте адрес и порт с панелью, регистр логина и блокировку учётной записи.";
+    throw "401 · Сервер отклонил сеанс после входа. Войдите снова.";
+  }
 }
 $("enter").onclick = async () => {
   const ip = $("ip").value.trim(), port = Number($("port").value), user = $("user").value.trim();
@@ -40,7 +59,12 @@ $("enter").onclick = async () => {
       ip.split(".").length !== 4 || ip.split(".").some(x => !/^\d{1,3}$/.test(x) || +x > 255) ||
       !Number.isInteger(port) || port < 1 || port > 65535)
     return error("Укажите частный IPv4 и порт от 1 до 65535");
+  if (port === 48884) return error("48884 — порт панели. Укажите порт сообщений из панели, обычно 8940.");
   if (!user || !$("password").value) return error("Введите логин и пароль");
+  if (!/^[\p{L}\p{N}_.-]+$/u.test(user) || new TextEncoder().encode(user).length > 64)
+    return error("Проверьте логин. Допустимы буквы, цифры, точка, дефис и подчёркивание, до 64 байт.");
+  hidePassword();
+  $("password").oninput();
   error();
   const s = {endpoint:{ip, port, internal}, user, chats:new Map(), cursor:0};
   $("enter").disabled = $("vpn").disabled = true;
@@ -49,6 +73,7 @@ $("enter").onclick = async () => {
     if (!result.token) throw "Неверный ответ сервера";
     s.token = result.token;
     $("password").value = "";
+    $("spaces").hidden = true;
     for (const [k,v] of Object.entries({ip,port,user})) localStorage.setItem(k,v);
     session = s;
     $("login").hidden = true;
@@ -172,14 +197,17 @@ async function sync(s) {
     render();
   } catch (e) {
     if (session !== s) return;
-    if (String(e).includes("401")) { leave(); error(e); }
+    if (String(e).startsWith("401 ·")) { leave(); error(e); }
     else $("status").textContent = "Нет связи · повтор через 3 с";
   } finally {
     s.busy = false;
     if (session === s) timer = setTimeout(() => sync(s),delay);
   }
 }
-document.onvisibilitychange = () => sync(session);
+document.onvisibilitychange = () => {
+  if (document.hidden) hidePassword();
+  else sync(session);
+};
 $("draft").oninput = () => { current.draft = $("draft").value; };
 // В старых WebView randomUUID недоступен. Формируем UUID v4 из системных случайных байтов.
 function messageId() {

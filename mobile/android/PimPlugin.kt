@@ -146,12 +146,15 @@ class PimPlugin(private val host: Activity) : Plugin(host), Tunnel {
                     conn.requestMethod = "POST"
                     conn.doOutput = true
                     conn.setRequestProperty("Content-Type", "application/json")
-                    val body = args.getJSONObject("body").toString().toByteArray()
+                    // Сохраняем исходную строку JSON без повторного разбора полей
+                    // Android. Длина запроса задаётся в байтах UTF-8.
+                    val body = args.getString("body").toByteArray(Charsets.UTF_8)
                     conn.setFixedLengthStreamingMode(body.size)
                     conn.outputStream.use { it.write(body) }
                     when (conn.responseCode) {
                         200 -> invoke.resolve(JSObject(conn.inputStream.bufferedReader().use { it.readText() }))
-                        401 -> invoke.reject("401 Войдите заново. Проверьте логин и пароль")
+                        401 -> invoke.reject("PIM_HTTP_401")
+                        404 -> invoke.reject("API /v1 не найден. Проверьте порт сервера сообщений")
                         400 -> invoke.reject("Проверьте получателя и текст сообщения")
                         else -> invoke.reject("Ошибка сервера HTTP " + conn.responseCode)
                     }

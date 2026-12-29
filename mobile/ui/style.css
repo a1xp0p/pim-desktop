@@ -18,6 +18,8 @@ button:active{background:#cae8dc}
 button:disabled{opacity:.55}
 header button{width:auto;background:#205351;color:white;border:0;margin:0}
 #enter,#version{margin-top:24px;text-align:center}
+#show{width:18px;height:18px;vertical-align:middle;margin:0 6px 0 0}
+#spaces{color:#892f14;margin-top:8px}
 .primary,b{background:#086b59;color:white;border:none}
 #error{background:#ffe5da;color:#892f14;padding:10px 18px;font-size:14px}
 #list,footer{background:white}
