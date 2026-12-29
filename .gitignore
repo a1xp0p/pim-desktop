@@ -22,5 +22,8 @@
 /mcp-rust/
 
 /server/
+# Самостоятельный репозиторий Android и прежняя локальная копия до разделения.
+/pim-chat-apk/
+/mobile/
 /pim-server-data/
 *.cfe
