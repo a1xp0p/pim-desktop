@@ -269,13 +269,27 @@ fn dispatch_with_mail(
     for (k, v) in args.as_object().ok_or_else(invalid)? {
         match field(&params["properties"][k], "type") {
             "boolean" if v.is_boolean() => (),
-            "integer" if v.as_u64().is_some_and(|s| s <= 6) => (),
+            "array"
+                if v.as_array().is_some_and(|l| {
+                    (1..=100).contains(&l.len())
+                        && l.iter().all(|i| i.as_str().is_some_and(|s| s.len() <= 128))
+                }) =>
+            {
+                ()
+            }
+            "integer"
+                if v.as_u64()
+                    .is_some_and(|s| tool.starts_with("mail_") || s <= 6) =>
+            {
+                ()
+            }
             "string" if v.as_str().is_some_and(|s| s.len() <= 64000) => (),
             _ => return Err(invalid()),
         }
     }
     for k in params["required"].as_array().unwrap() {
-        if field(&args, k.as_str().unwrap()).trim().is_empty() {
+        let value = &args[k.as_str().unwrap()];
+        if value.is_null() || value.as_str().is_some_and(|s| s.trim().is_empty()) {
             return Err(invalid());
         }
     }
@@ -595,7 +609,10 @@ fn relevant(req: &Ask, name: &str) -> bool {
         n if mailbox::group(n) => {
             req.mailbox.is_some()
                 && req.mail_session.is_some()
-                && req.allowed.iter().any(|k| k == "mail_search")
+                && req
+                    .allowed
+                    .iter()
+                    .any(|k| matches!(k.as_str(), "mail_search" | "mail_search_advanced"))
         }
         n if n.starts_with("mail_") => req.mailbox.is_some(),
         "create_task" | "create_note" => true,
@@ -652,6 +669,10 @@ fn request_body(req: &Ask, responses: bool, inputs: &[Value], onec: &[Value]) ->
         .filter(|s| relevant(req, field(s, "name")))
         .chain(onec.iter().cloned())
         .map(|mut f| {
+            if let Some(fields) = f.as_object_mut() {
+                fields.remove("section");
+                fields.remove("reading");
+            }
             f["strict"] = json!(false);
             if responses {
                 f["type"] = json!("function");

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "ai_mail_extra.rs"]
+mod extra;
 
 // Схемы общие для настроек PIM и обоих форматов API. Ящик задаёт только человек.
 pub(super) fn tools() -> Vec<Value> {
@@ -8,7 +10,7 @@ pub(super) fn tools() -> Vec<Value> {
     let folder =
         json!({"type":"string","description":"Название папки этого ящика, например Архив"});
     let spec = |name: &str, description: &str, properties: Value, required: Vec<&str>| json!({"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}});
-    vec![
+    let mut list = vec![
         spec(
             "mail_search",
             "Поиск по локальной почте выбранного ящика без черновиков, исходящих и удалённых. query ищет подстроку в теме, адресах и тексте. Фильтры действуют вместе. total — число всех совпадений, до 20 карточек за страницу. Для следующей страницы того же поиска передай только after из next. Для групповой операции все страницы уже учтены. Без фильтров вернёт первые письма и список папок.",
@@ -69,7 +71,9 @@ pub(super) fn tools() -> Vec<Value> {
             json!({"id":id,"text":s}),
             vec!["id", "text"],
         ),
-    ]
+    ];
+    list.extend(extra::tools());
+    list
 }
 fn rows<'a>(v: &'a Value, k: &str) -> &'a [Value] {
     v[k].as_array().map(Vec::as_slice).unwrap_or_default()
@@ -123,12 +127,28 @@ pub(super) fn run(
             .unwrap_or_default()
     };
     let card = |m: &Value| json!({"id":m["id"],"subject":m["subject"],"from":m["from"],"to":m["to"],"folder":label(m),"read":m["read"]==true,"unix":m["at"],"linkedTask":m["task"]});
-    if tool == "mail_search" {
+    if matches!(
+        tool,
+        "mail_list_accounts"
+            | "mail_list_folders"
+            | "mail_read_many"
+            | "mail_get_thread"
+            | "mail_get_statistics"
+            | "mail_find_unanswered"
+            | "mail_find_duplicates"
+    ) {
+        return extra::analyze(tool, &a, acc, &folders, messages.collect(), card).map(Action::Data);
+    }
+    if matches!(tool, "mail_search" | "mail_search_advanced") {
+        let period = extra::period(&a)?;
         let query = field(&a, "query").trim().to_lowercase();
         let after = a.get("after").cloned();
         if after.is_none() {
             let mut items = Vec::new();
             for m in messages {
+                if tool == "mail_search_advanced" && !extra::matches(m, &a, period) {
+                    continue;
+                }
                 if a["unread"]
                     .as_bool()
                     .is_some_and(|u| u == (m["read"] == true))

@@ -123,9 +123,21 @@ function aiWorkspace(){
    },'Удалить');
   }
  }
+ // Разделы совпадают с навигацией PIM. Право выдаётся на конкретную команду.
+ function toolGroups(){
+  const groups={'Общие':{},'Задачи':{},'Календарь':{},'Почта':{},'Коммуникации':{},'Данные':{}};
+  for(const t of tools){
+   const n=t.name,mail=n.startsWith('mail_')||n==='draft_reply';
+   const group=groups[mail?'Почта':n.includes('task')?'Задачи':n.includes('note')?'Данные':'Общие'];
+   const section=t.section||(mail?'Письма и правила':'');
+   const reading=t.reading||['read','search','mail_search','mail_read'].includes(n);
+   (group[section]??=[]).push(`<label class="aiCheck"><input type="checkbox" name="${n}" ${db.allowed.includes(n)?'checked':''}><span>${esc(t.description)}<small>${reading?'Чтение':'Предложение'} · ${n}</small></span></label>`)
+  }
+  return Object.entries(groups).map(([name,sections])=>'<details class="toolSection"><summary>'+name+' · '+Object.values(sections).flat().length+'</summary>'+(Object.entries(sections).map(([title,items])=>(title?'<h4>'+title+'</h4>':'')+items.join('')).join('')||'<small>Поиск и чтение выбранных материалов доступны в разделе «Общие».</small>')+'</details>').join('')
+ }
  function permissions(){
   const form=popup('Инструменты ИИ',`<h3>Мои инструменты</h3><div id="aiTemplates"></div><button type="button" class="outline" id="newAiTool">＋ Инструмент</button><h3>Встроенные инструменты</h3><p>Для команд mail_ дополнительно выберите ящик справа в чате. Поиск передаёт модели карточки писем, чтение — их текст. Для каждой записи требуется ваше подтверждение. Групповые команды обрабатывают все страницы последнего поиска. Включите также mail_search.</p>
-    ${tools.map((t,i)=>`<label class="aiCheck"><input type="checkbox" name="${t.name}" ${db.allowed.includes(t.name)?'checked':''}><span>${t.description}<small>${i<2||['mail_search','mail_read'].includes(t.name)?'Чтение':'Предложение'} · ${t.name}</small></span></label>`).join('')}
+    ${toolGroups()}
     <label>Правила для всех диалогов<textarea name="rules" maxlength="4000" rows="4" placeholder="Например, указывай источник каждого вывода">${esc(db.rules)}</textarea></label>
     <small>Если модель не поддерживает вызов функций, отключите все инструменты.</small>`,async form=>{
      db.templates=templates();
@@ -295,7 +307,7 @@ function aiWorkspace(){
    if(letter){button='Сохранить черновик';canSend=true}
    if(a.batch){
     title=p.tool==='mail_move_found'?'Переместить письма в «'+a.folder+'»':'Пометить письма прочитанными';
-    const f=a.filters,conditions=[['Поиск',f.query],['Отправитель',f.from],['Тема',f.subject],['Папка',f.folder],['Статус',f.unread==null?'':f.unread?'Непрочитанные':'Прочитанные']];
+    const f=a.filters,conditions=[['Поиск',f.query],['Отправитель',f.from],['Тема',f.subject],['Папка',f.folder],['С',f.since],['По',f.until],['Кому',f.to],['Файл',f.filename],['Вложения',f.attachments==null?'':f.attachments?'Да':'Нет'],['Байты от',String(f.minBytes??'')],['Байты до',String(f.maxBytes??'')],['Статус',f.unread==null?'':f.unread?'Непрочитанные':'Прочитанные']];
     const summary=conditions.filter(([,v])=>v?.trim()).map(([k,v])=>k+' · '+v).join(' / ')||'Все доступные письма ящика';
     body='<p>'+esc(a.account)+'</p><p>'+esc(summary)+'</p><strong>Найдено '+a.total+' · Изменится '+a.batch.length+'</strong><details><summary>Посмотреть письма</summary><ol></ol></details>';
    }
@@ -513,7 +525,7 @@ function aiWorkspace(){
   async find(q){await init();return db.chats.filter(c=>[c.title,...c.messages.map(m=>m.content)].join(' ').toLowerCase().includes(q))},
   async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
   active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
-  await open();await dictation.test($('aiInput'));if(panel.hidden||tools.length!==18)throw Error('ai tools');
+  await open();await dictation.test($('aiInput'));if(panel.hidden||!tools.some(t=>t.name==='mail_search_advanced'))throw Error('ai tools');
   if(!asksConfirmation({role:'assistant',content:'Найдено 25 писем. Подтверждаете перенос?'})||
      asksConfirmation({role:'assistant',content:'Подтверждаете?',outcome:'Отклонено'})||
      asksConfirmation({role:'assistant',content:'Готово.'}))throw Error('AI quick reply');

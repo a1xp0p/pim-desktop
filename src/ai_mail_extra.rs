@@ -1,0 +1,167 @@
+use super::*;
+use std::collections::{BTreeMap, HashSet};
+
+// Типы и обязательность параметров задаём в одном месте для API, настроек и проверки вызовов.
+fn spec(name: &str, description: &str, section: &str, read: bool, fields: &str) -> Value {
+    let mut props = json!({});
+    let mut required = vec![];
+    for param in fields.split_whitespace() {
+        let key = param.trim_end_matches('?');
+        if key == param {
+            required.push(key)
+        }
+        props[key] = match key {
+            "ids" => {
+                json!({"type":"array","items":{"type":"string"},"minItems":1,"maxItems":100,"description":"UUID писем из выбранного ящика"})
+            }
+            "unread" | "attachments" | "flag" | "task" | "markRead" | "enabled" => {
+                json!({"type":"boolean"})
+            }
+            "minBytes" | "maxBytes" | "duration" | "offset" => {
+                json!({"type":"integer","minimum":0})
+            }
+            _ => json!({"type":"string"}),
+        };
+    }
+    json!({"name":name,"description":description,"section":section,"reading":read,"parameters":{"type":"object","properties":props,"required":required,"additionalProperties":false}})
+}
+pub(super) fn tools() -> Vec<Value> {
+    let read = |n, d, p| spec(n, d, "Поиск и анализ", true, p);
+    vec![
+        read(
+            "mail_list_accounts",
+            "Показать доступный для текущего диалога ящик. Другие подключаются пользователем.",
+            "",
+        ),
+        read(
+            "mail_list_folders",
+            "Папки выбранного ящика с количеством писем и непрочитанных.",
+            "",
+        ),
+        read(
+            "mail_search_advanced",
+            "Поиск с условиями И. since и until — включительно ГГГГ-ММ-ДД UTC, to — адресат, attachments — наличие вложений, filename — подстрока имени, minBytes/maxBytes — размер текста и вложений в байтах. Сохраняет всю группу. Для следующей страницы передай только after из next.",
+            "query? from? subject? folder? unread? after? since? until? to? attachments? filename? minBytes? maxBytes?",
+        ),
+        read(
+            "mail_read_many",
+            "Текст нескольких писем по ids. До 12 000 знаков суммарно, без смены статуса.",
+            "ids",
+        ),
+        read(
+            "mail_get_thread",
+            "Цепочка переписки по заголовкам Message-ID и In-Reply-To с текстом. До 20 писем со сдвигом offset.",
+            "id offset?",
+        ),
+        read(
+            "mail_get_statistics",
+            "Статистика по папкам, отправителям и месяцам за период since–until включительно (ГГГГ-ММ-ДД UTC).",
+            "since? until?",
+        ),
+        read(
+            "mail_find_unanswered",
+            "Полученные письма без локального исходящего ответа по In-Reply-To. Возможны ответы вне PIM. До 50 со сдвигом offset.",
+            "offset?",
+        ),
+        read(
+            "mail_find_duplicates",
+            "Группы совпадающих Message-ID или отправителя, темы, даты и текста. До 50 групп со сдвигом offset.",
+            "offset?",
+        ),
+    ]
+}
+fn day(a: &Value, key: &str) -> Result<Option<i64>> {
+    if a.get(key).is_none() {
+        return Ok(None);
+    }
+    let d = time::Date::parse(
+        field(a, key),
+        time::macros::format_description!("[year]-[month]-[day]"),
+    )
+    .map_err(|_| "Дата должна быть ГГГГ-ММ-ДД")?;
+    Ok(Some(d.midnight().assume_utc().unix_timestamp()))
+}
+pub(super) fn period(a: &Value) -> Result<(i64, i64)> {
+    let start = day(a, "since")?.unwrap_or(i64::MIN);
+    let end = day(a, "until")?.map_or(i64::MAX, |d| d + 86399);
+    if start > end
+        || a["minBytes"].as_u64().unwrap_or(0) > a["maxBytes"].as_u64().unwrap_or(u64::MAX)
+    {
+        return Err("Проверьте границы отбора".into());
+    }
+    Ok((start, end))
+}
+pub(super) fn matches(m: &Value, a: &Value, (start, end): (i64, i64)) -> bool {
+    let parts = rows(m, "parts");
+    let bytes = field(m, "body").len() as u64
+        + parts
+            .iter()
+            .map(|p| p["size"].as_u64().unwrap_or(0))
+            .sum::<u64>();
+    (start..=end).contains(&m["at"].as_i64().unwrap_or(0))
+        && field(m, "to")
+            .to_lowercase()
+            .contains(&field(a, "to").to_lowercase())
+        && a["attachments"]
+            .as_bool()
+            .is_none_or(|v| v != parts.is_empty())
+        && (field(a, "filename").is_empty()
+            || parts.iter().any(|p| {
+                field(p, "name")
+                    .to_lowercase()
+                    .contains(&field(a, "filename").to_lowercase())
+            }))
+        && bytes >= a["minBytes"].as_u64().unwrap_or(0)
+        && bytes <= a["maxBytes"].as_u64().unwrap_or(u64::MAX)
+}
+pub(super) fn page(items: Vec<Value>, a: &Value, n: usize) -> Value {
+    let offset = a["offset"].as_u64().unwrap_or(0) as usize;
+    json!({"total":items.len(),"items":items.iter().skip(offset).take(n).collect::<Vec<_>>()})
+}
+pub(super) fn analyze(
+    tool: &str,
+    a: &Value,
+    acc: &Value,
+    folders: &[(&str, &str)],
+    mut ms: Vec<&Value>,
+    card: impl Fn(&Value) -> Value,
+) -> Result<Value> {
+    let data=match tool{
+ "mail_list_accounts"=>json!([{"email":acc["email"]}]),
+ "mail_list_folders"=>json!(folders.iter().map(|(name,id)|{let items=ms.iter().filter(|m|m["folder"]==*id);json!({"name":name,"total":items.clone().count(),"unread":items.filter(|m|m["read"]!=true).count()})}).collect::<Vec<_>>()),
+ "mail_get_statistics"=>{
+ let range=period(a)?;
+ let mut counts=BTreeMap::new();
+ for m in ms.iter().filter(|m|matches(m,a,range)){
+ let month=time::OffsetDateTime::from_unix_timestamp(m["at"].as_i64().unwrap_or(0)).map(|d|format!("{}-{:02}",d.year(),u8::from(d.month()))).unwrap_or_default();
+ for k in ["total".into(),format!("month/{month}"),format!("from/{}",field(m,"from")),format!("folder/{}",card(m)["folder"])]{*counts.entry(k).or_insert(0usize)+=1}
+ }
+ json!(counts)
+ },
+ "mail_find_unanswered"=>page(ms.iter().filter(|m|m["remote"].is_string()&&!ms.iter().any(|r|!r["remote"].is_string()&&!field(m,"mid").is_empty()&&r["parent"]==m["mid"])).map(|m|card(m)).collect(),a,50),
+ "mail_find_duplicates"=>{
+ let mut groups=BTreeMap::new();
+ for m in ms{let mid=field(m,"mid");let key=if mid.is_empty(){json!([m["from"],m["subject"],m["at"],m["body"]]).to_string()}else{mid.into()};groups.entry(key).or_insert_with(Vec::new).push(card(m))}
+ page(groups.into_values().filter(|v|v.len()>1).map(Value::Array).collect(),a,50)
+ },
+ "mail_read_many"|"mail_get_thread"=>{
+ if tool=="mail_get_thread"{
+ let first=ms.iter().find(|m|m["id"]==a["id"]).ok_or("Письмо недоступно")?;
+ // Связь двусторонняя, включая ответ на ответ. Пустые идентификаторы не связывают разные темы.
+ let mut keys=HashSet::new();
+ let pair=|m:&Value|[field(m,"mid").to_owned(),field(m,"parent").to_owned()];
+ keys.extend(pair(first).into_iter().filter(|s|!s.is_empty()));
+ loop{let n=keys.len();for m in &ms{let p=pair(m);if p.iter().any(|s|keys.contains(s)){keys.extend(p.into_iter().filter(|s|!s.is_empty()))}}if n==keys.len(){break}}
+ ms.retain(|m|m["id"]==a["id"]||pair(m).iter().any(|s|keys.contains(s)));
+ ms.sort_by_key(|m|m["at"].as_i64());
+ }else{ms.retain(|m|rows(a,"ids").contains(&m["id"]));if ms.len()!=rows(a,"ids").len(){return Err("Проверьте список писем".into())}}
+ let limit=if tool=="mail_get_thread"{20}else{100};
+ let cap=12000/ms.len().clamp(1,limit);
+ let total=ms.len();
+ let items=ms.into_iter().skip(a["offset"].as_u64().unwrap_or(0)as usize).take(limit).map(|m|{let mut result=card(m);let mut chars=field(m,"body").chars();result["text"]=json!(chars.by_ref().take(cap).collect::<String>());result["truncated"]=json!(chars.next().is_some());result}).collect::<Vec<_>>();
+ json!({"total":total,"items":items})
+ }
+ _=>return Err("Неизвестный анализ".into())
+ };
+    Ok(data)
+}

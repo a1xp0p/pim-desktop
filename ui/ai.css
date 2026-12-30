@@ -77,3 +77,6 @@ button.recording{background:#a23133;color:white;border-color:#a23133}
 #aiDecision summary{cursor:pointer;color:#15695f;padding:10px 0}
 #aiDecision li{margin:6px 0}
 #aiDecision .aiPlain{margin-bottom:8px}
+.toolSection{border-top:1px solid var(--line);padding:10px 0}
+.toolSection summary{cursor:pointer;font-weight:600;color:#15695f}
+.toolSection h4{margin:12px 0 4px}
