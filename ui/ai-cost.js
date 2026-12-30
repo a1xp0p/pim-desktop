@@ -46,9 +46,9 @@ function aiScore(text,expected){
 async function aiCompare(model,popup,ask=request=>invoke('ai_ask',{request})){
  const cases=await invoke('ai_cases');
  const form=popup('Сравнение режимов ИИ',`
- <p>${esc(model?.name||'Сначала выберите модель')} · вымышленные материалы и локальная справка MCP 2.8.1. Обычный режим и выбранная оптимизация получают одинаковый вопрос и данные.</p>
+ <p>${esc(model?.name||'Сначала выберите модель')} · вымышленные материалы и справка MCP 2.9.0 при включённом доступе к 1С. Обычный режим и выбранная оптимизация получают одинаковый вопрос и данные.</p>
  <label>Оптимизация<select name="mode"><option value="balanced">Сбалансированная</option><option value="eco">Экономная</option><option value="deep">Глубокая</option></select></label>
- ${cases.map((c,i)=>`<label class="aiCheck"><input type="checkbox" name="control" value="${i}" ${i===0?'checked':''}>${esc(c.title)}</label><details><summary>Задание и эталон</summary><p>${esc(c.question)}</p><pre>${esc(JSON.stringify(c.expected))}</pre></details>`).join('')}
+ ${cases.map((c,i)=>`<label class="aiCheck"><input type="checkbox" name="control" ${c.reference&&!mcpSelection()?'disabled':''} value="${i}" ${i===0?'checked':''}>${esc(c.title)}</label><details><summary>Задание и эталон</summary><p>${esc(c.question)}</p><pre>${esc(JSON.stringify(c.expected))}</pre></details>`).join('')}
  <p class="late">Два независимых вопроса на задание. API может взимать плату за каждый шаг. Бюджет профиля применяется отдельно к каждому вопросу.</p>
  <p>Оценка проверяет точные поля JSON. Обоснование и ссылки на источники проверьте по полным ответам.</p>
  <button type="button" class="primary" id="aiRunCases">Запустить сравнение</button>
@@ -76,7 +76,7 @@ async function aiCompare(model,popup,ask=request=>invoke('ai_ask',{request})){
     for(const [index,mode] of modes.entries()){
      if(cancelled)return;
      status.textContent=c.title+' · '+(index?'после':'до');
-     const request={model:{...model,steps:target,economy:{...model.economy,mode}},scope:c.scope,history:[{role:'user',content:c.question}],control_reference:!!c.reference,allowed:c.reference?[]:['read'],direct:false,category:'00000000-0000-0000-0000-000000000000',rules:'',day:date(),files:[],mcp:null};
+     const request={model:{...model,steps:target,economy:{...model.economy,mode}},scope:c.scope,history:[{role:'user',content:c.question}],control_reference:!!c.reference,allowed:c.reference?[]:['read'],direct:false,category:'00000000-0000-0000-0000-000000000000',rules:'',day:date(),files:[],mcp:c.reference?mcpSelection():null};
      const r=await ask(request);
      const m=r.usage.meter,score=aiScore(r.text,c.expected),t=totals[index];
      t.tokens+=m.tokens;t.cost+=m.spend;t.correct+=score;t.approx||=!!m.estimated;

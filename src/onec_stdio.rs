@@ -1,4 +1,4 @@
-//! Отдельный процесс получает только одно подключение. Аргументы и окружение не берём из ответа модели.
+//! Запускаем только проверенный EXE. Клиент и модель не выбирают программу.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::process::Stdio;
@@ -52,33 +52,28 @@ impl Pipe {
     }
 }
 impl Client {
-    pub async fn start(s: &Settings, password: String) -> Result<Self> {
-        if s.epf {
-            return Err("Для EPF выберите встроенный режим".into());
-        }
+    pub(super) async fn start(plan: &Plan) -> Result<Self> {
         #[cfg(test)]
-        let path = PathBuf::from("target/release/mcp-1c-rust.exe")
+        let path = PathBuf::from("dist")
+            .join(env!("CARGO_PKG_VERSION"))
+            .join("mcp-1c-rust.exe")
             .canonicalize()
             .map_err(io)?;
         #[cfg(not(test))]
         let path = std::env::current_exe()
             .map_err(io)?
             .with_file_name("mcp-1c-rust.exe");
-        // Проверяем дистрибутив до передачи секрета и чтения инструкций для модели.
-        let bytes = std::fs::read(&path)
-            .map_err(|_| "Поместите mcp-1c-rust.exe версии 2.8.1 рядом с pim.exe")?;
-        if Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-            != "9a7dfa93e64cf322d29ed00f167b6f414037697993171a851bc987e57c7664d8"
+        let bytes =
+            std::fs::read(&path).map_err(|_| "Установите mcp-1c-rust.exe 2.9.0 рядом с pim.exe")?;
+        if files::checksum(Sha256::new().chain_update(bytes))
+            != "580cd01ce955e8868f6407ccde18f950900dc7927a7fa990a86b7c6089a3370d"
         {
-            return Err("Не совпадает SHA-256 mcp-1c-rust 2.8.1".into());
+            return Err("Для PIM нужен официальный mcp-1c-rust.exe 2.9.0 из комплекта".into());
         }
         let mut cmd = Command::new(path);
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
-        cmd.arg("--stdio").env_clear();
+        cmd.arg("--stdio").args(&plan.args).env_clear();
         for key in [
             "SystemRoot",
             "TEMP",
@@ -86,29 +81,12 @@ impl Client {
             "LOCALAPPDATA",
             "USERPROFILE",
             "APPDATA",
-        ] {
+        ]
+        .into_iter()
+        .chain(plan.env.iter().map(String::as_str))
+        {
             if let Some(value) = std::env::var_os(key) {
                 cmd.env(key, value);
-            }
-        }
-        if !s.reference {
-            if !s.url.is_empty() {
-                cmd.args([
-                    "--base",
-                    &s.url,
-                    "--user",
-                    &s.user,
-                    "--access",
-                    if s.full_access { "full" } else { "read_only" },
-                    "--request-timeout",
-                    &s.timeout.to_string(),
-                    "--max-response-size",
-                    &s.max_mib.to_string(),
-                ])
-                .env("MCP_1C_PASSWORD", password);
-            }
-            if !s.dump.is_empty() {
-                cmd.arg("--dump").arg(&s.dump);
             }
         }
         let mut child = cmd
@@ -123,7 +101,7 @@ impl Client {
             output: BufReader::new(child.stdout.take().unwrap()),
             _child: child,
             id: 0,
-            seconds: s.timeout.clamp(10, 3600) + 10,
+            seconds: plan.timeout.clamp(10, 3600) + 10,
         };
         p.rpc("initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"PIM","version":env!("CARGO_PKG_VERSION")}})).await?;
         p.input
@@ -136,7 +114,7 @@ impl Client {
             .clone();
         catalog.retain(|t| match t["name"].as_str() {
             None | Some("execute_bsl" | "job_run" | "job_cancel") => false,
-            Some(n) => s.full_access || !mcp_1c_rust::is_mutation(n),
+            Some(n) => plan.full_access || !is_mutation(n),
         });
         let skills = p.rpc("resources/list", json!({})).await?["resources"]
             .as_array()
@@ -163,7 +141,7 @@ impl Client {
             return Err(text.chars().take(500).collect());
         }
         // Для оптимизированного диалога локальный снимок может быть больше порции для модели.
-        if text.len() > 64000 && mcp_1c_rust::is_mutation(name) {
+        if text.len() > 64000 && is_mutation(name) {
             return Err("Ответ 1С больше 64 КБ. Уточните отбор или уменьшите страницу".into());
         }
         serde_json::from_str(text).map_err(|_| "Неверный JSON от MCP".into())
@@ -262,14 +240,10 @@ impl Client {
     }
 }
 #[test]
-#[ignore = "Требуется официальный mcp-1c-rust.exe в target/release"]
+#[ignore = "Требуется официальный mcp-1c-rust.exe в dist текущей версии"]
 fn real_stdio() {
     tauri::async_runtime::block_on(async {
-        let s = Settings {
-            reference: true,
-            ..Default::default()
-        };
-        let client = Client::start(&s, String::new()).await.unwrap();
+        let client = Client::start(&Plan::reference()).await.unwrap();
         assert_eq!(client.skills.len(), 16);
         let (text, names) = client
             .instructions("auto", "Оптимизируй запрос", &[])
@@ -299,12 +273,9 @@ fn real_stdio() {
             .await
             .unwrap();
         for full_access in [false, true] {
-            let s = Settings {
-                url: "https://example.org/demo/hs/mcp-1c".into(),
-                full_access,
-                ..Default::default()
-            };
-            let client = Client::start(&s, String::new()).await.unwrap();
+            let cfg = json!({"mode":"single","active":0,"bases":[{"name":"Тест","base":"https://example.org/demo/hs/mcp-1c","access":if full_access {"full"} else {""}}]});
+            let plan = Plan::parse(cfg, Path::new(".")).unwrap();
+            let client = Client::start(&plan).await.unwrap();
             assert_eq!(
                 client.catalog.iter().any(|t| t["name"] == "create_record"),
                 full_access

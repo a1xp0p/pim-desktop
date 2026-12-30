@@ -127,7 +127,7 @@ impl Task {
 struct Profile {
     self_test: bool,
     #[serde(skip)]
-    mcp_log: mcp_1c_rust::diagnostics::Journal,
+    mcp_access: Option<mcp::Selection>,
     tasks: Vec<Task>,
     notes: Vec<Note>,
     #[serde(skip)]
@@ -274,11 +274,7 @@ impl Profile {
         let mut profile = Self {
             people,
             self_test: false,
-            // Как и настройки подключения, журнал живёт рядом с каталогом профиля.
-            mcp_log: mcp_1c_rust::diagnostics::Journal::new(path.with_file_name(format!(
-                "{}-mcp.log",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            ))),
+            mcp_access: None,
             path,
             tasks: vec![],
             notes: vec![],
@@ -687,15 +683,28 @@ fn open_web_link(address: String) -> Result<()> {
     }
     Err("Не удалось открыть браузер".into())
 }
-fn main() {
-    // Отдельный процесс для редактора и stdio внешних клиентов, без загрузки профиля.
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--mcp-1c") {
-        if let Err(e) = mcp_1c_rust::cli::run(2) {
-            eprintln!("{e}");
-            std::process::exit(1)
-        }
-        return;
+// Установщик задаёт только числовые параметры нового профиля. Права, пароли и адреса
+// не импортируем, существующий профиль при обновлении не меняем.
+fn initial_preferences(profile: &Path, file: &Path) -> Result<()> {
+    let dest = profile.join("preferences.json");
+    if dest.exists() || dest.with_extension("bak").exists() || !file.is_file() {
+        return Ok(());
     }
+    let Ok(data) = fs::read(file) else {
+        return Ok(());
+    };
+    let Ok([first, last, period, poll]) = serde_json::from_slice::<[u32; 4]>(&data) else {
+        return Ok(());
+    };
+    if first < last && last <= 24 && period <= 1440 && (1..=3600).contains(&poll) {
+        save(
+            &dest,
+            &serde_json::json!({"first":first,"last":last,"period":period,"pollSeconds":poll}),
+        )?;
+    }
+    Ok(())
+}
+fn main() {
     #[cfg(all(windows, target_arch = "x86_64"))]
     if std::env::args_os()
         .nth(1)
@@ -728,10 +737,26 @@ fn main() {
             } else {
                 transfer::active(&base)
             };
-            let profile = path.and_then(Profile::open).map(|mut p| {
-                p.self_test = testing;
-                p
-            });
+            let profile = path
+                .and_then(|path| {
+                    let fresh = !testing
+                        && !path.join("categories.json").exists()
+                        && path == base.join("profile");
+                    let p = Profile::open(path)?;
+                    if fresh {
+                        initial_preferences(
+                            &p.path,
+                            &std::env::current_exe()
+                                .map_err(io)?
+                                .with_file_name("pim-initial.json"),
+                        )?;
+                    }
+                    Ok(p)
+                })
+                .map(|mut p| {
+                    p.self_test = testing;
+                    p
+                });
             // Скрытое окно не сможет показать ошибку открытия тестового профиля.
             if testing && profile.is_err() {
                 return Err("Не удалось открыть профиль самопроверки".into());
@@ -765,17 +790,7 @@ fn main() {
             data::remove_branch,
             transfer::profile_transfer,
             write_task,
-            mcp::mcp_installed,
-            mcp::mcp_install,
-            mcp::mcp_editor,
-            mcp::mcp_import,
-            mcp::mcp_settings,
-            mcp::mcp_discover,
-            mcp::mcp_log,
-            mcp::mcp_epf,
-            mcp::mcp_save,
-            mcp::mcp_remove,
-            mcp::mcp_check,
+            mcp::mcp_access,
             ai::ai_load,
             ai::ai_save,
             ai::ai_profile,

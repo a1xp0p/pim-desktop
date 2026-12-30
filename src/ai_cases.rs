@@ -164,7 +164,7 @@ mod tests {
         replay(false)
     }
     #[test]
-    #[ignore = "Нужен официальный MCP 2.8.1 в target/release"]
+    #[ignore = "Нужен официальный MCP 2.9.0 в dist текущей версии"]
     fn control_reference_replay() {
         replay(true)
     }

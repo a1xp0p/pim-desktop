@@ -3,7 +3,7 @@
 // В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
 function desktopWorkspace(){
  const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
- const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',internal:'Сервер PIM',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',mcp:'MCP · 1С',profile:'Профиль',updates:'Обновления'};
+ const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',internal:'Сервер PIM',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',profile:'Профиль',updates:'Обновления'};
  const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
  let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
@@ -186,7 +186,7 @@ function desktopWorkspace(){
  const transport=messageChannels(prefs,()=>talk,save,()=>{if(section==='talk')refreshMessages()},contact);
  function settings(key){
   assistant.detach();page=key;body.innerHTML='';right.innerHTML='';body.onclick=right.onclick=null;
-  left.innerHTML='<h2>Настройки</h2>'+Object.entries(pages).map(([k,label])=>`<button data-page="${k}" class="${k===key?'active':''} ${['tools','mcp'].includes(k)?'nested':''}">${k==='ai'?'⌄ ':''}${label}</button>`).join('');
+  left.innerHTML='<h2>Настройки</h2>'+Object.entries(pages).map(([k,label])=>`<button data-page="${k}" class="${k===key?'active':''} ${['tools'].includes(k)?'nested':''}">${k==='ai'?'⌄ ':''}${label}</button>`).join('');
   left.onclick=e=>{const b=e.target.closest('[data-page]');if(!b)return;
    if(b.dataset.page==='ai'&&page==='ai'){const sub=left.querySelector('.nested');const hidden=!sub.hidden;left.querySelectorAll('.nested').forEach(n=>n.hidden=hidden);b.textContent=(sub.hidden?'› ':'⌄ ')+pages.ai;return}
    settings(b.dataset.page)
@@ -195,7 +195,6 @@ function desktopWorkspace(){
   right.innerHTML='<div class="cap">Настройки</div><h2>'+pages[key]+'</h2>';
   if(key==='internal')return chats.settings();
   if(key==='updates'){updates.mount(body,right);return}
-  if(key==='mcp')return run(mcpSettings)(body,right,()=>settings('mcp'));
   if(key==='ai'||key==='tools'){
    right.innerHTML+='<p>Профили моделей и правила помощника сохраняются на этом компьютере. Ключи находятся в диспетчере учётных данных Windows.</p>';
    return run(assistant.configure)(key,body);
@@ -368,105 +367,12 @@ function desktopWorkspace(){
   for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
   if($('agendaDialog').open||cats.some(c=>c.id===parent||c.parent===parent))throw Error('branch deletion '+$('agendaError')?.textContent);
   settings('calendar');if(!$('timing'))throw Error('settings');
-  // В изолированном тестовом профиле удаляем только демонстрационную запись прерванной проверки.
-  async function clearDemo(){
-   const state=(await invoke('mcp_settings')).settings;
-   const item=state.bases.find(b=>b.name==='Демо'&&b.url==='https://example.org/demo/hs/mcp-1c');
-   if(item)await invoke('mcp_remove',{choice:{revision:state.revision,id:item.id}})
-  }
-  await clearDemo();
-  settings('mcp');for(let i=0;i<100&&!$('mcpTest');i++)await new Promise(ok=>setTimeout(ok,20));
-  // Кнопка появляется до окончания настройки формы. Не запускаем отправку без обработчиков.
-  if(!$('mcpTest')?.onclick||!$('mcpForm')?.onsubmit)throw Error('MCP: форма подключения не инициализирована');
-  $('mcpForm').elements.external.checked=false;
-  $('mcpMode').value='http';$('mcpMode').onchange();
-  if(!body.querySelector('[value="execute_query"]'))throw Error('MCP HTTP');
-  // Режим записи не включается при выборе команд.
-  if($('mcpAccess').value!=='read_only'||body.querySelector('[value="create_record"]'))throw Error('MCP read default');
-  $('mcpAccess').value='full';$('mcpAccess').onchange();
-  for(const name of ['create_record','update_record','delete_record'])if(!body.querySelector('[value="'+name+'"]'))throw Error('MCP full '+name);
-  $('mcpMode').value='both';$('mcpMode').onchange();
-  if(!body.querySelector('[value="execute_query"]')||!body.querySelector('[value="list_extensions"]')||$('mcpFolder').hidden||$('mcpHttp').hidden)throw Error('MCP hybrid');
-  $('mcpMode').value='offline';$('mcpMode').onchange();
-  if(!body.querySelector('[value="search_code"]')||body.querySelector('[value="execute_query"]'))throw Error('MCP dump');
-  $('mcpMode').value='reference';$('mcpMode').onchange();
-  if(body.querySelector('[value="create_record"]')||body.querySelector('[value="execute_query"]')||!body.querySelector('[value="bsl_syntax_help"]'))throw Error('MCP offline help');
-  // Самопроверка в отдельном профиле не обращается к настоящей базе.
-  const before=$('mcpForm');before.elements.label.value='Учебная справка';
-  before.querySelector('[value="bsl_syntax_help"]').checked=true;
-  before.requestSubmit();
-  for(let i=0;i<100&&(before.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
-  if(before.isConnected||$('mcpMode')?.value!=='reference'||!body.querySelector('[value="bsl_syntax_help"]')?.checked)throw Error('MCP save');
-  // В тестовом профиле записываем только встроенную справку, без данных рабочей базы.
-  await $('mcpLogOpen').onclick();
-  if($('mcpDebug').checked||$('mcpBodies').checked||!$('mcpBodies').disabled)throw Error('MCP debug default');
-  await $('logErase').onclick();
-  $('mcpDebug').checked=true;await $('mcpDebug').onchange();
-  $('mcpBodies').checked=true;await $('mcpBodies').onchange();
-  if(!$('mcpBodies').checked)throw Error('MCP debug enable '+$('logNotice').textContent);
-  await $('mcpTest').onclick();
-  await $('logRefresh').onclick();
-  if(!$('logList').textContent.includes('СтрДлина')||!$('logList').textContent.includes('StrLen'))throw Error('MCP debug JSON '+$('logNotice').textContent);
-  $('logLevel').value='INFO';await $('logLevel').onchange();
-  if($('logList').querySelectorAll('details').length!==1)throw Error('MCP debug filter');
-  await $('logExport').onclick();
-  if(!$('logNotice').textContent.includes('Сохранено записей — 1.'))throw Error('MCP debug export');
-  $('mcpDebug').checked=false;await $('mcpDebug').onchange();
-  $('logClear').click();await $('logErase').onclick();
-  if($('mcpBodies').checked||$('logList').querySelector('details'))throw Error('MCP debug clear');
-  $('mcpLogClose').click();
-  // Вторая база проверяет выбор в чате без отправки данных и сетевого подключения.
-  $('mcpBase').value='';$('mcpBase').onchange();
-  const second=$('mcpForm');
-  second.elements.external.checked=false;second.elements.external.onchange();
-  if(!second.onsubmit)throw Error('MCP: нет обработчика сохранения второй базы');
-  second.elements.label.value='Учебный HTTP';second.elements.endpoint.value='https://example.org/hs/mcp-1c';second.elements.endpoint.oninput();
-  if(!$('mcpHttpWarning').hidden)throw Error('MCP HTTPS warning');
-  second.elements.endpoint.value='http://server-1c:8081/hs/mcp-1c';second.elements.endpoint.oninput();
-  if($('mcpHttpWarning').hidden)throw Error('MCP HTTP warning');
-  $('mcpAccess').value='full';$('mcpAccess').onchange();
-  second.elements.timeout.value=45;second.elements.max_mib.value=24;second.requestSubmit();
-  for(let i=0;i<100&&(second.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
-  if($('mcpAccess').value!=='full'||!body.querySelector('[value="delete_record"]'))throw Error('MCP saved access');
-  if(second.isConnected||$('mcpHttpWarning').hidden||$('mcpForm').elements.timeout.value!=='45'||$('mcpForm').elements.max_mib.value!=='24')throw Error('MCP limits');
-  await mcpContext();
-  const selector=$('aiMcpBase');
-  if(selector.options.length!==2||selector.selectedIndex!==1)throw Error('MCP bases');
-  const access=$('aiMcp');
-  access.value='chat';access.onchange();selector.selectedIndex=0;selector.onchange();
-  if(access.value||access.disabled||!$('aiMcpNotice').hidden||mcpSelection())throw Error('MCP consent');
-  access.value='once';
-  if(!mcpSelection()||!mcpSelection(true)||mcpSelection(true))throw Error('MCP once');
-  access.value='chat';access.onchange();
-  if($('aiMcpNotice').hidden||mcpSelection(true)?.id!==selector.value||mcpSelection(true)?.id!==selector.value)throw Error('MCP chat');
-  resetMcpAccess();
-  if(mcpSelection(true))throw Error('MCP reset');
-  const removed=$('mcpForm');$('mcpDelete').click();$('mcpRemove').click();
-  for(let i=0;i<100&&(removed.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
-  if(removed.isConnected||$('mcpMode')?.value!=='reference')throw Error('MCP remove');
-  // Проверка выбора и записи из тестового списка без обращения к установленным базам.
-  const imported=onecRows('[{"name":"Демо","base":"https://example.org","access":"full","credential":"ignore"}]');
-  if(!imported[0].full_access||!imported[0].external||imported[0].credential)throw Error('MCP bases JSON');
-  const snapshot=(await invoke('mcp_settings')).settings;
-  // Если рядом есть отдельный сервер, проверяем навыки без подключения к рабочей базе.
-  if((await invoke('mcp_settings')).hasExternal){
-   const sample={name:'Учебные навыки',reference:true,external:true};
-   const catalog=await invoke('mcp_discover',{settings:sample});
-   if(catalog.skills.length!==16||!catalog.tools.some(t=>t.name==='bsl_syntax_help'))throw Error('MCP skills');
-   await invoke('mcp_save',{revision:snapshot.revision,settings:sample,password:null,allowed:['bsl_syntax_help']});
-   await mcpContext();
-   if($('aiSkillBox').hidden||$('aiSkill').options.length!==17||$('aiMcp').disabled)throw Error('MCP skills UI');
-   const saved=(await invoke('mcp_settings')).settings;
-   await invoke('mcp_remove',{choice:{revision:saved.revision,id:saved.active}});
-   snapshot.revision=(await invoke('mcp_settings')).settings.revision;
-  }
-  const demo={kind:'web',name:'Демо',target:'https://example.org/demo',url:'https://example.org/demo/hs/mcp-1c'};
-  await pickOneC(()=>({entries:[demo],platforms:['demo']}),()=>{throw Error('install')},rows=>invoke('mcp_import',{revision:snapshot.revision,rows}));
-  const picker=$('oneCPicker');picker.querySelector('article input').click();
-  if(!picker.querySelector('[data-install]').disabled)throw Error('MCP web install');
-  await picker.querySelector('.primary').onclick();
-  if(!(await invoke('mcp_settings')).settings.bases.some(b=>b.url===demo.url))throw Error('MCP import '+picker.querySelector('output').textContent);
-  await clearDemo();
+  // В самопроверке используется только справка, реальные настройки редактора не читаются.
+  if(mcpSelection()||document.querySelector('[data-page=mcp]'))throw Error('MCP default');
+  await $('aiMcp').onclick();
+  if(!mcpSelection()||$('aiMcp').getAttribute('aria-pressed')!=='true')throw Error('MCP enable');
+  await $('aiMcp').onclick();
+  if(mcpSelection())throw Error('MCP disable');
   settings('updates');if(!$('checkUpdate')||!$('applyUpdate').hidden)throw Error('update controls');
   settings('ai');for(let i=0;i<50&&!$('providerTabs');i++)await new Promise(ok=>setTimeout(ok,20));
   if(!$('providerTabs')||!body.contains($('aiModal')))throw Error('AI settings tree');
@@ -525,7 +431,6 @@ function desktopWorkspace(){
    if(!chats.active()){page='internal';return open('settings')}
    await open('talk');if(section==='talk')chats.show(task)
   },
-  async openMcp(){page='mcp';await open('settings')},
   enqueue,messages:q=>talk.messages.filter(m=>[m.body,...m.parts.map(f=>f.name)].join(' ').toLowerCase().includes(q)),
   async jump(id,message){
    search=filter='';who=id;await open('talk');

@@ -184,7 +184,7 @@ function aiWorkspace(){
   area.innerHTML=chat.messages.map((m,i)=>{
    const events=chat.events.filter(e=>e.index===i),user=m.role==='user';
    const origin=!m.source?'Старая история':m.source==='mixed'?'Сравнение':m.source==='pim'?'PIM':
-    Array.from($('aiMcpBase').options).find(o=>o.value===m.source)?.textContent.split(' · ')[0]||'Прежнее подключение 1С';
+    m.source===mcpSelection()?.id?'1С':'Прежнее подключение 1С';
    const body=user?esc(m.content):aiMarkdown(m.content,new Set(events.map(e=>e.id).filter(Boolean)));
    return `<article class="${user?'aiUser':'aiAnswer'}"><b>${user?'Вы · '+esc(origin):esc(active()?.name||'ИИ')}</b><div>${body}</div></article>`+
     events.map(e=>`<small class="aiLog">${esc(e.label)} ${e.id?`<button data-open="${esc(e.id)}">Открыть →</button>`:''}</small>`).join('')
@@ -209,7 +209,7 @@ function aiWorkspace(){
   if(!n)$('aiCross').checked=false;
   $('aiIsolation').textContent=n?($('aiCross').checked?'В запрос попадут данные из других контекстов. Проверьте предпросмотр.':'Исключено пар из других контекстов — '+n):'';
  }
- for(const id of ['aiCross','aiMcp','aiMcpBase'])$(id).addEventListener('change',()=>setTimeout(isolation,0));
+ for(const id of ['aiCross','aiMcp'])$(id).addEventListener('change',()=>setTimeout(isolation,0));
  function reset(c){
   dictation.cancel($('aiInput'));
   resetMcpAccess();
@@ -236,10 +236,7 @@ function aiWorkspace(){
   if(!panel.hidden)return close();
   if(!ready||desk.busy()||notes.busy()||!await flush()||!await notes.finish()||!await agenda.finish())return;
   detach();await init();
-  resetMcpAccess();$('aiMcpBox').hidden=true;
-  try{
-   await mcpContext();
-  }catch(e){status(String(e),true)}
+  resetMcpAccess();
   scope=[];collect();
   $('aiKind').value=entry(currentId())?.kind||'task';
   $('aiCategory').innerHTML=catOptions($('aiCategory').value);
@@ -304,7 +301,7 @@ function aiWorkspace(){
   const compare=$('aiCross').checked,mcp=mcpSelection(sending),source=mcp?.id||'pim';
   const {history,previous_skills}=aiTurns(chat.messages,source,compare);
   if(sending)$('aiCross').checked=false;
-  return {model:active(),history,previous_skills,source:compare?'mixed':source,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:$('aiSkill').value||'auto',mcp};
+  return {model:active(),history,previous_skills,source:compare?'mixed':source,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:'auto',mcp};
  }
  async function send(){
   if(dictation.busy($('aiInput')))return;
@@ -338,7 +335,6 @@ function aiWorkspace(){
   if(await finish()){hide()}
  }
  const launch=where=>()=>open(where).catch(e=>{if(!panel.hidden)fail(e);else status(String(e),true)});
- $('aiMcpSettings').onclick=run(async()=>{await close();if(panel.hidden)await desk.openMcp()});
  $('aiNav').onclick=launch();
  $('aiPermissions').onclick=$('aiCatalog').onclick=permissions;
  $('aiEdit').onclick=$('aiProfiles').onclick=()=>settings(chat.model);
@@ -362,7 +358,7 @@ function aiWorkspace(){
   const template=extras.selected(db.templates||[]);
   const prompt=aiQuery($('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':r.files.length?'Проанализируй вложения':''),r.scope,r.mcp);
   const plan=await invoke('ai_preview',{request:{...r,history:[...r.history,{role:'user',content:prompt}]}});
-  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent+' · '+$('aiMcpInfo').title+($('aiSkillBox').hidden?'':' · '+$('aiSkill').selectedOptions[0].textContent))+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
+  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
    <div class="aiPlain">${esc([r.rules,...r.history.slice(plan.removed*2).map(t=>t.content),prompt].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${r.direct?esc(d.text):'Только карточка. Текст доступен через разрешённые команды.'}</div>`).join('')}`);

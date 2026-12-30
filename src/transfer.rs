@@ -399,9 +399,8 @@ mod tests {
             p.path.file_name().unwrap().to_string_lossy()
         ));
         fs::write(&local_mcp, br#"{"bases":[{"name":"PrivateDemo"}]}"#).unwrap();
-        p.mcp_log.configure(true, true, false, true).unwrap();
-        p.mcp_log.failed("Test", "test", "demo");
         let local_log = local_mcp.with_extension("log");
+        fs::write(&local_log, b"legacy").unwrap();
         assert!(local_log.is_file());
         // Переносится публичная пара адреса и логина, без данных авторизации.
         let routes = [
@@ -414,7 +413,11 @@ mod tests {
             p.contact(None, "Дубль".into(), false, Some(routes.clone().into()))
                 .is_err()
         );
-        save(&p.path.join("preferences.json"), &json!({"pollSeconds":17})).unwrap();
+        let initial = p.path.with_file_name("pim-initial.json");
+        fs::write(&initial, b"[9,20,10,17]").unwrap();
+        initial_preferences(&p.path, &initial).unwrap();
+        fs::write(&initial, b"[8,19,5,3]").unwrap();
+        initial_preferences(&p.path, &initial).unwrap();
         let snapshot = export(&p, &base).unwrap();
         assert!(!snapshot.join(local_log.file_name().unwrap()).exists());
         assert!(!snapshot.join(local_mcp.file_name().unwrap()).exists());
@@ -447,6 +450,11 @@ mod tests {
                     restored.file_name().unwrap().to_string_lossy()
                 ))
                 .exists()
+        );
+        let prefs: Value = parse(&restored.join("preferences.json")).unwrap();
+        assert_eq!(
+            prefs,
+            json!({"first":9,"last":20,"period":10,"pollSeconds":17})
         );
         assert_eq!(fs::read(restored.join(&img)).unwrap(), b"png");
         assert!(!restored.join("Файлы/не копировать.txt").exists());
