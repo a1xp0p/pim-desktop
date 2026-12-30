@@ -345,3 +345,5 @@
 Данные · Отчёты и диаграммы|report_schedule|w|id repeat|Пересчёт в открытом PIM daily, weekly, monthly или off.
 Данные · Отчёты и диаграммы|report_export_excel|w|id name cat?|Экспорт отчёта Excel.
 Данные · Отчёты и диаграммы|report_export_pdf|w|id name cat?|Печатный PDF.
+Данные · Индекс и поиск|knowledge_reindex|r|kind? cat?|Обновить локальный индекс активных данных в памяти, исключая недоступные файлы.
+Данные · Индекс и поиск|data_fulltext_search|r|query kind? cat? tags? offset?|Поиск по словам с фрагментами и UUID источников.

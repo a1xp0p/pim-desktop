@@ -24,7 +24,7 @@ const dataAI=(()=>{
  const similarity=(a,b)=>2*[...a].filter(v=>b.has(v)).length/(a.size+b.size||1);
  const score=(rows,q)=>rows.map(x=>({...title(x),score:similarity(words(q),words(body(x)))})).filter(x=>x.score).sort((a,b)=>b.score-a.score);
  let db;
- async function init(){$('libraryReports').onclick=reportUI;db={log:[],tags:{},labels:[],templates:[],reports:[],operations:[],...(await invoke('agenda_load',{area:'library'}))}}
+ async function init(){$('librarySearch').onclick=searchUI;$('libraryReports').onclick=reportUI;db={log:[],tags:{},labels:[],templates:[],reports:[],operations:[],...(await invoke('agenda_load',{area:'library'}))}}
  async function store(patch){const next={...db,...patch};await invoke('agenda_save',{area:'library',data:next});db=next}
  const missing=x=>x.file?x.missing:x.custom?records.typeOf(x.type).fields.some(f=>x.values[f.id]==null||x.values[f.id]===''):x.service?!x.owner||!x.purpose:!x.body.length;
  const duplicates=rows=>Object.values(group(rows,x=>x.file&&x.hash?'hash:'+x.hash:kind(x)+(x.type||'')+norm(x.title))).filter(g=>g.length>1).map(g=>g.map(title));
@@ -643,6 +643,53 @@ const dataAI=(()=>{
  register(writers,'report_export_excel report_export_pdf',async(a,x,c,n)=>{
   const rows=await handlers.report_run(a);return output(a,c,n.endsWith('pdf')?'pdf':'xlsx',documentsAI.matrix(rows).map(r=>r.join(' · ')).join('\n'),rows)
  });
+ // Производный индекс хранится только до закрытия профиля. Удалённые карточки
+ // исключаем при каждом запросе, даже если на диске остался исходный документ.
+ const index=new Map(),indexToken=x=>x.file?[x.hash,x.modified,x.size,x.filename,x.changed].join(':'):snapshot(x);
+ async function buildIndex(rows,force=false){
+  const failed=[];
+  for(const x of rows){
+   const key=indexToken(x);if(!force&&index.get(x.id)?.key===key&&!x.changed)continue;
+   index.delete(x.id);
+   try{
+    if(x.file&&x.missing)throw Error('Файл недоступен');
+    const text=body(x)+(x.file?'\n'+(await textOf(x.id)).slice(0,250000):'');
+    if(!lookup(x.id)||lookup(x.id).trash||key!==indexToken(lookup(x.id)))continue;
+    const tokens=words(text);index.set(x.id,{key,text,tokens});
+   }catch(e){failed.push({id:x.id,error:String(e)})}
+  }
+  return {indexed:rows.length-failed.length,failed:failed.slice(0,40)}
+ }
+ function excerpt(x,q){
+  const v=index.get(x.id),lower=norm(v.text),pos=Math.max(0,lower.indexOf(norm(q)));
+  const at=pos||[...words(q)].map(w=>lower.indexOf(w)).find(i=>i>=0)||0;
+  return {...title(x),source:x.id,excerpt:v.text.slice(Math.max(0,at-160),at+640)}
+ }
+ async function searchIndex(a,mode='text'){
+  const rows=select(pick(a,['kind','cat','ids','tags'])),q=words(a.query);
+  check(q.size,'Слишком короткий запрос');
+  const info=await buildIndex(rows),available=rows.filter(x=>index.has(x.id));
+  const result=available.map(x=>{
+   const v=index.get(x.id),matches=[...q].filter(w=>v.tokens.has(w)).length;
+   const rank=(norm(v.text).includes(norm(a.query))?1:0)+matches/q.size+(norm(x.title).includes(norm(a.query))?1:0);
+   return {...excerpt(x,a.query),rank}
+  });
+  if(mode!=='text')await semantic(result,a.query,mode);
+  return {...info,...page(result.filter(r=>r.rank>0).sort((a,b)=>b.rank-a.rank),a)}
+ }
+ handlers.knowledge_reindex=a=>buildIndex(select(a),true);
+ handlers.data_fulltext_search=a=>searchIndex(a);
+ function searchUI(){
+  const d=dialog('Поиск по материалам','<label>Запрос<input name="query"></label><select name="mode"><option value="text">По словам</option></select><button data-run>Найти</button><section></section>'),out=d.querySelector('section');
+  d.querySelector('[data-run]').onclick=async()=>{
+   try{
+    out.textContent='Подготовка индекса…';
+    const result=await searchIndex({query:d.querySelector('input').value},d.querySelector('select').value);
+    out.innerHTML='<p>Совпадений · '+result.total+' · Не прочитано · '+result.failed.length+'</p>'+result.items.map((x,i)=>'<button data-item="'+i+'">'+esc(x.title)+'</button><p>'+esc(x.excerpt)+'</p>').join('');
+    out.onclick=e=>{if(e.target.dataset.item!=null){d.close();objects.jump(result.items[+e.target.dataset.item].id).catch(err=>status(String(err),true))}}
+   }catch(e){out.textContent=String(e)}
+  }
+ }
  // Расширения каталога
  return {imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
