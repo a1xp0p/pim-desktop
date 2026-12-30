@@ -384,9 +384,9 @@ function desktopWorkspace(){
   settings('automation');
   for(let i=0;i<50&&!$('jobEdit');i++)await new Promise(ok=>setTimeout(ok,20));
   const job=$('jobEdit')?.elements;
-  if(!job||job.mode.options.length!==8||job.mode.value!=='daily')throw Error('AI schedule settings');
+  if(!job||job.mode.options.length!==8+Object.keys(dataAI.triggers).length||job.mode.value!=='daily')throw Error('AI schedule settings');
   job.access.value='work';job.access.onchange();
-  if(!job.box.disabled||[...job.mode.options].some(o=>o.disabled!==(o.value==='arrival')))throw Error('AI job sources');
+  if(!job.box.disabled||[...job.mode.options].some(o=>o.disabled!==(o.value==='arrival'||o.value in dataAI.triggers)))throw Error('AI job sources');
   settings('planning');if(body.querySelectorAll('[name=week]').length!==7)throw Error('Planning settings');
   settings('talk');body.querySelector('[data-channel=""]').click();
   const channelForm=$('agendaDialog').querySelector('form');

@@ -783,6 +783,21 @@ const dataAI=(()=>{
   }
  }
  writers.quality_show=()=>qualityUI();
+ const triggers={dataNote:'Новая заметка',dataEdit:'Изменение заметки',dataFile:'Добавлен файл',dataRecord:'Создана запись',dataField:'Изменён реквизит',dataDuplicate:'Найден дубликат',dataDate:'Приближается дата',dataRenew:'Продление сервиса',dataCategory:'Добавление в категорию',dataMissing:'Файл отсутствует'};
+ function watch(j,before){
+  const rows=select({}),next=new Map(),ids=[];
+  const repeated=j.mode==='dataDuplicate'?new Set(duplicates(rows).flat().map(x=>x.id)):new Set();
+  for(const x of rows){
+   const o=safe(x),value=o.values?.[j.field]??o[j.field],old=before?.get(x.id);
+   const item={revision:x.revision,cat:x.cat,field:json(value)};
+   const day=j.mode==='dataRenew'?o.renew:value;
+   const hit=({dataNote:!old&&kind(x)==='note',dataEdit:old&&x.revision!==old.revision&&kind(x)==='note',dataFile:!old&&x.file,dataRecord:!old&&x.custom,dataField:old&&j.field&&item.field!==old.field,dataDuplicate:repeated.has(x.id),dataRenew:x.service&&day&&day>=date()&&day<=date(+j.days),dataDate:validDate(day)&&day>=date()&&day<=date(+j.days),dataCategory:x.cat===j.category&&old?.cat!==x.cat,dataMissing:x.file&&x.missing})[j.mode];
+   item.active=!!hit;
+   if(before&&hit&&(!old?.active||['dataField','dataEdit'].includes(j.mode)))ids.push(x.id);
+   next.set(x.id,item)
+  }
+  return {next,ids}
+ }
  // Расширения каталога
- return {citations,imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {watch,triggers,citations,imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

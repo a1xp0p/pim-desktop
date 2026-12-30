@@ -27,8 +27,8 @@ function aiWorkspace(){
  const jobs=mailJobs({state:()=>db,save,modelOptions:id=>modelOptions(id),
   readyToRun:()=>ready&&!testingMode&&!busy&&!pending&&panel.hidden&&!profileBusy&&!desk.busy()&&!agenda.mail.busy()&&!agenda.mail.polling()&&!document.querySelector('dialog[open]'),
   async runJob(j,model,ids){
-   const work_access=['work','both'].includes(j.access);
-   const allowed=db.allowed.filter(n=>j.access!=='work'&&n.startsWith('mail_')&&n!=='mail_schedule_send'||work_access&&/^(task|planner|meeting|reminder|control|calendar|pim)_/.test(n)&&n!=='calendar_read');
+   const work_access=['work','both','data','all'].includes(j.access);
+   const allowed=db.allowed.filter(n=>['data','all'].includes(j.access)&&(dataAI.owns(n)||n==='pim_plan')||!['work','data'].includes(j.access)&&n.startsWith('mail_')&&n!=='mail_schedule_send'||work_access&&j.access!=='data'&&/^(task|planner|meeting|reminder|control|calendar|pim)_/.test(n)&&n!=='calendar_read');
    if(!allowed.length)throw Error('Разрешите команды для выбранного источника');
    const prompt=j.prompt+(ids.length?'\nОбъекты запуска, используй эти UUID: '+ids.join(', '):'');
    const result=await invoke('ai_ask',{request:{background:true,work_access,model,mailbox:j.box||null,mail_session:uid(),history:[{role:'user',content:prompt}],scope:[],allowed,direct:false,category:j.category,rules:db.rules||'',day:date()}});
