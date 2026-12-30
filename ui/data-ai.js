@@ -310,7 +310,7 @@ const dataAI=(()=>{
    else if(f.kind==='choice')check(f.choices.split(';').map(x=>x.trim()).includes(v),f.label);
    else if(f.kind==='date')check(validDate(v),f.label);
    else if(f.kind==='url')check(webAddress(v),f.label);
-   else check(typeof v==='string',f.label);
+   else v=normalizeField(f,v);
    item.values[f.id]=v
   }
   return item
@@ -367,6 +367,34 @@ const dataAI=(()=>{
   const t=changeType(a,n);await records.putType(t);return t
  });
  handlers.record_field_types=()=>records.kinds;
+ const refs={record:'Запись',task:'Задача',event:'Событие',person:'Контакт',file:'Файл',note:'Заметка',service:'ИТ-сервис',multi:'Несколько ссылок'};
+ function controls(f,v,attr){
+  if(Object.hasOwn(refs,f.kind)){
+   const multiple=f.kind==='multi',ids=multiple?(v||[]):[v];
+   return '<select '+attr+(multiple?' multiple size="6"':'')+'>'+(multiple?'':'<option value="">Не выбрано</option>')+objects.catalog().filter(x=>multiple||x.kind===f.kind).map(x=>'<option value="'+esc(x.id)+'" '+(ids.includes(x.id)?'selected':'')+'>'+esc(x.title)+'</option>').join('')+'</select>'
+  }
+  if(f.kind==='period')return '<input '+attr+' placeholder="ГГГГ-ММ-ДД / ГГГГ-ММ-ДД" value="'+esc(v)+'">';
+  if(f.kind==='money')return '<input '+attr+' placeholder="1000 RUB" value="'+esc(v)+'">';
+  if(f.kind==='datetime')return '<input type="datetime-local" '+attr+' value="'+esc(v)+'">';
+  if(f.kind==='percent')return '<input type="number" step="any" min="0" max="100" '+attr+' value="'+esc(v)+'">';
+  return ''
+ }
+ function showValue(f,v){
+  if(v==null||v==='')return '';
+  if(Object.hasOwn(refs,f.kind))return [v].flat().map(id=>objects.catalog().find(x=>x.id===id)?.title||'Недоступно').join(', ');
+  return typeof v==='object'?json(v):String(v)
+ }
+ function normalizeField(f,v){
+  if(Object.hasOwn(refs,f.kind)){
+   const ids=f.kind==='multi'?v:[v];check(Array.isArray(ids)&&(!f.required||ids.length)&&ids.every(id=>objects.catalog().some(x=>x.id===id&&(f.kind==='multi'||x.kind===f.kind))),f.label)
+  }else if(f.kind==='period'){
+   const [start,end]=String(v).split(/\s*\/\s*/);check(validDate(start)&&validDate(end)&&end>=start,f.label)
+  }else if(f.kind==='money')check(/^-?\d+([.,]\d{1,4})?\s+[a-zа-я]{3}$/i.test(v),f.label);
+  else if(f.kind==='datetime')check(validDate(String(v).slice(0,10))&&/T\d\d:\d\d/.test(v)&&Number.isFinite(Date.parse(v)),f.label);
+  else if(f.kind==='percent'){check(+v>=0&&+v<=100,f.label);return +v}
+  else check(typeof v==='string',f.label);
+  return v
+ }
  // Расширения каталога
- return {validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

@@ -3,11 +3,11 @@
 // поэтому смена названия и порядка полей не меняет уже заполненные карточки.
 function recordWorkspace(){
  let db={types:[],items:[]};
- const kinds={text:'Строка',memo:'Многострочный текст',number:'Число',date:'Дата',url:'Веб-ссылка',choice:'Список',flag:'Флажок'};
+ const kinds={...dataAI.refs,datetime:'Дата и время',period:'Период',money:'Сумма и валюта',percent:'Процент',text:'Строка',memo:'Многострочный текст',number:'Число',date:'Дата',url:'Веб-ссылка',choice:'Список',flag:'Флажок'};
  const typeOf=id=>db.types.find(t=>t.id===id);
  const used=(t,f)=>db.items.some(n=>n.type===t.id&&n.values[f.id]!=null&&n.values[f.id]!=='');
  const modes=(value)=>Object.entries(kinds).map(([k,label])=>`<option value="${k}" ${k===value?'selected':''}>${label}</option>`).join('');
- const display=(n,f)=>f.kind==='flag'?(n.values[f.id]?'Да':'Нет'):n.values[f.id]??'';
+ const display=(n,f)=>f.kind==='flag'?(n.values[f.id]?'Да':'Нет'):dataAI.showValue(f,n.values[f.id]);
  function choices(f){return (f.choices||'').split(';').map(x=>x.trim()).filter(Boolean)}
  function menu(){
   // Обновляем обе строки по одному справочнику. Создание связано с UUID
@@ -93,15 +93,16 @@ function recordWorkspace(){
  function control(n,f){
   const val=n?.values[f.id]??'',attr=`name="${f.id}" ${f.required?'required':''}`;
   if(f.kind==='flag')return `<label class="personCheck"><input type="checkbox" ${attr} ${val?'checked':''}>${esc(f.label)}</label>`;
-  const input=f.kind==='memo'?`<textarea rows="4" ${attr}>${esc(val)}</textarea>`:f.kind==='choice'?`<select ${attr}><option value="">Выберите…</option>${choices(f).map(o=>`<option ${val===o?'selected':''}>${esc(o)}</option>`).join('')}</select>`:
-   `<input ${attr} type="${f.kind}" step="any" value="${esc(val)}">`;
+  const input=dataAI.controls(f,val,attr)||(f.kind==='memo'?`<textarea rows="4" ${attr}>${esc(val)}</textarea>`:f.kind==='choice'?`<select ${attr}><option value="">Выберите…</option>${choices(f).map(o=>`<option ${val===o?'selected':''}>${esc(o)}</option>`).join('')}</select>`:
+   `<input ${attr} type="${f.kind}" step="any" value="${esc(val)}">`);
   return `<label>${esc(f.label)}${f.required?' *':''}${input}</label>`
  }
  function edit(t,n){
-  agenda.modal(esc(t.name),`<label>Название<input name="title" maxlength="200" required value="${esc(n?.title||'')}"></label><label>Категория<select name="cat">${catOptions(n?.cat||notes.folder())}</select></label>${t.fields.map(f=>control(n,f)).join('')}`,async v=>{
+  const form=agenda.modal(esc(t.name),`<label>Название<input name="title" maxlength="200" required value="${esc(n?.title||'')}"></label><label>Категория<select name="cat">${catOptions(n?.cat||notes.folder())}</select></label>${t.fields.map(f=>control(n,f)).join('')}`,async v=>{
    if(!v.title.trim())throw Error('Введите название');
    const now=Math.floor(Date.now()/1000),item={id:n?.id||crypto.randomUUID(),type:t.id,cat:v.cat,title:v.title.trim(),values:{},created:n?.created||now,modified:now,trash:false};
    for(const f of t.fields){
+    if(f.kind==='multi'){item.values[f.id]=new FormData(form).getAll(f.id);continue}
     const val=v[f.id]?.trim()||'';
     if(f.required&&!val)throw Error('Заполните поле «'+f.label+'»');
     if(f.kind==='url'&&val&&!webAddress(val))throw Error('Укажите ссылку HTTP или HTTPS');
