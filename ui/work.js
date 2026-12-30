@@ -49,6 +49,7 @@ const work=(()=>{
  async function read(n,a,ctx){
   if(['task_list_subtasks','task_get_dependencies','task_find_blocked','task_find_critical_path','task_checklist_progress'].includes(n))return graph(n,a);
   if(n.startsWith('control_'))return control(n,a);
+  if(/_(free_slots|busy_slots|conflicts|working_hours|workdays|availability|common_slot|workload)$/.test(n)&&n.startsWith('calendar_'))return availability(n,a);
   if(n.startsWith('calendar_')||n==='reminder_list')return calendarRead(n,a);
   return readTasks(n,a)
  }
@@ -172,7 +173,7 @@ const work=(()=>{
   else Object.assign(x,patch(a));
   return write(t,x,n)
  }
- function working(d){return ![0,6].includes(new Date(d).getUTCDay())}
+ function working(d){const p=config();return p.on.includes(d)||(!p.off.includes(d)&&p.week.includes(new Date(d).getUTCDay()))}
  function viewStep(s,i,title){
   const rows=Object.entries(s.a).filter(([k])=>!['id','ids'].includes(k)).map(([k,v])=>{
    const label=fieldNames[k]||k;
@@ -496,6 +497,47 @@ const work=(()=>{
   if(n==='calendar_update_many'){const {ids,...patch}=a;return [...new Set(ids)].map(id=>eventStep('calendar_update',{...patch,id},ctx))}
   if(/^(calendar|reminder)_/.test(n))return [eventStep(n,a,ctx)];
   return taskSteps(n,a,ctx)
+ }
+ const config=()=>({start:'09:00',end:'18:00',lunch:'13:00',resume:'14:00',week:[1,2,3,4,5],off:[],on:[],reserve:15,prep:0,buffer:10,minimum:30,limit:6,morning:true,...desk.prefs.planning});
+ const minutes=t=>{check(/^([01]\d|2[0-3]):[0-5]\d$/.test(t),'Ожидается ЧЧ:ММ');return +t.slice(0,2)*60 + +t.slice(3)};
+ const clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+ // Все интервалы полуоткрытые. Вычитание из уже свободных окон исключает двойной учёт пересечений.
+ const cut=(slots,l,r)=>slots.flatMap(([a,b])=>b<=l||r<=a?[[a,b]]:[[a,l],[r,b]].filter(([x,y])=>x<y));
+ const size=slots=>slots.reduce((s,[x,y])=>s+y-x,0);
+ function loadDay(day,extra=[],ignore=''){
+  const p=config(),a=minutes(p.start),b=minutes(p.end);
+  let slots=working(day)?cut([[a,b]],minutes(p.lunch),minutes(p.resume)):[];
+  const capacity=size(slots),busy=[],conflicts=[];
+  for(const delta of [-1,0,1]){
+   const d=shift(day,delta);
+   for(const e of [...cal().expand(d),...extra.filter(v=>v.day===d)]){
+    if(e.id===ignore||e.reminder)continue;
+    const l=1440*delta+(e.allDay?0:minutes(e.time)),r=l+(e.allDay?1440:+e.duration);
+    slots=cut(slots,l-p.prep,r+p.buffer);
+    if(l>=1440||r<=0)continue;
+    for(const o of busy)if(o.l<r&&o.r>l)conflicts.push([o.id,e.id]);
+    busy.push({id:e.id,title:e.title,l:Math.max(0,l),r:Math.min(1440,r),taskId:e.taskId,source:e.source})
+   }
+  }
+  const free=size(slots),meetings=busy.filter(x=>!x.taskId).length;
+  return {day,busy,conflicts,slots,capacity,meetings,used:capacity-free,budget:Math.max(0,free-Math.ceil(capacity*p.reserve/100))}
+ }
+ function availability(n,a){
+  if(n==='calendar_get_working_hours')return {...config(),zone:cal().zone};
+  const dates=bounds(n,a);
+  if(n==='calendar_get_workdays')return page(dates.filter(working),a);
+  const ids=(a.participants||[]).map(k=>resolve(people,k).id).filter(id=>id!==people[0].id);
+  const given=(a.available||[]).map(v=>v.split(' ')),unknown=ids.filter(id=>!given.some(x=>x[0]===id));
+  if(unknown.length)return {unknown,items:[]};
+  const rows=dates.flatMap(day=>{
+   const {busy,slots,conflicts,...info}=loadDay(day);
+   if(n==='calendar_get_workload')return [info];
+   if(n==='calendar_get_busy_slots')return busy.map(x=>({...x,day,start:clock(x.l),end:clock(x.r)}));
+   if(n==='calendar_check_conflicts')return [{day,conflicts,overlap:a.time?busy.filter(x=>x.l<minutes(a.time)+(a.duration||60)&&x.r>minutes(a.time)):[]}];
+   let windows=slots;
+   for(const id of ids)windows=windows.flatMap(([l,r])=>given.filter(x=>x[0]===id&&x[1]===day).map(x=>[Math.max(l,minutes(x[2])),Math.min(r,minutes(x[3]))]).filter(([x,y])=>y>x));
+   return windows.filter(([x,y])=>y-x>=(a.duration||1)).map(([x,y])=>({day,start:clock(x),end:clock(y),minutes:y-x}))
+  });return page(rows,a)
  }
  async function prepare(n,a,ctx){return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{

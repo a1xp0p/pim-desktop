@@ -126,3 +126,11 @@
 Напоминания|reminder_complete|w|id source?|Отметить сигнал обработанным для повтора.
 Напоминания|reminder_cancel|w|id|Отключить все напоминания события.
 Напоминания|reminder_set_multiple|w|id minutesList|Установить до восьми сигналов за указанное количество минут.
+Занятость и свободное время|calendar_find_free_slots|r|since until duration offset?|Свободные окна не короче duration минут.
+Занятость и свободное время|calendar_get_busy_slots|r|since until offset?|Занятость с переходами через полночь.
+Занятость и свободное время|calendar_check_conflicts|r|since until time? duration? offset?|Пересечения событий и предлагаемого времени.
+Занятость и свободное время|calendar_get_working_hours|r||Параметры рабочего времени и местный часовой пояс.
+Занятость и свободное время|calendar_get_workdays|r|since until offset?|Рабочие даты с исключениями.
+Занятость и свободное время|calendar_get_availability|r|since until offset?|Доступные окна рабочего графика.
+Занятость и свободное время|calendar_find_common_slot|r|since until duration participants available? offset?|Пересечь окна с известной доступностью каждого участника. available строки UUID YYYY-MM-DD HH:MM HH:MM местного времени.
+Занятость и свободное время|calendar_get_workload|r|since until offset?|Загрузка по дням с учётом резерва.
