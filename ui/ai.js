@@ -614,7 +614,7 @@ function aiWorkspace(){
   },
   async find(q){await init();return db.chats.filter(c=>[c.title,...c.messages.map(m=>m.content)].join(' ').toLowerCase().includes(q))},
   async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
-  arrival:jobs.arrival,active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
+  allowed:n=>db?.allowed?.includes(n),arrival:jobs.arrival,active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
   await open();await dictation.test($('aiInput'));if(panel.hidden||!tools.some(t=>t.name==='mail_search_advanced'))throw Error('ai tools');
   if(!asksConfirmation({role:'assistant',content:'Найдено 25 писем. Подтверждаете перенос?'})||
      asksConfirmation({role:'assistant',content:'Подтверждаете?',outcome:'Отклонено'})||

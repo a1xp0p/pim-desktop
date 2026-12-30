@@ -203,7 +203,7 @@ const work=(()=>{
     if(s.origin&&saved?.id)await objects.change(s.origin,saved.id,false);
     if(s.meeting&&saved?.id)await objects.change(s.meeting,saved.id,false);
     report.push((i+1)+' · '+s.tool+' · выполнено'+(saved?.id?' · '+saved.id:''))
-   }catch(e){report.push((i+1)+' · '+String(e))}
+   }catch(e){await dataAI.failed(s,e).catch(err=>status(String(err),true));report.push((i+1)+' · '+String(e))}
   }
   list();if(selectedTaskVisible())card();return report.join('\n')
  }

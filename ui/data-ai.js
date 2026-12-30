@@ -24,7 +24,7 @@ const dataAI=(()=>{
  const similarity=(a,b)=>2*[...a].filter(v=>b.has(v)).length/(a.size+b.size||1);
  const score=(rows,q)=>rows.map(x=>({...title(x),score:similarity(words(q),words(body(x)))})).filter(x=>x.score).sort((a,b)=>b.score-a.score);
  let db;
- async function init(){$('libraryQuality').onclick=qualityUI;$('librarySearch').onclick=searchUI;$('libraryReports').onclick=reportUI;db={log:[],tags:{},labels:[],templates:[],reports:[],operations:[],...(await invoke('agenda_load',{area:'library'}))}}
+ async function init(){$('libraryJournal').onclick=journalUI;$('libraryQuality').onclick=qualityUI;$('librarySearch').onclick=searchUI;$('libraryReports').onclick=reportUI;db={log:[],tags:{},labels:[],templates:[],reports:[],operations:[],...(await invoke('agenda_load',{area:'library'}))}}
  async function store(patch){const next={...db,...patch};await invoke('agenda_save',{area:'library',data:next});db=next}
  const missing=x=>x.file?x.missing:x.custom?records.typeOf(x.type).fields.some(f=>x.values[f.id]==null||x.values[f.id]===''):x.service?!x.owner||!x.purpose:!x.body.length;
  const duplicates=rows=>Object.values(group(rows,x=>x.file&&x.hash?'hash:'+x.hash:kind(x)+(x.type||'')+norm(x.title))).filter(g=>g.length>1).map(g=>g.map(title));
@@ -77,10 +77,12 @@ const dataAI=(()=>{
   if(s.importRow&&s.mapping&&json(s.mapping)!==json(s.importRow.mapping))Object.assign(a,mapped(schema(a.type),s.importRow.row,s.mapping));
   if(n==='data_open'){await objects.jump(a.id);return}
   check(writers[n],'Неизвестное изменение '+n);
+  const before=x&&!x.service?clone(x):x?pick(x,['id','cat']):null;
   const saved=await writers[n](a,x,s.category,n);
   const id=saved?.id||a.id;
   if(id&&lookup(id))versions.set('data:'+id,snapshot(lookup(id)));
-  try{await store({log:[{tool:n,at:now(),id,title:s.label},...db.log].slice(0,1000)})}catch(err){throw Error('Шаг выполнен, не записан журнал · '+err)}
+  const key=uid();keepUndo(key,n,id,before);
+  try{await store({log:[{key,tool:n,at:now(),id,title:s.label},...db.log].slice(0,1000)})}catch(err){throw Error('Шаг выполнен, не записан журнал · '+err)}
   return saved
  }
  const block=(tag,...children)=>({tag,children}),paragraphs=text=>String(text??'').split('\n').map(l=>block('p',l));
@@ -798,6 +800,61 @@ const dataAI=(()=>{
   }
   return {next,ids}
  }
+ // В журнал попадают только названия, UUID и состояние. Снимки для отмены
+ // остаются в текущем сеансе. Отмена не должна затирать ручные правки.
+ const rollbacks=new Map(),failures=new Map();
+ function keepUndo(key,n,id,old){
+  const current=lookup(id);if(!current||!n.match(/^(note_|record_|file_|import_|export_|data_move_many)/)||['note_save_template','note_link','note_pin','note_split','record_merge'].includes(n))return;
+  const before=old?.id===id?old:null,after=snapshot(current);
+  if(current.service&&n!=='data_move_many')return;
+  rollbacks.set(key,{after,id,run:async()=>{
+   const x=find(id);
+   if(x.file)return invoke('change_file',{id,name:before?.filename||x.filename,cat:before?.cat||x.cat,trash:before?!!before.trash:true,label:before?.label||''}).then(()=>notes.refresh());
+   if(x.custom){
+    const row=pick(before||x,['id','title','type','cat','values','created','modified','trash']);
+    if(!before)row.trash=true;else validateItem(schema(x.type),row,records.list());
+    return records.put(row)
+   }
+   if(x.service)return services.updatePublic(id,{cat:before.cat});
+   return writeNote(before?{...before,revision:x.revision}:{...x,trash:true})
+  }});
+  if(rollbacks.size>100)rollbacks.delete(rollbacks.keys().next().value)
+ }
+ async function undoEntry(key){
+  const entry=check(rollbacks.get(key),'Отмена недоступна');
+  check(snapshot(find(entry.id))===entry.after,'Затронутый объект изменился');
+  await entry.run();rollbacks.delete(key);
+  await store({log:db.log.map(r=>r.key===key?{...r,status:'Отменено'}:r)})
+ }
+ handlers.journal_list=a=>page(db.log.map(r=>({...r,canUndo:rollbacks.has(r.key)})),a);
+ writers.journal_undo=a=>undoEntry(a.key);
+ expanders.journal_undo_many=(a,c)=>db.log.filter(r=>a.ids.includes(r.key)&&rollbacks.has(r.key)).map(r=>({tool:'journal_undo',data:true,a:{key:r.key},label:'Отменить · '+r.title+' · '+r.tool,category:c.category}));
+ async function failed(s,e){
+  if(!s.data)return;
+  const key=uid();
+  if(!s.ref&&!s.needs?.length&&!s.origin&&!s.tool.startsWith('journal_')&&!String(e).includes('Шаг выполнен'))failures.set(key,clone(s));
+  await store({log:[{key,status:'Ошибка',id:s.a.id,title:s.label,tool:s.tool,at:now()},...db.log].slice(0,1000)})
+ }
+ function journalUI(){
+  const entries=db.log.slice(0,150);
+  const el=dialog('Журнал данных','<button data-undo>Отменить отмеченные</button><button data-retry>Повторить отмеченные ошибки</button><p data-result></p>'+entries.map((r,i)=>'<label class="personCheck"><input type="checkbox" value="'+i+'" '+(rollbacks.has(r.key)||failures.has(r.key)?'':'disabled')+'>'+esc([stamp(r.at),r.status||'Выполнено',r.title,r.tool].join(' · '))+'</label>').join(''));
+  const run=async retry=>{
+   const results=[];
+   for(const v of el.querySelectorAll('input:checked')){
+    const r=entries[+v.value];
+    try{
+     if(retry){
+      const step=failures.get(r.key);if(!step)continue;
+      check(assistant.allowed(step.permission||step.tool),'Инструмент отключён');
+      await apply(step,new Map());failures.delete(r.key)
+     }else if(rollbacks.has(r.key))await undoEntry(r.key);else continue;
+     v.disabled=true;v.checked=false;results.push(r.title+' · готово')
+    }catch(e){results.push(r.title+' · '+e)}
+   }
+   el.querySelector('[data-result]').textContent=results.join('\n')
+  };
+  el.querySelector('[data-undo]').onclick=()=>run(false);el.querySelector('[data-retry]').onclick=()=>run(true)
+ }
  // Расширения каталога
- return {watch,triggers,citations,imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {failed,watch,triggers,citations,imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
