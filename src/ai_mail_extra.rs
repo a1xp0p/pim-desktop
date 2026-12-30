@@ -29,6 +29,62 @@ pub(super) fn tools() -> Vec<Value> {
     let read = |n, d, p| spec(n, d, "Поиск и анализ", true, p);
     vec![
         spec(
+            "mail_create_tasks",
+            "Создать отдельные задачи по письмам без связи с задачей, due — ГГГГ-ММ-ДД.",
+            "Задачи, календарь и контроль",
+            false,
+            "ids due?",
+        ),
+        spec(
+            "mail_link_task",
+            "Связать письмо id с выбранной локальной задачей taskId.",
+            "Задачи, календарь и контроль",
+            false,
+            "id taskId",
+        ),
+        spec(
+            "mail_update_task",
+            "Дополнить описание выбранной локальной задачи taskId по письму id, можно изменить срок due.",
+            "Задачи, календарь и контроль",
+            false,
+            "id taskId text due?",
+        ),
+        spec(
+            "mail_create_event",
+            "Создать событие по письму. day ГГГГ-ММ-ДД, time ЧЧ:ММ местное, duration в минутах.",
+            "Задачи, календарь и контроль",
+            false,
+            "id title day time duration? text?",
+        ),
+        spec(
+            "mail_create_reminder",
+            "Создать напоминание по письму на day ГГГГ-ММ-ДД, time ЧЧ:ММ местное.",
+            "Задачи, календарь и контроль",
+            false,
+            "id title day time text?",
+        ),
+        spec(
+            "mail_track_reply",
+            "Контролировать ответ на отправленное письмо до даты due ГГГГ-ММ-ДД.",
+            "Задачи, календарь и контроль",
+            false,
+            "id due",
+        ),
+        spec(
+            "mail_find_overdue_replies",
+            "Отправленные письма с истекшим сроком контроля, на которые ещё не найден ответ.",
+            "Задачи, календарь и контроль",
+            true,
+            "offset?",
+        ),
+        spec(
+            "mail_create_note",
+            "Создать заметку по письму id в выбранной категории.",
+            "Задачи, календарь и контроль",
+            false,
+            "id title text",
+        ),
+        spec(
             "mail_list_attachments",
             "Список вложений письма id и их UUID.",
             "Вложения",

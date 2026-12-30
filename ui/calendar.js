@@ -387,7 +387,15 @@ function calendarWorkspace(ui){
    alarm.showModal();invoke('alarm_attention',{sound:e.personal==='sound'}).catch(ui.report);return;
   }
  }
- return {entries:()=>events,currentId:()=>selectedId,replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
+ // Сохранение из чата не переключает активный раздел и не закрывает карточку.
+ async function addFromMail(a,cat,source){
+  const duration=a.duration??(a.reminder?5:60);
+  if(!/^\d{4}-\d\d-\d\d$/.test(a.day)||!/^\d\d:\d\d$/.test(a.time)||duration<1||duration>1440||
+     wall(instant(a.day,a.time,zone),zone)!==a.day+'T'+a.time)throw Error('Проверьте дату и время события');
+  const event={id:crypto.randomUUID(),title:a.title,day:a.day,time:a.time,duration,zone,cat,allDay:false,alarm:a.reminder?0:15,repeat:'none',until:'',skip:[],created:Date.now(),seen:0,participants:[],methods:{},personal:'local',text:[source.from,source.subject,a.text||''].join('\n'),mail:source.id};
+  const next=[...events,event];await save('calendar',next);events=next;checkAlarms()
+ }
+ return {addFromMail,entries:()=>events,currentId:()=>selectedId,replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
   matches,render,search:()=>render(),create:()=>edit(),commit,finish:()=>true,
   async test(){
    if(!body.querySelector('.calGrid'))throw Error('month');

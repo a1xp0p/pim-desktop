@@ -576,6 +576,35 @@ function mailWorkspace(ui){
     await invoke('finish_upload',{token});await notes.refresh();return {summary:'Вложение сохранено в Данных'}
    }catch(e){await invoke('abort_upload',{token}).catch(()=>{});throw e}
   }
+  // Общие задачи требуют серверного согласования. Здесь изменяем только локальные.
+  if(tool==='mail_create_tasks'){
+   if(items.some(x=>x.task)||new Set(items).size!==items.length)stale();
+   let done=0;
+   try{for(const x of items){await makeTask(x,category,{due:a.due});done++}}
+   catch(e){throw Error('Создано задач · '+done+'. '+String(e))}
+   return {summary:'Создано задач · '+done}
+  }
+  if(tool==='mail_link_task'||tool==='mail_update_task'){
+   const t=localTask();
+   if(source.task&&source.task!==t.id)stale();
+   if(tool==='mail_update_task'){
+    const extra='\n'+source.from+' · '+subject(source)+'\n'+a.text;
+    await saveTask(t,{due:a.due||t.due,description:t.description+extra,rich:t.rich?t.rich+'<p>'+esc(extra).replaceAll('\n','<br>')+'</p>':''})
+   }
+   source.task=t.id;await commit();return {kind:'task',item:t}
+  }
+  if(tool==='mail_create_event'||tool==='mail_create_reminder'){
+   await agenda.calendar.addFromMail({...a,reminder:tool==='mail_create_reminder'},category,source);
+   return {summary:'Календарь · '+a.day+' '+a.time+' · '+a.title}
+  }
+  if(tool==='mail_track_reply'){
+   if(source.remote||!source.mid||!/^\d{4}-\d\d-\d\d$/.test(a.due)||!Number.isFinite(Date.parse(a.due)))throw Error('Проверьте срок и отправленное письмо');
+   source.trackUntil=a.due;await commit();return {summary:'Контроль ответа до '+a.due}
+  }
+  if(tool==='mail_create_note'){
+   const item=await invoke('write_note',{edit:{id:null,revision:0,cat:category,title:a.title,body:[source.from+' · '+subject(source),...a.text.split('\n')].map(line=>({tag:'p',children:[line]})),trash:false}});
+   notes.accept(item);return {kind:'note',item}
+  }
   if(tool==='mail_undo'){
    const undo=undoMail.get(a.box);if(!undo)throw Error('Нет обратимых операций в этом ящике');
    undo();undoMail.delete(a.box)

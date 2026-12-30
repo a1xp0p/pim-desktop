@@ -378,7 +378,7 @@ function aiWorkspace(){
      }
      result={summary:report.join('\n')};list()
     }else result=await agenda.mail.approvedMail(result,send);
-    if(result?.summary){collect();if(agenda.mailActive())agenda.mail.render();answer.outcome=result.summary;record(result.summary);info('Обработка завершена');return}
+    if(result?.summary){list();collect();if(agenda.mailActive())agenda.mail.render();answer.outcome=result.summary;record(result.summary);info('Обработка завершена');return}
     collect();if(agenda.mailActive())agenda.mail.render();
     if(result?.count){
      const label=(p.tool==='mail_move_found'?'Перемещено в «'+p.args.folder+'»':'Помечено прочитанными')+' · '+result.count;

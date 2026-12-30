@@ -128,7 +128,7 @@ pub(super) fn run(
             .map(|p| p.0)
             .unwrap_or_default()
     };
-    let card = |m: &Value| json!({"id":m["id"],"subject":m["subject"],"from":m["from"],"to":m["to"],"folder":label(m),"read":m["read"]==true,"unix":m["at"],"linkedTask":m["task"]});
+    let card = |m: &Value| json!({"id":m["id"],"subject":m["subject"],"from":m["from"],"to":m["to"],"folder":label(m),"read":m["read"]==true,"unix":m["at"],"linkedTask":m["task"],"flag":m["flag"],"category":m["category"],"trackUntil":m["trackUntil"]});
     if matches!(
         tool,
         "mail_list_accounts"
@@ -201,6 +201,20 @@ pub(super) fn run(
         return Ok(Action::Data(
             json!({"total":total,"items":items,"next":next,"folders":folders.iter().map(|p|p.0).collect::<Vec<_>>()}),
         ));
+    }
+    if tool == "mail_find_overdue_replies" {
+        let today = time::OffsetDateTime::now_utc().date().to_string();
+        let items = messages
+            .clone()
+            .filter(|m| {
+                m["trackUntil"].as_str().is_some_and(|s| s < today.as_str())
+                    && !messages
+                        .clone()
+                        .any(|r| r["remote"].is_string() && r["parent"] == m["mid"])
+            })
+            .map(|m| json!({"message":card(m),"due":m["trackUntil"]}))
+            .collect();
+        return Ok(Action::Data(extra::page(items, &a, 50)));
     }
     // Для дополнительных операций фиксируем доступные цели и состояние до подтверждения.
     if extra::tools()
