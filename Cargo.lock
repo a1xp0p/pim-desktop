@@ -2463,7 +2463,7 @@ dependencies = [
 
 [[package]]
 name = "pim"
-version = "0.8.20"
+version = "0.8.21"
 dependencies = [
  "base64 0.21.7",
  "flate2",

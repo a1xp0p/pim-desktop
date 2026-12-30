@@ -106,3 +106,6 @@
 #agenda .letterMenu button{display:block;width:100%;text-align:left;min-width:170px}
 #agenda .letterMenu button:enabled:hover,#agendaLeft [data-drop].over{background:var(--soft);color:#164e49}
 #agendaLeft [data-drop].over{outline:2px solid var(--gold)}
+#agenda .mailRow{user-select:none}
+#agenda .mailRow.picked{background:#dcefeb;color:#164e49;box-shadow:inset 4px 0 #287969}
+#agenda .mailRow.picked:hover{background:#c9e6df}
