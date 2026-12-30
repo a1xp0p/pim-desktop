@@ -1,4 +1,6 @@
 use super::*;
+#[path = "ai_mail_files.rs"]
+pub(super) mod attachments;
 #[path = "ai_mail_extra.rs"]
 mod extra;
 
@@ -206,7 +208,14 @@ pub(super) fn run(
         .any(|s| s["name"] == tool && s["reading"] == false)
     {
         let mut targets = Vec::new();
-        for id in rows(&a, "ids") {
+        let single = [a["id"].clone()];
+        let many = rows(&a, "ids").to_vec();
+        let ids = if a["id"].is_string() {
+            &single[..]
+        } else {
+            &many[..]
+        };
+        for id in ids {
             let m = rows(mail, "messages")
                 .iter()
                 .find(|m| {
@@ -219,6 +228,13 @@ pub(super) fn run(
                         }
                 })
                 .ok_or("Письмо недоступно для операции")?;
+            if a["part"].is_string() {
+                let part = rows(m, "parts")
+                    .iter()
+                    .find(|p| p["id"] == a["part"])
+                    .ok_or("Вложение не найдено")?;
+                a["attachment"] = part["name"].clone();
+            }
             targets.push(json!({"id":id,"subject":m["subject"],"from":m["from"],"folder":m["folder"],"read":m["read"]}));
         }
         a["targets"] = json!(targets);

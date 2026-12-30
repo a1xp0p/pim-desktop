@@ -561,6 +561,21 @@ function mailWorkspace(ui){
    return x
   });
   const own=data.folders.filter(f=>f.box===a.box);
+  const source=items[0],localTask=()=>{const t=tasks.find(x=>x.id===a.taskId&&!x.trash&&!x.shared&&x.revision===a.revision);if(!t)stale();return t};
+  const saveTask=async(t,fields)=>{const saved=await invoke('write_task',{id:t.id,revision:t.revision,fields:{...t,...fields}});Object.assign(t,saved);return {kind:'task',item:saved}};
+  if(tool==='mail_attach_to_task'||tool==='mail_save_attachment'){
+   const part=source.parts.find(p=>p.id===a.part&&p.name===a.attachment);if(!part)stale();
+   if(tool==='mail_attach_to_task'){
+    const t=localTask();if(t.attachments.some(f=>f.id===part.id))throw Error('Файл уже в задаче');
+    return saveTask(t,{attachments:[...t.attachments,{id:part.id,name:part.name,size:part.size}]})
+   }
+   const bytes=new Uint8Array(await invoke('get_part',{id:part.id}));
+   const token=await invoke('begin_upload',{cat:category,name:a.name||part.name,size:bytes.length});
+   try{
+    for(let i=0;i<bytes.length;i+=2097152)await invoke('append_chunk',bytes.subarray(i,i+2097152),{headers:{'x-upload':token}});
+    await invoke('finish_upload',{token});await notes.refresh();return {summary:'Вложение сохранено в Данных'}
+   }catch(e){await invoke('abort_upload',{token}).catch(()=>{});throw e}
+  }
   if(tool==='mail_undo'){
    const undo=undoMail.get(a.box);if(!undo)throw Error('Нет обратимых операций в этом ящике');
    undo();undoMail.delete(a.box)

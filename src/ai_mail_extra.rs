@@ -29,6 +29,55 @@ pub(super) fn tools() -> Vec<Value> {
     let read = |n, d, p| spec(n, d, "Поиск и анализ", true, p);
     vec![
         spec(
+            "mail_list_attachments",
+            "Список вложений письма id и их UUID.",
+            "Вложения",
+            true,
+            "id",
+        ),
+        spec(
+            "mail_search_attachments",
+            "Поиск вложений по части имени, расширению и датам UTC. До 50, затем offset.",
+            "Вложения",
+            true,
+            "filename? extension? since? until? offset?",
+        ),
+        spec(
+            "mail_read_attachment",
+            "Прочитать текст файла part письма id. PDF, DOCX, XLS, XLSX, ODS и текст. До 12000 знаков со сдвигом offset.",
+            "Вложения",
+            true,
+            "id part offset?",
+        ),
+        spec(
+            "mail_analyze_image",
+            "Передать модели изображение PNG или JPEG из письма для визуального анализа. Нужна поддержка изображений.",
+            "Вложения",
+            true,
+            "id part",
+        ),
+        spec(
+            "mail_find_duplicate_attachments",
+            "Найти совпадающие по SHA-256 вложения в выбранном ящике.",
+            "Вложения",
+            true,
+            "offset?",
+        ),
+        spec(
+            "mail_save_attachment",
+            "Сохранить вложение part из письма id в выбранную категорию Данных.",
+            "Вложения",
+            false,
+            "id part name?",
+        ),
+        spec(
+            "mail_attach_to_task",
+            "Добавить вложение part из письма id к выбранной локальной задаче taskId.",
+            "Вложения",
+            false,
+            "id part taskId",
+        ),
+        spec(
             "mail_create_folder",
             "Создать папку с названием name.",
             "Организация",
