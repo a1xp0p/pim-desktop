@@ -2,8 +2,7 @@ use super::*;
 #[path = "ai_cases.rs"]
 mod cases;
 #[path = "work.rs"]
-mod work;
-pub use work::ai_work_result;
+pub(crate) mod work;
 #[path = "ai_mail.rs"]
 mod mailbox;
 #[path = "ai_meter.rs"]
