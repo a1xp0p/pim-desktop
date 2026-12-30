@@ -218,6 +218,15 @@ const dataAI=(()=>{
  handlers.file_ocr=async a=>fragment(a.id,await disk(a.id,'ocr:'+(a.index||1)),a);
  handlers.file_analyze_image=async a=>picture(a.index?decode64(await disk(a.id,'media:'+(a.index-1))):await invoke('preview_file',{id:file(a.id).id}));
  handlers.note_analyze_images=async a=>picture(await invoke('load_image',{id:check(imageIds(note(a.id).body)[(a.index||1)-1],'Нет снимка')}));
+ async function output(a,c,ext,text,rows){
+  check(['txt','md','csv','docx','xlsx','pdf','json'].includes(ext));
+  const name=a.name.toLowerCase().endsWith('.'+ext)?a.name:a.name+'.'+ext;
+  return upload(name,a.cat||c,documentsAI.render(ext,text,rows))
+ }
+ register(writers,'file_create_text file_create_markdown file_create_csv file_create_docx file_create_xlsx file_create_pdf file_fill_template',async(a,x,c,n)=>{
+  if(n==='file_fill_template'){check(['txt','md','docx','pdf'].includes(a.format));return output(a,c,a.format,fill(x.file?await textOf(a.id):plain(note(a.id).body),a.values))}
+  const ext=n.slice(12);return output(a,c,({text:'txt',markdown:'md'})[ext]||ext,a.text,a.records)
+ });
  // Расширения каталога
  return {pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

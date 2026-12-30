@@ -233,3 +233,10 @@
 Данные · Изображения и OCR|file_ocr|r|id index? offset?|Локальное распознавание изображения или страницы PDF средствами Windows. Нумерация с 1.
 Данные · Изображения и OCR|file_analyze_image|r|id index?|Передать модели изображение либо встроенную картинку Office с номера 1.
 Данные · Изображения и OCR|note_analyze_images|r|id index?|Передать модели указанный снимок заметки с номера 1.
+Данные · Создание документов|file_create_text|w|name text cat?|Создать TXT в хранилище.
+Данные · Создание документов|file_create_markdown|w|name text cat?|Создать Markdown.
+Данные · Создание документов|file_create_csv|w|name records cat?|Таблица CSV UTF-8 из объектов.
+Данные · Создание документов|file_create_docx|w|name text cat?|Создать документ Word.
+Данные · Создание документов|file_create_xlsx|w|name records cat?|Создать книгу Excel из строк.
+Данные · Создание документов|file_create_pdf|w|name text cat?|Печатный PDF с растровыми страницами.
+Данные · Создание документов|file_fill_template|w|id values name format cat?|Подставить {{поле}} в извлечённый текст шаблона и сформировать txt, md, docx или pdf.
