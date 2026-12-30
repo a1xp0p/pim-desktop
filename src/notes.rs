@@ -31,6 +31,14 @@ pub(super) struct Edit {
     pub(super) body: Vec<Part>,
     pub(super) trash: bool,
 }
+fn history(p:&Profile,id:Uuid)->Result<Vec<Note>>{
+    let file=p.path.join("versions").join(format!("{id}.json"));
+    if !file.try_exists().map_err(io)?{return Ok(vec![])}
+    serde_json::from_slice(&fs::read(file).map_err(io)?).map_err(|_|"Повреждена история заметки".into())
+}
+#[tauri::command]
+pub(super) fn note_versions(store:State<Store>,id:Uuid)->Result<Vec<Note>>{using(store,|p|history(p,id))}
+
 fn validate(parts: &[Part], depth: u8) -> Result<()> {
     if depth > 32 {
         return Err("Слишком много уровней форматирования".into());
@@ -128,6 +136,17 @@ impl Profile {
             body: edit.body,
             trash: edit.trash,
         };
+        // Сначала устойчиво сохраняем предыдущую редакцию. При неудаче текущую не трогаем.
+        if let Some(old)=self.notes.iter().find(|x|x.id==id){
+            let mut versions=history(self,id)?;
+            if versions.last().is_none_or(|v|v.revision!=old.revision){
+                versions.push(old.clone());
+                let dir=self.path.join("versions");
+                fs::create_dir_all(&dir).map_err(io)?;
+                files::check_dir(&dir)?;
+                save(&dir.join(format!("{id}.json")),&versions)?;
+            }
+        }
         save(&self.note_path(id), &note)?;
         if let Some(old) = self.notes.iter_mut().find(|n| n.id == id) {
             *old = note.clone()

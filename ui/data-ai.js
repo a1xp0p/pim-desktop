@@ -126,6 +126,20 @@ const dataAI=(()=>{
   }
   return writeNote(item)
  });
+ const versions=id=>invoke('note_versions',{id});
+ const revision=async a=>check((await versions(a.id)).find(v=>v.revision===a.index),'Нет редакции');
+ handlers.note_versions=async a=>(await versions(a.id)).map(x=>({...title(x),index:x.revision}));
+ handlers.note_compare_versions=async a=>diff(plain((await revision(a)).body),plain(note(a.id).body));
+ writers.note_restore_version=async a=>{const x=note(a.id),v=await revision(a);return writeNote({...x,title:v.title,body:v.body})};
+ async function history(id){
+  const list=(await versions(id)).reverse(),x=note(id);
+  if(!list.length)return status('Нет предыдущих версий');
+  const f=agenda.modal('История заметки','<select name="version">'+list.map(v=>'<option value="'+v.revision+'">№ '+v.revision+' · '+stamp(v.modified)+' · '+esc(v.title)+'</option>').join('')+'</select><div class="letterText"></div>',v=>{check(note(id).revision===x.revision,'Обновите карточку');return writers.note_restore_version({id,index:+v.version})},'Восстановить');
+  const field=f.elements.version;field.onchange=()=>{
+   const v=list.find(v=>v.revision===+field.value),d=diff(plain(v.body),plain(x.body));
+   f.querySelector('.letterText').innerHTML='<h3>Выбранная редакция</h3>'+esc(plain(v.body))+'<hr><del>'+esc(d.removed.join('\n'))+'</del><br><ins>'+esc(d.added.join('\n'))+'</ins>'
+  };field.onchange()
+ }
  // Расширения каталога
- return {owns,init,steps,review,read,apply}
+ return {history,owns,init,steps,review,read,apply}
 })();

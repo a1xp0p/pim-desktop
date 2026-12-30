@@ -832,6 +832,7 @@ fn main() {
             files::preview_file,
             files::file_to_mail,
             files::set_storage,
+            notes::note_versions,
             notes::write_note,
             open_web_link,
             updates::latest_release,

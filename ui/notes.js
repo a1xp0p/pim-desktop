@@ -254,9 +254,10 @@ function noteWorkspace(){
   if(!n){r.innerHTML='<div class="cap">Содержание</div><h2>Данные</h2><p class="sub">Выберите материал, создайте заметку или перетащите файлы в категорию. В редактор можно вставить снимок экрана с помощью Ctrl+V.</p>';return}
   r.innerHTML=`<div class="row noteBar"><div class="cap">Заметка</div><button class="outline" id="editNote">${n.trash?'Восстановить':'Изменить'}</button></div>
   <h2>${esc(n.title)}</h2><small>${stamp(n.modified)} · ${esc(catName(n.cat))}</small>
-  <div class="noteTabs"><button class="active" id="contentTab">Содержание</button><button id="infoTab">Свойства</button></div>
+  <div class="noteTabs"><button class="active" id="contentTab">Содержание</button><button id="infoTab">Свойства</button><button id="noteHistory">Версии</button></div>
   <article class="rich" id="noteContent"></article><div id="noteInfo" hidden><label>Категория</label>${esc(path(n.cat))}<label>Создана</label>${stamp(n.created)}<label>Изменена</label>${stamp(n.modified)}</div>
   ${n.trash?'':'<hr><button id="trashNote">В удалённые</button>'}`;
+  $('noteHistory').onclick=()=>dataAI.history(n.id).catch(e=>status(String(e),true));
   paint($('noteContent'),n.body);
   const info=on=>{
    $('noteInfo').hidden=!on;$('noteContent').hidden=on;

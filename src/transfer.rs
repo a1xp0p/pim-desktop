@@ -23,6 +23,7 @@ const ROOT: &[&str] = &[
 const DIRS: &[(&str, &str)] = &[
     ("tasks", ".json"),
     ("documents", ".json"),
+    ("versions", ".json"),
     ("images", ".png"),
     ("mail-parts", ""),
 ];
