@@ -21,6 +21,7 @@ const work=(()=>{
    (!a.since||t.due>=a.since)&&(!a.until||t.due&&t.due<=a.until)&&(!a.query||clean([t.number,t.name,t.description,t.result,t.wait,personName(t.assignee),personName(t.requester),catName(t.cat),...(t.work?.checklist||[]).map(x=>x.text),...t.attachments.map(x=>x.name)].join(' ')).includes(clean(a.query))))
  }
  function readTasks(n,a){
+  if(n==='task_time_report'||n==='task_estimate_remaining')return timeReport(a);
   if(n==='task_get_recurrence')return {rule:task(a.id).work?.repeat||null,occurrences:live().filter(x=>x.work?.series===a.id).map(summary)};
   if(n==='task_list_attachments')return task(a.id).attachments;
   if(n==='task_read')return full(task(a.id));
@@ -145,6 +146,7 @@ const work=(()=>{
    }catch(e){await invoke('abort_upload',{token}).catch(()=>{});throw e}
    return
   }
+  if(['task_set_estimate','task_log_time','task_start_timer','task_stop_timer','task_set_progress'].includes(n))return timeOp(t,x,n,a);
   if(['task_set_recurrence','task_generate_occurrences','task_skip_occurrence','task_stop_recurrence'].includes(n))return repeatOp(t,x,n,a);
   if(n.startsWith('task_checklist_')||['task_create_subtask','task_set_parent','task_add_dependency','task_remove_dependency'].includes(n))return structure(t,x,n,a);
   if(n in stages){
@@ -225,7 +227,7 @@ const work=(()=>{
  }
  const live=()=>tasks.filter(t=>!t.trash),children=id=>live().filter(t=>t.work?.parent===id);
  const pendingDeps=t=>(t.work?.deps||[]).filter(id=>!tasks.some(x=>x.id===id&&!x.trash&&x.state===5));
- const effort=t=>t.work?.remaining??Math.max(0,(t.work?.estimate||60)-(t.work?.spent||0));
+ const effort=t=>t.work?.remaining??Math.max(0,t.work?.progress!=null?Math.ceil((t.work?.estimate||60)*(100-t.work.progress)/100):(t.work?.estimate||60)-spent(t));
  function graph(n,a){
   const t=a.id?task(a.id):null;
   if(n==='task_checklist_progress'){
@@ -256,6 +258,7 @@ const work=(()=>{
   if(n==='task_set_parent')w.parent=a.parent||'';
   if(n==='task_add_dependency')w.deps=[...new Set([...(w.deps||[]),a.target])];
   if(n==='task_remove_dependency')w.deps=(w.deps||[]).filter(k=>k!==a.target);
+  if(['task_set_estimate','task_log_time','task_start_timer','task_stop_timer','task_set_progress'].includes(n))return timeOp(t,x,n,a);
   if(['task_set_recurrence','task_generate_occurrences','task_skip_occurrence','task_stop_recurrence'].includes(n))return repeatOp(t,x,n,a);
   if(n.startsWith('task_checklist_')){
    const entries=w.checklist??=[],item=entries[a.index-1];
@@ -286,6 +289,7 @@ const work=(()=>{
    items.map((x,i)=>'<div class="workLine"><label><input type="checkbox" data-check="'+i+'" '+(x.done?'checked':'')+'> '+esc(x.text)+'</label><button data-item="'+i+'" title="Изменить">✎</button>'+(x.task?'<button data-jump="'+x.task+'">Открыть</button>':'<button data-sub="'+i+'">В задачу</button>')+'</div>').join('')+
    '<button data-do="add">＋ Пункты</button></div>';
   root.firstChild.insertAdjacentHTML('beforeend','<h3>Повторение</h3><button data-do="repeat">'+(w.repeat?esc(repeats[w.repeat.repeat])+' · '+w.repeat.interval:'Задать правило')+'</button>'+(w.repeat?'<button data-do="generate">Сформировать за период</button><button data-do="stopRepeat">Остановить повторы</button>':''));
+  root.firstChild.insertAdjacentHTML('beforeend','<h3>Трудозатраты · '+(w.progress||0)+'%</h3><progress max="100" value="'+(w.progress||0)+'"></progress><small>План '+(w.estimate??'—')+' мин · Факт '+spent(t)+' мин · Осталось '+effort(t)+' мин</small><button data-do="estimate">План и готовность</button><button data-do="timer">'+(w.timer?'Остановить · с '+stamp(w.timer):'Запустить таймер')+'</button><button data-do="log">＋ Записать время</button>'+[...(w.time||[])].reverse().map(v=>'<small>'+esc(v.day)+' · '+v.minutes+' мин · '+esc(v.text)+'</small>').join(''));
   const call=async(n,a)=>{await applyTask({tool:n,a:{id:t.id,...a},category:t.cat});list(true);panel(root,t)};
   root.onclick=async e=>{
    const d=e.target.closest('button,input')?.dataset;if(!d)return;
@@ -295,6 +299,9 @@ const work=(()=>{
     if(d.check!=null)return await call('task_checklist_complete',{index:+d.check+1,done:e.target.checked});
     if(d.sub!=null)return await call('task_checklist_to_task',{index:+d.sub+1});
     if(d.item!=null)return agenda.modal('Изменить пункт','<label>Текст<input required name="text" value="'+esc(items[d.item].text)+'"></label>',v=>call('task_checklist_update',{index:+d.item+1,text:v.text}));
+    if(d.do==='timer')return await call(w.timer?'task_stop_timer':'task_start_timer',{});
+    if(d.do==='log')return agenda.modal('Запись времени','<label>Дата<input type="date" name="day" required value="'+date()+'"></label><label>Минут<input type="number" min="1" value="30" name="minutes" required></label><label>Что сделано<textarea name="text"></textarea></label>',v=>call('task_log_time',{...v,minutes:+v.minutes}));
+    if(d.do==='estimate')return agenda.modal('План работы','<label>Начало<input type="date" name="start" value="'+(w.start||date())+'"></label>'+['estimate','remaining','minimum','progress'].map((k,i)=>'<label>'+fieldNames[k]+'<input type="number" min="0" name="'+k+'" value="'+(w[k]??[60,'',30,0][i])+'" '+(i===1?'':'required')+'></label>').join('')+'<label class="personCheck"><input name="split" type="checkbox" '+(w.split?'checked':'')+'>Разрешить деление</label>',v=>call('task_set_estimate',{...v,estimate:+v.estimate,remaining:v.remaining===''?undefined:+v.remaining,minimum:+v.minimum,progress:+v.progress,split:!!v.split}));
     if(d.do==='repeat'){
      const r=w.repeat||{};
      return agenda.modal('Повторение','<label>Период<select name="repeat">'+Object.entries(repeats).map(([v,n])=>'<option value="'+v+'" '+(v===r.repeat?'selected':'')+'>'+n+'</option>').join('')+'</select></label><label>Интервал<input name="interval" type="number" min="1" max="365" value="'+(r.interval||1)+'" required></label><label>Исходная дата<input type="date" name="start" value="'+(r.start||t.due||date())+'" required></label><label>По дату<input type="date" name="until" value="'+(r.until||'')+'"></label><p>Будущие экземпляры создаются при работе PIM в день повтора.</p>',v=>call('task_set_recurrence',{...v,interval:+v.interval}))
@@ -364,6 +371,33 @@ const work=(()=>{
   }finally{generating=false}
  }
  setInterval(()=>recurringTick().catch(e=>status(String(e),true)),60000);
+ function spent(t){const w=t.work||{};return (w.spent||0)+(w.timer?Math.max(0,Math.floor((now()-w.timer)/60)):0)}
+ function timeReport(a){
+  const items=(a.id?[task(a.id)]:filterTasks({assignee:a.assignee})).map(t=>{
+   const w=t.work||{},log=(w.time||[]).filter(r=>(!a.since||r.day>=a.since)&&(!a.until||r.day<=a.until));
+   return {id:t.id,title:t.name,plan:w.estimate||0,actual:a.since||a.until?log.reduce((sum,r)=>sum+r.minutes,0):spent(t),progress:w.progress||0,remaining:effort(t),timer:w.timer,log:a.id?log:undefined}
+  });
+  const sum=k=>items.reduce((s,x)=>s+x[k],0);return {items,plan:sum('plan'),actual:sum('actual'),remaining:sum('remaining')}
+ }
+ async function timeOp(t,x,n,a){
+  const w=x.work??={};
+  if(n==='task_start_timer'){check(!w.timer,'Таймер уже идёт');w.timer=now()}
+  if(n==='task_stop_timer'||n==='task_log_time'){
+   const timed=n==='task_stop_timer';if(timed)check(w.timer,'Таймер не запущен');
+   const minutes=timed?Math.max(1,Math.round((now()-w.timer)/60)):a.minutes;
+   check(minutes>0&&Number.isInteger(minutes)&&validDay(a.day||date()),'Проверьте время');
+   (w.time??=[]).push({minutes,day:a.day||date(),text:a.text||'',started:timed?w.timer:undefined});
+   if(timed)delete w.timer;
+   w.spent=(w.spent||0)+minutes;if(w.remaining!=null)w.remaining=Math.max(0,w.remaining-minutes)
+  }
+  for(const k of ['estimate','remaining','minimum','progress','split','start']){
+   if(a[k]==null)continue;
+   if(k==='start')check(!a.start||validDay(a.start));
+   else if(k!=='split')check(Number.isInteger(a[k])&&a[k]>=0&&(k!=='progress'||a[k]<=100));
+   w[k]=a[k]
+  }
+  return write(t,x,n)
+ }
  async function prepare(n,a,ctx){return {steps:taskSteps(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
