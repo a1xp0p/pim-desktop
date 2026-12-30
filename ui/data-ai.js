@@ -60,7 +60,7 @@ const dataAI=(()=>{
   const x=a.id&&lookup(a.id);
   return [{tool:n,a,data:true,category:ctx.category,label:x?.title||a.title||a.name||n,before:x?snapshot(x):null}]
  }
- function review(s){return s.before?'<details><summary>До изменения</summary><pre class="letterText">'+esc(s.before.slice(0,4000))+'</pre></details>':''}
+ function review(s){if(s.tool.startsWith('category_')&&s.a.id)return '<p>Общая категория · '+esc(catName(s.a.id))+' · '+esc(json(stats(s.a.id)))+' · меняется и папка на диске</p>';return s.before?'<details><summary>До изменения</summary><pre class="letterText">'+esc(s.before.slice(0,4000))+'</pre></details>':''}
  async function apply(s,versions){
   check(await notes.finish(),'Сохраните открытую карточку');
   const {a,tool:n}=s,x=lookup(a.id);
@@ -425,6 +425,45 @@ const dataAI=(()=>{
  writers.record_table_append=async(a,x,c)=>{
   const f=field(schema(record(a.id).type),a.field);check(f.kind==='table');
   return writers.record_update({id:a.id,values:{[f.id]:[...(x.values[f.id]||[]),...a.records]}},x,c,'record_update')
+ };
+ function stats(id){
+  return {data:all().filter(x=>x.cat===id).length,children:cats.filter(x=>x.parent===id).length,tasks:tasks.filter(x=>x.cat===id).length,events:agenda.calendar.raw().filter(x=>x.cat===id).length,contacts:people.filter(x=>x.cat===id).length,mail:agenda.mail.entries().filter(x=>x.category===id||x.cat===id).length}
+ }
+ handlers.category_list=()=>cats;
+ handlers.category_get_statistics=a=>stats(cat(a.id));
+ handlers.category_find_empty=()=>cats.filter(c=>!Object.values(stats(c.id)).some(Boolean));
+ const labels=()=>[...new Set([...db.labels,...Object.values(db.tags).flat()])];
+ handlers.tag_list=labels;
+ const suggestions=(x,options)=>options.map(v=>({value:v,score:similarity(words(body(x)),words(v.name||v))})).filter(v=>v.score).sort((a,b)=>b.score-a.score).slice(0,5);
+ handlers.data_classify=a=>select(a).map(x=>({...title(x),suggestions:suggestions(x,cats)}));
+ handlers.tag_suggest=a=>a.ids.map(find).map(x=>({...title(x),matches:suggestions(x,labels()),keywords:[...words(body(x))].filter(w=>w.length>=5).slice(0,10)}));
+ writers.tag_create=a=>store({labels:[...new Set([...labels(),a.name])]});
+ register(writers,'tag_assign tag_remove',async(a,x,c,n)=>{
+  const id=find(a.id).id,old=db.tags[id]||[];
+  await store({tags:{...db.tags,[id]:n==='tag_remove'?old.filter(v=>!a.tags.includes(v)):[...new Set([...old,...a.tags])]}});notes.render()
+ });
+ writers.tag_merge=a=>{
+  const rename=arr=>[...new Set(arr.map(x=>a.names.includes(x)?a.name:x))];
+  return store({labels:rename(labels()),tags:Object.fromEntries(Object.entries(db.tags).map(([id,t])=>[id,rename(t)]))})
+ };
+ async function editCategory(a,x,c,n){
+  const old=a.id?check(cats.find(t=>t.id===a.id)):null;
+  if(n==='category_merge')check(!Object.values(stats(a.id)).some(Boolean),'В исходной категории остались объекты. Проверьте разделы.');
+  const before=cats;
+  cats=await invoke('category',{id:old?.id||null,name:a.name||old.name,parent:n==='category_move'?a.parent||null:a.parent||old?.parent||null,remove:n==='category_merge'});
+  tree=ordered();redrawFilters();list();await notes.refresh();return old||cats.find(t=>!before.some(k=>k.id===t.id))
+ }
+ register(writers,'category_create category_rename category_move category_merge',editCategory);
+ writers.data_move_many=async a=>{
+  await invoke('change_selection',{ids:[a.id],target:cat(a.cat)});await notes.reload(await invoke('load'));return find(a.id)
+ };
+ function perId(n){expanders[n]=(a,c)=>[...new Set(a.ids)].map(id=>{const x=find(id);return {data:true,tool:n,category:c.category,label:x.title,a:{id,...pick(a,['cat','tags'])},before:snapshot(x)}})}
+ for(const k of ['data_move_many','tag_assign','tag_remove'])perId(k);
+ expanders.category_create_many=(a,c)=>a.records.flatMap(v=>steps('category_create',pick(v,['name','parent']),c));
+ expanders.category_merge=(a,c)=>{
+  const src=cat(a.id),dest=cat(a.target);check(src!==dest);
+  const items=all().filter(x=>x.cat===src&&!x.trash);
+  return [...expanders.data_move_many({ids:items.map(x=>x.id),cat:dest},c),{tool:'category_merge',data:true,a:{id:src,target:dest},label:'Удалить только опустевшую категорию · '+catName(src)}]
  };
  // Расширения каталога
  return {refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
