@@ -758,7 +758,12 @@ function mailWorkspace(ui){
   }finally{busy=false}
  }
  // Адаптер переписки работает с единым почтовым хранилищем без второй копии сообщения.
- return {key,accountExists:(id,email)=>data.accounts.some(a=>a.id===id&&a.email===email),approvedMail,polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
+ // Напоминания и приглашения создаются только в черновиках.
+ async function workDraft(id,to,subject,text){
+  const account=data.accounts.find(a=>a.id===id);if(!account||!to)throw Error('Проверьте ящик и адресата');
+  return approvedMail({tool:'mail_compose',args:{account:account.email,box:id,to,subject,text}})
+ }
+ return {key,workDraft,accountExists:(id,email)=>data.accounts.some(a=>a.id===id&&a.email===email),approvedMail,polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
   previousContacts:()=>data.contacts||[],
   async migrated(){if(data.contacts?.length){data.contacts=[];await commit()}},
   correspondence(addresses){

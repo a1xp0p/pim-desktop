@@ -44,6 +44,7 @@ const work=(()=>{
   check(match,'Команда не найдена');return page(rows.filter(match).map(summary),a)
  }
  async function read(n,a,ctx){
+  if(n.startsWith('control_'))return control(n,a);
   return readTasks(n,a)
  }
  const workFields=['name','description','due','priority','state','cat','assignee','requester','result','wait','star','notify','methods'];
@@ -69,14 +70,26 @@ const work=(()=>{
   const before=t&&copy(t);
   const x=copy(fields);
   x.work??={};x.work.log=[...(x.work.log||[]),{at:now(),action:op}].slice(-150);
-  if(x.shared)fail('Используйте команды совместной работы');
+  if(x.shared){
+   check(!x.shared.removed&&!x.shared.conflict,'Проверьте конфликт или права общей задачи');
+   if(x.justShared)delete x.justShared;
+   else if(!['task_trash','task_restore','task_set_star','task_set_category'].includes(op)){
+    if(t.state!==x.state||op in stages)x.shared.phase=({task_request_review:'review',task_return:'returned'})[op]||sharedTasks.phaseFor(x.state);
+    sharedTasks.enqueue(x,op==='task_return'?x.work?.lastComment||'Возвращено на доработку':'')
+   }
+  }
   const saved=await invoke('write_task',{id:t?.id||null,revision:t?.revision||0,fields:x});
   if(t)Object.assign(t,saved);else tasks.push(saved);
   if(remember&&!x.shared){undo.push({id:saved.id,revision:saved.revision,before,op});if(undo.length>30)undo.shift()}
   return saved
  }
  function taskStep(n,a,ctx){
+  if(n==='task_undo'){const u=latestUndo();return {tool:n,a:{id:u.id},revision:u.revision,label:task(u.id,true).name+' · '+u.op}}
   const t=a.id&&!a.id.startsWith('$')?task(a.id,n==='task_restore'):null;
+  if(n==='control_prepare_reminder'){
+   const to=people.find(p=>p.id===t.assignee)?.routes?.email;
+   check(ctx.box&&to,'Выберите ящик и укажите email исполнителя');a={...a,to,box:ctx.box}
+  }
   const extra=a.ids?.map(id=>task(id)).map(x=>({id:x.id,revision:x.revision,name:x.name}));
   return {tool:n,a,category:ctx.category,revision:t?.revision,label:t?.name||a.name||a.title||'',shared:!!t?.shared,extra}
  }
@@ -88,8 +101,19 @@ const work=(()=>{
  }
  async function applyTask(s){
   const {tool:n,a,category}=s;
+  if(n==='task_undo'){
+   const u=latestUndo(),target=task(a.id,true);check(target.id===u.id&&target.revision===u.revision,'Изменения уже устарели');
+   const saved=await write(target,u.before||{...target,trash:true},n,false);undo.pop();return saved
+  }
   let t=a.id?task(a.id,n==='task_restore'):null;
+  if(n==='control_prepare_reminder')return agenda.mail.workDraft(a.box,a.to,'Напоминание · '+t.name,a.text);
   let x=t?copy(t):{...newFields(''),cat:category};
+  if(n in stages){
+   review(x,n,a);if(n==='task_return')x.work.lastComment=a.comment;
+   return write(t,x,n)
+  }
+  if(n==='task_trash'||n==='task_restore'){x.trash=n==='task_trash';return write(t,x,n)}
+  if(n==='task_postpone'){x.due=a.due;if(a.reason)addText(x,a.reason);return write(t,x,n)}
   if(n==='task_merge'){
    const sources=s.extra.map(v=>task(v.id));check(sources.length>=2,'Выберите несколько задач');
    x.name=a.name;x.description=sources.map(o=>'№ '+o.number+' · '+o.name+'\n'+o.description+'\n'+o.result).join('\n\n');
@@ -130,6 +154,36 @@ const work=(()=>{
   list();if(selectedTaskVisible())card();return report.join('\n')
  }
  function selectedTaskVisible(){return !!selected&&!$('tasksView').hidden}
+ function control(n,a){
+  const me=people[0].id;
+  let rows=filterTasks(a).filter(t=>t.shared||t.assignee!==t.requester||[3,4].includes(t.state));
+  const idle=t=>now()-t.modified>(a.days??14)*86400;
+  const match={control_my_assignments:t=>t.requester===me,control_assigned_to_me:t=>t.assignee===me,control_pending_review:t=>t.shared?t.shared.phase==='review':t.state===4,control_overdue_by_person:t=>t.state<5&&t.due&&t.due<date(),control_no_updates:t=>t.state<5&&idle(t),control_get_rework:t=>t.shared?.phase==='returned'||t.work?.review==='returned',control_find_risks:t=>t.state<5&&(t.shared?.conflict||idle(t)||!t.due||t.due<=date(a.days??3))}[n];
+  if(match)rows=rows.filter(match);
+  const byPerson=people.map(p=>{
+   const mine=rows.filter(t=>t.assignee===p.id),active=mine.filter(t=>t.state<5);
+   return {id:p.id,name:p.name,total:mine.length,open:active.length,overdue:active.filter(t=>t.due&&t.due<date()).length,minutes:active.reduce((sum,t)=>sum+(t.work?.remaining??t.work?.estimate??0),0),withoutEstimate:active.filter(t=>!t.work?.estimate).length}
+  }).filter(x=>x.total);
+  return {byPerson,...page(rows.map(t=>({...summary(t),result:t.result,conflict:!!t.shared?.conflict})),a)}
+ }
+ const stages={task_start:2,task_complete:5,task_reopen:2,task_cancel:6,task_delegate:3,task_take_control:4,task_request_review:4,task_accept:5,task_return:2};
+ function review(t,n,a){
+  if(n==='task_accept'||n==='task_return')check(t.shared?t.shared.phase==='review':t.state===4,'Задача не на приёмке');
+  t.work??={};
+  if(n==='task_request_review')t.work.review='review';
+  else if(n==='task_return')t.work.review='returned';
+  else if(n in stages)delete t.work.review;
+  t.state=stages[n]??t.state;
+  if(a.result!=null)t.result=a.result;
+  if(a.reason||a.comment)addText(t,a.reason||a.comment);
+  if(n==='task_delegate'){
+   t.assignee=resolve(people,a.assignee).id;
+   if(a.share&&!t.shared){sharedTasks.begin(t);t.justShared=true}
+  }
+ }
+ function latestUndo(){
+  const item=undo.at(-1);check(item,'Нет изменений для отмены');return item
+ }
  async function prepare(n,a,ctx){return {steps:taskSteps(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
