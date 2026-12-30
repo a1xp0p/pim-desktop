@@ -240,3 +240,13 @@
 Данные · Создание документов|file_create_xlsx|w|name records cat?|Создать книгу Excel из строк.
 Данные · Создание документов|file_create_pdf|w|name text cat?|Печатный PDF с растровыми страницами.
 Данные · Создание документов|file_fill_template|w|id values name format cat?|Подставить {{поле}} в извлечённый текст шаблона и сформировать txt, md, docx или pdf.
+Данные · ИТ-сервисы · карточки|service_search|r|query? cat? filter? offset?|Поиск ИТ-сервисов.
+Данные · ИТ-сервисы · карточки|service_read|r|id|Открытые поля карточки и словарь реквизитов.
+Данные · ИТ-сервисы · карточки|service_create|w|title cat? owner? values?|Сервис без паролей. values с ключами purpose,url,vendor,renew,cost,period,backup,state,critical,memo и др.
+Данные · ИТ-сервисы · карточки|service_update|w|id title? cat? values?|Изменить обычные поля.
+Данные · ИТ-сервисы · карточки|service_update_many|w|ids values|Изменить поля у группы сервисов.
+Данные · ИТ-сервисы · карточки|service_set_owner|w|id owner|Ответственный, UUID контакта.
+Данные · ИТ-сервисы · карточки|service_set_status|w|id value|Состояние.
+Данные · ИТ-сервисы · карточки|service_set_criticality|w|id value|Критичность.
+Данные · ИТ-сервисы · карточки|service_get_dependencies|r|id|Прямые и обратные зависимости.
+Данные · ИТ-сервисы · карточки|service_add_dependency|w|id target|Сервис зависит от target.

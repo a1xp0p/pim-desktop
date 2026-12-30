@@ -227,6 +227,29 @@ const dataAI=(()=>{
   if(n==='file_fill_template'){check(['txt','md','docx','pdf'].includes(a.format));return output(a,c,a.format,fill(x.file?await textOf(a.id):plain(note(a.id).body),a.values))}
   const ext=n.slice(12);return output(a,c,({text:'txt',markdown:'md'})[ext]||ext,a.text,a.records)
  });
+ const service=id=>requireKind(find(id),'service');
+ const validDate=v=>/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+ handlers.service_search=a=>page(select(a,'service').map(title),a);
+ handlers.service_read=a=>({fields:services.fields,item:safe(service(a.id))});
+ handlers.service_get_dependencies=a=>({depends:service(a.id).links,usedBy:select({},'service').filter(x=>x.links?.includes(a.id)).map(title)});
+ many('service_update_many','service_update');
+ register(writers,'service_create service_update service_set_owner service_set_status service_set_criticality service_add_dependency',async(a,x,c,n)=>{
+  if(a.id)service(a.id);
+  const p={...a.values};
+  check(Object.entries(p).every(([k,v])=>Object.hasOwn(services.fields,k)&&typeof v==='string'),'Допустимы только обычные реквизиты ИТ-сервиса');
+  if(a.title)p.title=a.title;
+  if(a.cat||!x)p.cat=cat(a.cat||c);
+  if(a.owner||!x){p.owner=a.owner||people[0].id;check(people.some(v=>v.id===p.owner),'Нет сотрудника')}
+  if(n==='service_set_status')p.state=a.value;
+  if(n==='service_set_criticality')p.critical=a.value;
+  if(p.renew)check(validDate(p.renew));
+  if(n==='service_add_dependency'){
+   const queue=[service(a.target)],seen=new Set();
+   while(queue.length){const v=queue.pop();check(v.id!==x.id,'Цикл зависимостей');if(!seen.has(v.id)){seen.add(v.id);queue.push(...(v.links||[]).map(service))}}
+   p.links=[...new Set([...(x.links||[]),a.target])]
+  }
+  return services.updatePublic(a.id,p)
+ });
  // Расширения каталога
  return {pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

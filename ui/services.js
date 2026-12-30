@@ -85,5 +85,12 @@ function serviceWorkspace(){
   }finally{await secret(key,'remove');await store(data.filter(n=>n.id!==item.id))}
   await notes.switchTo(false);
  }
- return {fields,test,init:async()=>{data=await invoke('agenda_load',{area:'services'})||[]},list:()=>data.map(n=>({...n,service:true,body:[n.purpose,n.url,n.vendor,n.memo].filter(Boolean)})),card};
+ // Изменение только открытых полей. Массив учётных записей всегда берём из текущей карточки.
+ async function updatePublic(id,patch){
+  const old=data.find(x=>x.id===id);
+  if(id&&(!old||old.trash))throw Error('Сервис недоступен');
+  const item={...(old||{id:crypto.randomUUID(),accounts:[],links:[],created:Math.floor(Date.now()/1000)}),...patch,modified:Math.floor(Date.now()/1000)};
+  await store([item,...data.filter(x=>x.id!==item.id)]);return {id:item.id}
+ }
+ return {updatePublic,fields,test,init:async()=>{data=await invoke('agenda_load',{area:'services'})||[]},list:()=>data.map(n=>({...n,service:true,body:[n.purpose,n.url,n.vendor,n.memo].filter(Boolean)})),card};
 }
