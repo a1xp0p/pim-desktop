@@ -1408,7 +1408,7 @@ async fn ask(
             match action {
                 Action::Data(mut data) => {
                     // Бинарное изображение передаём отдельной мультимодальной частью после ответов на все вызовы.
-                    if matches!(name, "mail_analyze_image" | "task_read_attachment")
+                    if matches!(name, "mail_analyze_image" | "task_read_attachment" | "file_analyze_image" | "note_analyze_images")
                         && data["image"].is_string()
                     {
                         images.push(Upload {

@@ -209,6 +209,15 @@ const dataAI=(()=>{
  });
  handlers.file_read_many=a=>{check(a.ids.length<=10);return Promise.all(a.ids.map(async id=>fragment(id,await textOf(id),a,1400)))};
  handlers.file_extract_images=a=>disk(a.id,'media:');
+ async function picture(bytes){
+  const img=await createImageBitmap(new Blob([bytes])),scale=Math.min(1,1600/Math.max(img.width,img.height)),canvas=document.createElement('canvas');
+  canvas.width=Math.max(1,Math.floor(img.width*scale));canvas.height=Math.max(1,Math.floor(img.height*scale));
+  const g=canvas.getContext('2d');g.fillStyle='white';g.fillRect(0,0,canvas.width,canvas.height);g.drawImage(img,0,0,canvas.width,canvas.height);img.close();
+  return {image:canvas.toDataURL('image/jpeg',.88)}
+ }
+ handlers.file_ocr=async a=>fragment(a.id,await disk(a.id,'ocr:'+(a.index||1)),a);
+ handlers.file_analyze_image=async a=>picture(a.index?decode64(await disk(a.id,'media:'+(a.index-1))):await invoke('preview_file',{id:file(a.id).id}));
+ handlers.note_analyze_images=async a=>picture(await invoke('load_image',{id:check(imageIds(note(a.id).body)[(a.index||1)-1],'Нет снимка')}));
  // Расширения каталога
  return {pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

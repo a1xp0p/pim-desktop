@@ -7,12 +7,14 @@ pub(super) async fn library_read(app:tauri::AppHandle,id:Uuid,mode:String)->Resu
     tauri::async_runtime::spawn_blocking(move||{
         let (name,bytes)=using(app.state(),|p|p.library_bytes(id))?;
         match mode.as_str(){
+            #[cfg(windows)]
+            key if key.starts_with("ocr:")=>ocr(&bytes,name.to_lowercase().ends_with(".pdf"),key[4..].parse().unwrap_or(1)).map(Value::String).map_err(|e|format!("Проверьте страницу и языковой пакет OCR Windows · {e}")),
             "text"=>Ok(json!(ai::document_text(&name,&bytes)?)),
             key if key.starts_with("media:")=>{
                 use std::io::{Cursor,Read};
                 use base64::Engine;
                 let mut zip=zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e|e.to_string())?;
-                let names:Vec<_>=zip.file_names().filter(|n|n.starts_with("word/media/")||n.starts_with("xl/media/")).map(str::to_string).collect();
+                let names:Vec<_>=zip.file_names().flatten().filter(|n|n.starts_with("word/media/")||n.starts_with("xl/media/")).map(|n|n.into_owned()).collect();
                 if key=="media:"{return Ok(json!(names))}
                 let path=names.get(key[6..].parse::<usize>().map_err(|e|e.to_string())?).ok_or("Нет изображения")?;
                 let part=zip.by_name(path).map_err(|e|e.to_string())?;
@@ -26,4 +28,27 @@ pub(super) async fn library_read(app:tauri::AppHandle,id:Uuid,mode:String)->Resu
             _=>Err(format!("Нет операции для {name}"))
         }
     }).await.map_err(|e|e.to_string())?
+}
+
+// Распознаём в памяти средствами Windows. Документ не передаётся по сети.
+// Для PDF декодируем только запрошенную страницу, а не весь скан.
+#[cfg(windows)]
+fn ocr(bytes:&[u8],pdf:bool,index:u32)->windows::core::Result<String>{
+    use windows::{Data::Pdf::PdfDocument, Graphics::Imaging::BitmapDecoder, Media::Ocr::OcrEngine,Storage::Streams::{DataWriter,InMemoryRandomAccessStream}};
+    let input=InMemoryRandomAccessStream::new()?;
+    let writer=DataWriter::CreateDataWriter(&input)?;
+    writer.WriteBytes(bytes)?;
+    writer.StoreAsync()?.join()?;
+    writer.DetachStream()?;
+    input.Seek(0)?;
+    let image=if pdf{
+        let doc=PdfDocument::LoadFromStreamAsync(&input)?.join()?;
+        let page=doc.GetPage(index.saturating_sub(1))?;
+        let out=InMemoryRandomAccessStream::new()?;
+        page.RenderToStreamAsync(&out)?.join()?;
+        out.Seek(0)?;out
+    }else{input};
+    let bitmap=BitmapDecoder::CreateAsync(&image)?.join()?.GetSoftwareBitmapAsync()?.join()?;
+    let engine=OcrEngine::TryCreateFromUserProfileLanguages()?;
+    Ok(engine.RecognizeAsync(&bitmap)?.join()?.Text()?.to_string())
 }
