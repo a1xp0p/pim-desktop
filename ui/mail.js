@@ -154,10 +154,16 @@ function mailWorkspace(ui){
  }
  async function applyLetters(items,target){
   if(!items.length)return;
-  if(target!=='markRead'&&!canMove(items,target))return status('Выберите папку, доступную для всех выделенных писем',true);
+  const reading=target==='markRead'||target==='unread';
+  if(!reading&&!canMove(items,target))return status('Выберите папку, доступную для всех выделенных писем',true);
   // Сохраняем один раз. Для восстановления у каждого письма своя исходная папка.
   for(const m of items){
-   if(target==='markRead'){m.read=true;continue}
+   // В смешанной группе задаём общий статус. Закрываем просмотр только для изменяемого письма.
+   if(reading){
+    m.read=target==='markRead';
+    if(!m.read&&selectedId===m.id)selectedId='';
+    continue
+   }
    if(m.folder===target)continue;
    if(target==='trash')m.previous=m.folder;
    else if(target!=='archive'&&folders[m.folder])m.origin=m.folder;
@@ -397,6 +403,7 @@ function mailWorkspace(ui){
   const received=!!m.remote,deleted=m.folder==='trash';
   const group=picked.has(m.id)?selectedLetters():[];
   for(const [act,label,enabled] of group.length?groupCommands(group):[
+   m.read?['unread','Пометить непрочитанным',true]:['markRead','Пометить прочитанным',true],
    ['fromLetter','＋ Правило',received],['archive','＋ В архив',canArchive(m)],['trash','Удалить',!deleted],
    ['forward','Переслать',!deleted],['task',m.task?'Открыть задачу':'＋ Задача',!deleted],
    ['contact','＋ Контакт',received],['reply','Ответить',!deleted&&!!(received||m.to)]
@@ -412,6 +419,7 @@ function mailWorkspace(ui){
  // На панели и в контекстном меню действуют одни и те же ограничения.
  function groupCommands(items){
   return [['markRead','Пометить прочитанными',items.some(m=>!m.read)],
+   ['unread','Пометить непрочитанными',items.some(m=>m.read)],
    ['archive','В архив',canMove(items,'archive')],['trash','Удалить',canMove(items,'trash')]];
  }
  function list(){
@@ -524,9 +532,8 @@ function mailWorkspace(ui){
     case 'forward':return create('',m,true);
     case 'reply':return create(m.remote?m.from:m.to,m);
     case 'task':return modal('Создать задачу',`<p>${esc(subject(m))}</p><select name="cat">${catOptions()}</select>`,async v=>{await makeTask(m,v.cat);render()},'Создать');
-    case 'unread':m.read=false;selectedId='';await commit();return render();
     case 'cancelSelection':clearSelection();return render();
-    case 'markRead':case 'archive':case 'trash':
+    case 'markRead':case 'unread':case 'archive':case 'trash':
      return applyLetters(picked.size&&(!d.letter||picked.has(d.letter))?selectedLetters():m?[m]:[],d.act);
     case 'draft':case 'restore':case 'inbox':
      m.folder=d.act==='restore'?m.previous:d.act;await commit();return switchFolder(m.folder,m.id);
@@ -594,7 +601,7 @@ function mailWorkspace(ui){
    const count=()=>left.querySelector('[data-box="'+source.box+'"]').textContent;
    if(!count().endsWith('(1)')||left.querySelector('[data-folder=contacts]'))throw Error('mail sidebar');
    mailRow().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
-   if(body.querySelectorAll('.letterMenu button').length!==7)throw Error('letter menu');
+   if(!body.querySelector('.letterMenu [data-act=markRead]'))throw Error('letter menu');
    body.querySelector('.letterMenu [data-act=archive]').click();
    async function settled(){
     await Promise.resolve();
@@ -649,6 +656,24 @@ function mailWorkspace(ui){
    if(picked.size!==2||top.querySelector('[data-act=readAll]'))throw Error('ctrl toggle');
    top.querySelector('[data-act=markRead]').click();await settled();
    if(!source.read||!first.read||middle.read||picked.size)throw Error('group read');
+   // Проверяем обе панели команд, счётчики двух ящиков и сохранение статуса после записи.
+   middle.read=true;
+   await pick(first);await pick(source);
+   top.querySelector('[data-act=unread]').click();await settled();
+   if(source.read||first.read||!middle.read||!count().endsWith('(1)')||picked.size)throw Error('toolbar unread');
+   const menuAction=async act=>{
+    mailRow().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    body.querySelector('.letterMenu [data-act='+act+']').click();await settled()
+   };
+   await menuAction('markRead');
+   if(!source.read||first.read)throw Error('single read menu');
+   await menuAction('unread');
+   if(source.read||!middle.read)throw Error('single unread menu');
+   await menuAction('markRead');
+   await pick(first);await pick(source);await menuAction('unread');
+   const saved=(await invoke('agenda_load',{area:'mail'})).messages;
+   if([source,first].some(x=>saved.find(y=>y.id===x.id)?.read!==false)||
+      !saved.find(y=>y.id===middle.id)?.read||!left.querySelector('[data-box="'+first.box+'"]').textContent.endsWith('(1)'))throw Error('group unread menu');
    await pick(first);await pick(source);await dropInto('archive');
    if(source.folder!=='archive'||first.folder!=='archive'||middle.folder!=='inbox'||first.box!==other.id)throw Error('group archive drop');
    switchFolder('archive');await pick(first);await pick(source);await dropInto('trash');
