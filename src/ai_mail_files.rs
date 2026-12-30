@@ -13,7 +13,7 @@ fn bytes(dir: &std::path::Path, part: &Value) -> Result<Vec<u8>> {
     }
     std::fs::read(path).map_err(io)
 }
-fn extract(name: &str, data: &[u8]) -> Result<String> {
+pub(crate) fn extract(name: &str, data: &[u8]) -> Result<String> {
     let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
     let bad = "Не удалось извлечь текст. Проверьте формат и защиту документа.";
     if matches!(ext.as_str(), "xlsx" | "docx" | "ods") {

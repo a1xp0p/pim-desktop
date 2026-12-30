@@ -3,6 +3,7 @@ use super::*;
 mod cases;
 #[path = "ai_mail.rs"]
 mod mailbox;
+pub(crate) use mailbox::attachments::extract as document_text;
 #[path = "ai_meter.rs"]
 mod meter;
 #[path = "ai_research.rs"]

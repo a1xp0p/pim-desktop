@@ -196,6 +196,19 @@ const dataAI=(()=>{
  const many=(n,one)=>expanders[n]=(a,c)=>{const {ids,...patch}=a;return [...new Set(ids)].flatMap(id=>steps(one,{...patch,id},c))};
  many('file_move_many','file_move');
  expanders.file_rename_many=(a,c)=>a.records.flatMap(v=>{check(v.id&&v.name);return steps('file_rename',pick(v,['id','name']),c)});
+ const fragment=(id,text,a,size=12000)=>{const i=Math.max(0,a.offset||0);return {id,text:text.slice(i,i+size),next:i+size<text.length?i+size:null}};
+ const textOf=id=>disk(id,'text');
+ register(handlers,'file_read file_preview file_extract_text file_summarize file_extract_details file_find_mentions file_classify file_compare file_compare_versions file_extract_tables',async(a,c,n)=>{
+  const t=await textOf(a.id),lines=t.split(/\r?\n/);
+  if(n.startsWith('file_compare'))return diff(t,await textOf(a.target));
+  if(n==='file_extract_tables')return page(lines.filter(x=>/[\t;,]/.test(x)).map(x=>x.split(x.includes('\t')?'\t':x.includes(';')?';':',')),a);
+  if(n==='file_extract_details')return page(lines.filter(l=>/№|итого|инн|кпп|рубл|дата|договор|\d{2}[./-]\d{2}/i.test(l)),a);
+  if(n==='file_find_mentions')return page(lines.filter(l=>norm(l).includes(norm(a.query))),a);
+  if(n==='file_classify')return {suggestion:['Договор','Счёт','Накладная','Акт','Инструкция','Протокол'].find(x=>norm(t.slice(0,800)).includes(norm(x)))||'Прочее',preview:t.slice(0,1800)};
+  return fragment(a.id,t,a,n==='file_preview'?1800:12000)
+ });
+ handlers.file_read_many=a=>{check(a.ids.length<=10);return Promise.all(a.ids.map(async id=>fragment(id,await textOf(id),a,1400)))};
+ handlers.file_extract_images=a=>disk(a.id,'media:');
  // Расширения каталога
  return {pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

@@ -1,5 +1,5 @@
-PIM Desktop 1.0.5 (Windows x64)
-Исходный код и инструкции сборки — https://github.com/a1xp0p/pim-desktop/tree/v1.0.5
+PIM Desktop 1.0.6 (Windows x64)
+Исходный код и инструкции сборки — https://github.com/a1xp0p/pim-desktop/tree/v1.0.6
 Собирайте с подмодулями. В комплекте tinyASR и модели en-ru-uk и Silero VAD.
 https://github.com/dkaraush/tinyasr · GPL-3.0-or-later
 Внешний процесс mcp-1c-rust 2.9.0, исходники и уведомления о сторонних компонентах
