@@ -76,3 +76,8 @@
 Чек-листы|task_checklist_complete|w|id index done?|Выполнить пункт или снять отметку при done=false.
 Чек-листы|task_checklist_progress|r|id|Пункты и процент выполнения.
 Чек-листы|task_checklist_to_task|w|id index|Преобразовать пункт в связанную подзадачу.
+Повторения|task_set_recurrence|w|id repeat interval? start? until? weekdays?|Задать повторы day, workday, week, month, lastWorkday, quarter, year, after. after отсчитывает дни от завершения. Дни недели 0 Вс – 6 Сб.
+Повторения|task_get_recurrence|r|id|Прочитать правило, исключения и созданные задачи серии.
+Повторения|task_skip_occurrence|w|id day|Исключить повтор на дату без удаления уже созданной задачи.
+Повторения|task_stop_recurrence|w|id|Остановить последующие повторы.
+Повторения|task_generate_occurrences|w|id since until|Сформировать недостающие повторы за период, не более года.

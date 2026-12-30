@@ -21,6 +21,7 @@ const work=(()=>{
    (!a.since||t.due>=a.since)&&(!a.until||t.due&&t.due<=a.until)&&(!a.query||clean([t.number,t.name,t.description,t.result,t.wait,personName(t.assignee),personName(t.requester),catName(t.cat),...(t.work?.checklist||[]).map(x=>x.text),...t.attachments.map(x=>x.name)].join(' ')).includes(clean(a.query))))
  }
  function readTasks(n,a){
+  if(n==='task_get_recurrence')return {rule:task(a.id).work?.repeat||null,occurrences:live().filter(x=>x.work?.series===a.id).map(summary)};
   if(n==='task_list_attachments')return task(a.id).attachments;
   if(n==='task_read')return full(task(a.id));
   if(n==='task_read_many'){check(a.ids.length<=30);return a.ids.map(id=>full(task(id)))}
@@ -110,6 +111,9 @@ const work=(()=>{
   return {tool:n,a,category:ctx.category,revision:t?.revision,label:t?.name||a.name||a.title||'',shared:!!t?.shared,extra}
  }
  function taskSteps(n,a,ctx){
+  if(n==='task_generate_occurrences'){
+   const t=task(a.id);return days(a.since,a.until).filter(d=>recurrence(t,d)&&!existing(t.id,d)).map(day=>({...taskStep(n,{id:t.id,day},ctx),fixed:true}))
+  }
   if(n==='task_create_many')return a.records.map(v=>{check(v.name&&Object.keys(v).every(k=>workFields.includes(k)));return taskStep('task_create',v,ctx)});
   if(n==='task_update_many'){const {ids,...fields}=a;return [...new Set(ids)].map(id=>taskStep('task_update',{...fields,id},ctx))}
   if(n==='task_split')return a.names.map(name=>taskStep(n,{id:a.id,name},ctx));
@@ -141,6 +145,7 @@ const work=(()=>{
    }catch(e){await invoke('abort_upload',{token}).catch(()=>{});throw e}
    return
   }
+  if(['task_set_recurrence','task_generate_occurrences','task_skip_occurrence','task_stop_recurrence'].includes(n))return repeatOp(t,x,n,a);
   if(n.startsWith('task_checklist_')||['task_create_subtask','task_set_parent','task_add_dependency','task_remove_dependency'].includes(n))return structure(t,x,n,a);
   if(n in stages){
    review(x,n,a);if(n==='task_return')x.work.lastComment=a.comment;
@@ -251,6 +256,7 @@ const work=(()=>{
   if(n==='task_set_parent')w.parent=a.parent||'';
   if(n==='task_add_dependency')w.deps=[...new Set([...(w.deps||[]),a.target])];
   if(n==='task_remove_dependency')w.deps=(w.deps||[]).filter(k=>k!==a.target);
+  if(['task_set_recurrence','task_generate_occurrences','task_skip_occurrence','task_stop_recurrence'].includes(n))return repeatOp(t,x,n,a);
   if(n.startsWith('task_checklist_')){
    const entries=w.checklist??=[],item=entries[a.index-1];
    if(n==='task_checklist_create'||n==='task_checklist_add'){
@@ -279,6 +285,7 @@ const work=(()=>{
    '<h3>Чек-лист · '+items.filter(x=>x.done).length+' / '+items.length+'</h3>'+
    items.map((x,i)=>'<div class="workLine"><label><input type="checkbox" data-check="'+i+'" '+(x.done?'checked':'')+'> '+esc(x.text)+'</label><button data-item="'+i+'" title="Изменить">✎</button>'+(x.task?'<button data-jump="'+x.task+'">Открыть</button>':'<button data-sub="'+i+'">В задачу</button>')+'</div>').join('')+
    '<button data-do="add">＋ Пункты</button></div>';
+  root.firstChild.insertAdjacentHTML('beforeend','<h3>Повторение</h3><button data-do="repeat">'+(w.repeat?esc(repeats[w.repeat.repeat])+' · '+w.repeat.interval:'Задать правило')+'</button>'+(w.repeat?'<button data-do="generate">Сформировать за период</button><button data-do="stopRepeat">Остановить повторы</button>':''));
   const call=async(n,a)=>{await applyTask({tool:n,a:{id:t.id,...a},category:t.cat});list(true);panel(root,t)};
   root.onclick=async e=>{
    const d=e.target.closest('button,input')?.dataset;if(!d)return;
@@ -288,6 +295,12 @@ const work=(()=>{
     if(d.check!=null)return await call('task_checklist_complete',{index:+d.check+1,done:e.target.checked});
     if(d.sub!=null)return await call('task_checklist_to_task',{index:+d.sub+1});
     if(d.item!=null)return agenda.modal('Изменить пункт','<label>Текст<input required name="text" value="'+esc(items[d.item].text)+'"></label>',v=>call('task_checklist_update',{index:+d.item+1,text:v.text}));
+    if(d.do==='repeat'){
+     const r=w.repeat||{};
+     return agenda.modal('Повторение','<label>Период<select name="repeat">'+Object.entries(repeats).map(([v,n])=>'<option value="'+v+'" '+(v===r.repeat?'selected':'')+'>'+n+'</option>').join('')+'</select></label><label>Интервал<input name="interval" type="number" min="1" max="365" value="'+(r.interval||1)+'" required></label><label>Исходная дата<input type="date" name="start" value="'+(r.start||t.due||date())+'" required></label><label>По дату<input type="date" name="until" value="'+(r.until||'')+'"></label><p>Будущие экземпляры создаются при работе PIM в день повтора.</p>',v=>call('task_set_recurrence',{...v,interval:+v.interval}))
+    }
+    if(d.do==='stopRepeat')return await call('task_stop_recurrence',{});
+    if(d.do==='generate')return agenda.modal('Сформировать повторы','<label>С<input type="date" name="since" required value="'+date()+'"></label><label>По<input type="date" name="until" required value="'+date(30)+'"></label>',async v=>{for(const s of taskSteps('task_generate_occurrences',{id:t.id,...v},{}))await call(s.tool,s.a)});
     if(d.do==='sub')return agenda.modal('Новая подзадача','<label>Название<input name="name" required maxlength="200"></label>',v=>call('task_create_subtask',v));
     if(d.do==='add')return agenda.modal('Пункты чек-листа','<label>Один пункт на строку<textarea name="text" required rows="6"></textarea></label>',v=>call('task_checklist_add',{items:v.text.split('\n').filter(x=>x.trim())}));
     if(d.do==='relations'){
@@ -300,6 +313,57 @@ const work=(()=>{
    }catch(e){status(String(e),true);panel(root,t)}
   }
  }
+ const repeats={day:'Дни',workday:'Рабочие дни',week:'Недели',month:'Месяцы',lastWorkday:'Последний рабочий день месяца',quarter:'Кварталы',year:'Годы',after:'Дней после выполнения'};
+ function recurrence(t,d){
+  const r=t.work?.repeat;if(!r||d<=r.start||r.until&&d>r.until||r.skip?.includes(d))return false;
+  const n=r.interval,delta=(Date.parse(d)-Date.parse(r.start))/86400000;
+  const cur=new Date(d),base=new Date(r.start),month=(cur.getUTCFullYear()-base.getUTCFullYear())*12+cur.getUTCMonth()-base.getUTCMonth();
+  const end=new Date(Date.UTC(cur.getUTCFullYear(),cur.getUTCMonth()+1,0)).getUTCDate();
+  switch(r.repeat){
+   case 'day':return delta%n===0;
+   case 'workday':return working(d)&&daysBetween(r.start,d).filter(working).length%n===0;
+   case 'week':return Math.floor((delta+(base.getUTCDay()+6)%7)/7)%n===0&&(r.weekdays?.length?r.weekdays:[base.getUTCDay()]).includes(cur.getUTCDay());
+   case 'lastWorkday':return month%n===0&&working(d)&&!daysBetween(d,d.slice(0,8)+end).some(working);
+   case 'after':return t.state===5&&!!t.closed&&shift(localDate(new Date(t.closed*1000)),n)===d;
+   default:return month%(n*({quarter:3,year:12}[r.repeat]||1))===0&&cur.getUTCDate()===Math.min(end,base.getUTCDate())
+  }
+ }
+ const localDate=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+ function daysBetween(a,b){const out=[];for(let d=shift(a,1);d<=b;d=shift(d,1))out.push(d);return out}
+ const existing=(id,d)=>tasks.some(t=>t.work?.series===id&&t.work?.occurrence===d);
+ async function repeatOp(t,x,n,a){
+  x.work??={};const r=x.work.repeat;
+  if(n==='task_set_recurrence'){
+   const start=a.start||t.due||date(),interval=a.interval??1;
+   check(Object.hasOwn(repeats,a.repeat)&&validDay(start)&&(!a.until||validDay(a.until)&&a.until>=start)&&interval>=1&&interval<=365&&(!a.weekdays||a.weekdays.every(k=>k>=0&&k<=6)),'Проверьте параметры повторения');
+   x.work.repeat={start,interval,repeat:a.repeat,until:a.until||'',weekdays:a.weekdays||[],skip:[]}
+  }else if(n==='task_stop_recurrence')delete x.work.repeat;
+  else if(n==='task_skip_occurrence'){check(r&&validDay(a.day)&&!existing(t.id,a.day),'Повтор уже создан или нет правила');r.skip.push(a.day)}
+  else{
+   check(recurrence(t,a.day)&&!existing(t.id,a.day),'Повтор уже создан или пропущен');
+   const fields={...newFields(t.name),priority:t.priority,assignee:t.assignee,requester:t.requester,cat:t.cat,description:t.description,rich:t.rich,attachments:t.attachments,due:a.day,work:{series:t.id,occurrence:a.day,estimate:x.work.estimate,checklist:(x.work.checklist||[]).map(c=>({id:uid(),text:c.text,done:false}))}};
+   if(r.repeat==='after')fields.work.repeat={...r,start:a.day};
+   return write(null,fields,n)
+  }
+  return write(t,x,n)
+ }
+ // Пользователь включает правило явно. Одинаковая пара «серия + дата» никогда
+ // не создаётся повторно, даже если полученная задача в локальной корзине.
+ let generating=false;
+ async function recurringTick(){
+  if(!ready||testingMode||profileBusy||generating||assistant.active()||dirty||writing||document.querySelector('dialog[open]'))return;
+  generating=true;
+  try{
+   let changed=false;
+   for(const t of live().filter(x=>x.work?.repeat&&x.state!==6)){
+    const r=t.work.repeat;
+    const d=r.repeat==='after'&&t.closed?shift(localDate(new Date(t.closed*1000)),r.interval):date();
+    if(d<=date()&&recurrence(t,d)&&!existing(t.id,d)){await repeatOp(t,copy(t),'task_generate_occurrences',{day:d});changed=true}
+   }
+   if(changed)list(true)
+  }finally{generating=false}
+ }
+ setInterval(()=>recurringTick().catch(e=>status(String(e),true)),60000);
  async function prepare(n,a,ctx){return {steps:taskSteps(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
