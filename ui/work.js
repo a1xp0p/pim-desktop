@@ -48,6 +48,7 @@ const work=(()=>{
  }
  async function read(n,a,ctx){
   if(['task_list_subtasks','task_get_dependencies','task_find_blocked','task_find_critical_path','task_checklist_progress'].includes(n))return graph(n,a);
+  if(n.startsWith('meeting_'))return meetingRead(n,a);
   if(n.startsWith('planner_'))return risks(n,a);
   if(n.startsWith('control_'))return control(n,a);
   if(/_(free_slots|busy_slots|conflicts|working_hours|workdays|availability|common_slot|workload)$/.test(n)&&n.startsWith('calendar_'))return availability(n,a);
@@ -191,7 +192,9 @@ const work=(()=>{
     const a=s.a;
     for(const [k,v] of Object.entries(edits[i]||{}))if(Object.hasOwn(a,k)&&!s.fixed)a[k]=typeof a[k]==='number'?Number(v):v;
     for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
-    const saved=s.event?await applyEvent(s,versions):await applyTask(s);if(saved?.revision)versions.set(saved.id,saved.revision);
+    if(s.meeting)check(stampOf(eventBy(s.meeting))===s.snapshot,'Встреча изменена');
+    const saved=s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(saved?.revision)versions.set(saved.id,saved.revision);
+    if(s.meeting&&saved?.id)await objects.change(s.meeting,saved.id,false);
     report.push((i+1)+' · '+s.tool+' · выполнено'+(saved?.id?' · '+saved.id:''))
    }catch(e){report.push((i+1)+' · '+String(e))}
   }
@@ -495,6 +498,7 @@ const work=(()=>{
   for(const e of after)versions.set(e.id,stampOf(e));return after.at(-1)
  }
  function stepsFor(n,a,ctx){
+  if(n.startsWith('meeting_'))return meetingSteps(n,a,ctx);
   if(n==='calendar_create_many')return a.records.map(v=>{check(Object.keys(v).every(k=>eventFields.includes(k)));return eventStep('calendar_create',v,ctx)});
   if(n==='calendar_update_many'){const {ids,...patch}=a;return [...new Set(ids)].map(id=>eventStep('calendar_update',{...patch,id},ctx))}
   if(/^(calendar|reminder)_/.test(n))return [eventStep(n,a,ctx)];
@@ -624,6 +628,32 @@ const work=(()=>{
    }
   }
   return {steps,warnings}
+ }
+ function meetingRead(n,a){
+  const e=eventBy(a.id),who=e.participants||[];
+  if(n==='meeting_extract_tasks')return (a.text||e.text).split(/\n+/).map(x=>x.trim()).filter(x=>/^[-*•\d]|сделать|поручи|подготов|срок|ответствен|надо|нужно/i.test(x)).slice(0,100);
+  if(n==='meeting_get_previous')return days(shift(e.day,-365),shift(e.day,-1)).reverse().flatMap(d=>cal().expand(d)).filter(x=>clean(x.title)===clean(e.title)||x.participants?.some(id=>who.includes(id)&&id!==people[0].id)).slice(0,20).map(eventSummary);
+  const related=links(e.id).map(x=>({kind:x.kind,id:x.id,title:x.title}));
+  const candidates=live().filter(t=>t.work?.meeting===e.id||clean(t.name).includes(clean(e.title))).slice(0,30).map(summary);
+  return {event:eventSummary(e),agenda:e.text,participants:who.map(personName),related,candidates}
+ }
+ function meetingSteps(n,a,ctx){
+  const e=eventBy(a.id),origin={meeting:e.id,snapshot:stampOf(e)};
+  if(n==='meeting_create_agenda')return [eventStep(n,{id:e.id,text:e.text+'\nПовестка\n'+a.text},ctx)];
+  if(n==='meeting_schedule_followup')return [{...eventStep(n,{title:a.title||e.title,day:a.day,time:a.time,duration:a.duration||+e.duration,participants:e.participants||[],cat:e.cat,zone:e.zone},ctx),...origin}];
+  if(n==='meeting_create_tasks')return a.records.map(v=>{
+   check(v.name&&Object.keys(v).every(k=>['name','description','due','priority','assignee'].includes(k)));
+   return {...taskStep('task_create',v,ctx),...origin}
+  });
+  const base={...origin,label:e.title,category:e.cat,tool:n};
+  if(n==='meeting_create_minutes')return [{...base,note:true,a:{title:a.title||'Протокол · '+e.title,text:a.text}}];
+  const to=(e.participants||[]).filter(id=>id!==people[0].id).map(id=>people.find(p=>p.id===id)?.routes?.email).filter(Boolean).join(', ');
+  check(to&&ctx.box,'Выберите почтовый ящик и проверьте email участников');
+  return [{...base,draft:true,a:{to,box:ctx.box,title:(n==='meeting_prepare_summary'?'Итоги · ':'Приглашение · ')+e.title,text:a.text}}]
+ }
+ async function saveNote(s){
+  const item=await invoke('write_note',{edit:{id:null,revision:0,cat:s.category,title:s.a.title,body:s.a.text.split('\n').map(line=>({tag:'p',children:[line]})),trash:false}});
+  notes.accept(item);return item
  }
  async function prepare(n,a,ctx){if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{

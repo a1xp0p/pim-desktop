@@ -145,3 +145,13 @@
 Перепланирование|planner_optimize_schedule|w|since until|Разгрузить перегруженные дни переносом блоков задач.
 Перепланирование|planner_check_deadlines|r|since? until? ids?|Сопоставить сроки с доступной ёмкостью.
 Перепланирование|planner_find_risks|r|since? until? ids?|Выявить просрочки, блокировки и нехватку времени.
+Встречи и протоколы|meeting_prepare|r|id|Материалы встречи, участники, повестка и связанные записи.
+Встречи и протоколы|meeting_find_related|r|id|Прямые связи и задачи с похожим названием.
+Встречи и протоколы|meeting_get_previous|r|id|Предыдущие встречи с тем же названием или участниками за год.
+Встречи и протоколы|meeting_extract_tasks|r|id text?|Кандидаты в поручения из строк протокола. Уточни смысл и сроки у пользователя при неоднозначности.
+Встречи и протоколы|meeting_create_agenda|w|id text|Добавить повестку в описание встречи.
+Встречи и протоколы|meeting_create_minutes|w|id text title?|Сохранить связанный протокол в заметках.
+Встречи и протоколы|meeting_create_tasks|w|id records|Создать связанные поручения из объектов name, assignee, description, due, priority.
+Встречи и протоколы|meeting_prepare_invitation|w|id text|Локальный черновик приглашения участникам с email.
+Встречи и протоколы|meeting_prepare_summary|w|id text|Черновик итогов встречи участникам с email.
+Встречи и протоколы|meeting_schedule_followup|w|id day time title? duration?|Связанная следующая встреча без отправки.
