@@ -94,9 +94,39 @@ function mailWorkspace(ui){
  let anchor='',dragged=[];
  function clearSelection(){picked.clear();anchor=''}
  const selectedLetters=()=>data.messages.filter(m=>picked.has(m.id));
+ const visibleIds=()=>Array.from(body.querySelectorAll('.mailRow'),b=>b.dataset.msg);
+ // После перерисовки фокус часто на body. Обрабатываем клавиши в разделе почты,
+ // оставляя редактору, полям ввода и вложениям собственные сочетания.
+ function key(e){
+  if(e.defaultPrevented||e.isComposing||e.altKey||e.shiftKey||e.metaKey||busy||
+     e.target.isContentEditable||e.target.closest('input,textarea,select,#mailParts,#richTools,dialog,[role="textbox"]'))return;
+  const all=e.ctrlKey&&(e.code==='KeyA'||e.key.toLowerCase()==='a');
+  const cancel=!e.ctrlKey&&e.key==='Escape',remove=!e.ctrlKey&&e.key==='Delete';
+  if(!all&&!cancel&&!remove)return;
+  if(body.querySelector('.letterMenu:popover-open')&&!cancel)return;
+  const ids=visibleIds();
+  if(!ids.length)return;
+  // Не удаляем открытое письмо, если оно скрыто поиском или фильтром.
+  const items=picked.size?selectedLetters():ids.includes(selectedId)?[active()]:[];
+  if(!all&&!items.length)return;
+  e.preventDefault();
+  if(e.repeat)return;
+  if(remove){
+   if(canMove(items,'trash'))operate(()=>applyLetters(items,'trash'));
+   return;
+  }
+  operate(()=>{
+   clearSelection();selectedId='';
+   if(all){
+    for(const id of ids)picked.add(id);
+    anchor=ids[0];
+   }
+   refreshSelection()
+  })
+ }
  function selectLetter(id,e){
   // Диапазон строим по видимым строкам с учётом сортировки, поиска и фильтра.
-  const ids=Array.from(body.querySelectorAll('.mailRow'),b=>b.dataset.msg);
+  const ids=visibleIds();
   if(!ids.includes(id))return;
   if(ids.includes(selectedId)){picked.add(selectedId);anchor=selectedId}
   selectedId='';
@@ -109,6 +139,9 @@ function mailWorkspace(ui){
    if(picked.has(id))picked.delete(id);else picked.add(id);
    anchor=id;
   }
+  refreshSelection()
+ }
+ function refreshSelection(){
   const scroll=body.scrollTop;
   render();body.scrollTop=scroll;
  }
@@ -501,7 +534,7 @@ function mailWorkspace(ui){
   });
  }
  // Адаптер переписки работает с единым почтовым хранилищем без второй копии сообщения.
- return {polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
+ return {key,polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
   previousContacts:()=>data.contacts||[],
   async migrated(){if(data.contacts?.length){data.contacts=[];await commit()}},
   correspondence(addresses){
@@ -527,6 +560,7 @@ function mailWorkspace(ui){
    const m=active(),f=$('mailCompose').elements;f.subject.value='Проверка <b>';f.subject.dispatchEvent(new Event('input',{bubbles:true}));await finish();
    if((await invoke('agenda_load',{area:'mail'})).messages[0].subject!==m.subject||!body.innerText.includes('<b>'))throw Error('draft');
    if(!(await lookup.find('проверка <b>')).some(r=>r.type==='Почта'&&r.title===m.subject))throw Error('global mail search');
+   if(await press('a',true,$('mailText'))||await press('Delete',false,$('mailText')))throw Error('mail editor keys');
    const editor=$('mailText'),range=document.createRange(),selection=getSelection();
    editor.focus();range.selectNodeContents(editor);selection.removeAllRanges();selection.addRange(range);
    const canvas=document.createElement('canvas'),transfer=new DataTransfer();
@@ -595,6 +629,20 @@ function mailWorkspace(ui){
     body.querySelector('[data-msg="'+letter.id+'"]').dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:!shift,shiftKey:shift}));
     await settled();
    }
+   // Клавиши проходят через общий обработчик приложения. Фильтр исключает прочитанное письмо.
+   async function press(key,ctrlKey=false,el=body){
+    const event=new KeyboardEvent('keydown',{key,code:ctrlKey?'KeyA':key,ctrlKey,bubbles:true,cancelable:true});
+    el.dispatchEvent(event);await settled();return event.defaultPrevented
+   }
+   middle.read=true;onlyUnread=true;render();
+   if(await press('a',true,$('query'))||await press('Delete',false,$('query')))throw Error('mail search keys');
+   await press('ф',true);
+   if(picked.size!==2||picked.has(middle.id)||source.read||first.read)throw Error('select visible letters');
+   await press('Escape');
+   if(picked.size||body.querySelector('.picked'))throw Error('clear mail selection');
+   await press('a',true);await press('Delete');
+   if(first.folder!=='trash'||source.folder!=='trash'||middle.folder!=='inbox')throw Error('delete visible letters');
+   source.folder=first.folder='inbox';middle.read=false;switchFolder('inbox');
    await pick(source);await pick(first,true);
    if(body.querySelectorAll('.mailRow.picked').length!==3||middle.read||source.read)throw Error('shift range');
    await pick(middle);

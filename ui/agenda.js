@@ -64,7 +64,9 @@ function agendaWorkspace(){
   }
  }
  return {save,task,mail,modal,calendar,mailActive:()=>current===mail,open,leave,links,finish,active:()=>!!current,search:()=>current.search(),
-  key(e){if(e.ctrlKey&&['KeyN','KeyF','KeyS'].includes(e.code)){e.preventDefault();if(e.code==='KeyF')$('query').focus();else if(e.code==='KeyN')run(current.create)();else run(current.commit)()}},
+  key(e){
+   if(current===mail)mail.key(e);
+   if(e.ctrlKey&&['KeyN','KeyF','KeyS'].includes(e.code)){e.preventDefault();if(e.code==='KeyF')$('query').focus();else if(e.code==='KeyN')run(current.create)();else run(current.commit)()}},
   async init(test){testing=test;for(const [area,page] of [['calendar',calendar],['mail',mail]])page.init(await invoke('agenda_load',{area}))},
   async test(){
    // Временные размеры не должны заменить раскладку рабочего профиля.
