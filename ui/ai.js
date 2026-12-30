@@ -340,7 +340,7 @@ function aiWorkspace(){
   };
   if(p.args?.steps){
    title='План · '+p.args.steps.length;button='Подтвердить выбранное';
-   body=p.args.steps.map((s,i)=>work.viewStep(s,i,toolName(s.tool))).join('')
+   body=(p.args.warnings||[]).map(w=>"<p>"+esc(w)+"</p>").join("")+p.args.steps.map((s,i)=>work.viewStep(s,i,toolName(s.tool))).join('')
   }else if(p.tool==='mail_plan'){
    title='План действий · '+p.args.actions.length;button='Подтвердить выбранное';
    body=p.args.actions.map((item,i)=>'<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"> '+(i+1)+'. '+esc(toolName(item.tool))+' · '+esc([item.args.account,item.args.to,item.args.title,item.args.name,item.args.folder,item.args.subject,item.args.targets?.[0]?.subject,item.args.batch?.length].filter(Boolean).join(' · '))+'</label><details><summary>Параметры</summary>'+describe(item)+'</details></div>').join('')
@@ -387,6 +387,7 @@ function aiWorkspace(){
    const all=document.createElement('button');all.type='button';all.textContent='Подтвердить всё';
    all.onclick=run(()=>decide(true,false,true));card.querySelector('.aiButtons').append(all)
   }
+  if(p.args?.steps)work.preview(card,p.args.steps);
   lockDecision(true);
   $('aiConversation').append(card);
   $('aiConversation').scrollTop=$('aiConversation').scrollHeight;

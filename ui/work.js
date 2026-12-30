@@ -487,7 +487,8 @@ const work=(()=>{
   }
   const old=id?eventBy(id,true):null;
   check(!id||stampOf(old)===(versions.get(id)??s.snapshot),'Событие изменилось');
-  const after=eventChange(s,old),before=rows.filter(x=>after.some(y=>x.id===y.id));
+  const after=eventChange(s,old);if(s.planned)checkSlot(after.at(-1),id);
+  const before=rows.filter(x=>after.some(y=>x.id===y.id));
   await cal().saveWork(rows.filter(x=>!before.includes(x)).concat(after));
   eventUndo.push(copy({before,after,label:s.label,key:uid()}));if(eventUndo.length>50)eventUndo.shift();
   for(const e of after)versions.set(e.id,stampOf(e));return after.at(-1)
@@ -539,12 +540,61 @@ const work=(()=>{
    return windows.filter(([x,y])=>y-x>=(a.duration||1)).map(([x,y])=>({day,start:clock(x),end:clock(y),minutes:y-x}))
   });return page(rows,a)
  }
- async function prepare(n,a,ctx){return {steps:stepsFor(n,a,ctx)}}
+ // Сначала учитываем уже выделенное время. Заблокированные задачи остаются в отчёте.
+ function plan(n,a,ctx){
+  const dates=bounds(n,a).filter(d=>d>=date()&&working(d)),p=config(),steps=[],warnings=[],reserved=[];
+  const ids=a.ids||(a.id?[a.id]:null);
+  const candidates=live().filter(t=>t.state<5&&(ids?ids.includes(t.id):t.assignee===people[0].id))
+   .sort((x,y)=>(x.due||'9999').localeCompare(y.due||'9999')||y.priority-x.priority||effort(y)-effort(x));
+  const today=new Date(),earliest=today.getHours()*60+today.getMinutes()+1;
+  for(const t of candidates.slice(0,100)){
+   if(pendingDeps(t).length){warnings.push(t.name+' · есть зависимости');continue}
+   let left=effort(t)-cal().entries().filter(e=>e.taskId===t.id&&cal().instant(e.day,e.time,e.zone)>=Date.now()).reduce((s,e)=>s+(+e.duration),0);
+   const min=t.work?.minimum||p.minimum;
+   const choices=dates.filter(d=>(!t.due||d<=t.due)&&(!t.work?.start||d>=t.work.start));
+   for(const day of choices){
+    if(left<=0||steps.length>=100)break;
+    const info=loadDay(day,reserved);
+    let room=info.budget;
+    const windows=info.slots.map(([l,r])=>[Math.max(l,day===date()?earliest:0),r]);
+    if(p.morning&&t.priority===0)windows.sort(([l],[r])=>Number(l<720)-Number(r<720));
+    for(const [l,r] of windows){
+     if(left<=0||steps.length>=100)break;
+     let duration=Math.min(left,r-l,room);
+     if(duration<left&&left-duration<min)duration=left-min;
+     if(duration<=0||duration<left&&(!t.work?.split||duration<min))continue;
+     const v={taskId:t.id,title:t.name,day,time:clock(l),duration,cat:t.cat,alarm:0};
+     steps.push({...eventStep(n,v,ctx),planned:true,extra:[{id:t.id,name:'Срок · '+(t.due||'нет'),revision:t.revision}]});
+     reserved.push(v);left-=duration;room-=duration
+    }
+   }
+   if(left>0)warnings.push(t.name+' · не размещено '+left+' мин')
+  }
+  if(candidates.length>100)warnings.push('Рассмотрены первые 100 задач');
+  return {steps,warnings}
+ }
+ function checkSlot(e,ignore){
+  const l=minutes(e.time),info=loadDay(e.day,[],ignore);
+  check(cal().instant(e.day,e.time,e.zone)>Date.now()&&info.budget>=e.duration&&info.slots.some(([x,y])=>x<=l&&l+e.duration<=y),'Окно занято или исчерпан лимит');
+  if(e.taskId){const t=task(e.taskId);check(t.state<5&&(!t.due||e.day<=t.due)&&(!t.work?.start||t.work.start<=e.day)&&!pendingDeps(t).length,'Проверьте сроки и зависимости')}
+ }
+ function preview(card,steps){
+  if(!steps.some(s=>s.planned))return;
+  const btn=document.createElement('button');btn.textContent='Показать в календаре';btn.type='button';
+  card.querySelector('.aiButtons').prepend(btn);
+  btn.onclick=()=>{
+   const blocks=[...card.querySelectorAll('.aiStep')].flatMap((el,i)=>steps[i].planned&&el.querySelector('input').checked?[{...steps[i].a,...Object.fromEntries([...el.querySelectorAll('[data-param]')].map(t=>[t.dataset.param,t.value]))}]:[]);
+   const dialog=document.createElement('dialog');
+   dialog.innerHTML='<h2>Предпросмотр календаря</h2>'+[...new Set(blocks.map(x=>x.day))].filter(validDay).sort().map(d=>'<h3>'+d+'</h3>'+[...cal().expand(d),...blocks.filter(x=>x.day===d)].sort((a,b)=>a.time.localeCompare(b.time)).map(x=>'<p '+(blocks.includes(x)?'style="background:#549ddd38;padding:8px"':'')+'>'+esc(x.time||'Весь день')+' · '+esc(x.title)+' · '+esc(x.duration)+' мин</p>').join('')).join('')+'<button>Изменить план</button>';
+   document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.querySelector('button').onclick=()=>dialog.close();dialog.showModal()
+  }
+ }
+ async function prepare(n,a,ctx){if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
   try{result=await (p.reading?read:prepare)(p.name,p.args,p)}
   catch(e){result={error:String(e)}}
   await window.__TAURI__.core.invoke('ai_work_result',{id:p.id,result})
  });
- return {read,prepare,viewStep,execute,panel}
+ return {read,prepare,viewStep,execute,panel,preview}
 })();

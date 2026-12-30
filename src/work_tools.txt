@@ -134,3 +134,8 @@
 Занятость и свободное время|calendar_get_availability|r|since until offset?|Доступные окна рабочего графика.
 Занятость и свободное время|calendar_find_common_slot|r|since until duration participants available? offset?|Пересечь окна с известной доступностью каждого участника. available строки UUID YYYY-MM-DD HH:MM HH:MM местного времени.
 Занятость и свободное время|calendar_get_workload|r|since until offset?|Загрузка по дням с учётом резерва.
+Планирование задач|planner_schedule_task|w|id since? until?|Найти блоки для одной задачи.
+Планирование задач|planner_schedule_many|w|ids since? until?|Разместить задачи до сроков.
+Планирование задач|planner_plan_day|w|day? ids?|Подготовить план дня для указанных или моих открытых задач.
+Планирование задач|planner_plan_week|w|day? ids?|План недели по дате.
+Планирование задач|planner_plan_month|w|day? ids?|План месяца по дате.
