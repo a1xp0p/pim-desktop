@@ -12,7 +12,7 @@ pub(super) async fn library_read(app:tauri::AppHandle,id:Uuid,mode:String)->Resu
                 use std::io::{Cursor,Read};
                 use base64::Engine;
                 let mut zip=zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e|e.to_string())?;
-                let names:Vec<_>=zip.file_names().filter(|n|n.starts_with("word/media/")||n.starts_with("xl/media/")).map(str::to_string).collect();
+                let names:Vec<_>=zip.file_names().flatten().filter(|n|n.starts_with("word/media/")||n.starts_with("xl/media/")).map(|n|n.into_owned()).collect();
                 if key=="media:"{return Ok(json!(names))}
                 let path=names.get(key[6..].parse::<usize>().map_err(|e|e.to_string())?).ok_or("Нет изображения")?;
                 let part=zip.by_name(path).map_err(|e|e.to_string())?;
