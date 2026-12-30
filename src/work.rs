@@ -90,6 +90,7 @@ fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
     for (k, v) in a.as_object().ok_or(invalid)? {
         let prop = &p["properties"][k];
         let ok = match field(prop, "type") {
+            "object" => v.as_object().is_some_and(|o|o.values().all(Value::is_string)),
             "boolean" => v.is_boolean(),
             "integer" => v
                 .as_i64()

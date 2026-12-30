@@ -70,12 +70,13 @@ function calendarWorkspace(ui){
   return [r.source||day,r.allDay?'Весь день':r.time+' · '+r.duration+' мин',repeats[r.repeat]+' '+repeat,
    r.repeat!=='none'?'С '+origin.day+(r.until?' по '+r.until+' включительно':''):'',
    alarms[r.alarm], 'Мне · '+channel(people[0].id,r.personal||'local'),
-   ...(r.participants||[]).map(id=>personName(id)+' · '+channel(id,r.methods?.[id])),r.text].filter(Boolean).map(t=>'<p class="letterText">'+esc(t)+'</p>').join('')
+   ...(r.participants||[]).map(id=>personName(id)+' · '+channel(id,r.methods?.[id])),r.location,r.url,r.taskId&&tasks.find(t=>t.id===r.taskId)?.name,r.text].filter(Boolean).map(t=>'<p class="letterText">'+esc(t)+'</p>').join('')
  }
  function edit(id,source,single=false,time='09:00',allDay=false){
   const e=events.find(o=>o.id===id);
   const start=(single?source:e?.day)||day;
   const form=ui.modal(e?single?'Изменить один повтор':'Изменить событие':'Новое событие',`
+   <label>Место<input name="location" value="${esc(e?.location||'')}"></label><label>Ссылка<input name="url" value="${esc(e?.url||'')}"></label>
    <label>Название<input name="title" maxlength="160" required autofocus value="${esc(e?.title||'')}"></label>
    <label class="personCheck"><input name="allDay" type="checkbox" ${(e?.allDay??allDay)?'checked':''}> Весь день</label>
    <div class="row"><label>Дата<input type="date" name="day" required min="1900-01-01" max="9998-12-31" value="${start}"></label>
@@ -107,7 +108,7 @@ function calendarWorkspace(ui){
     if(!first)throw Error('В выбранном диапазоне нет повторов');
     const ms=instant(first,v.time,v.zone);
     if(wall(ms,v.zone)!==first+'T'+v.time)throw Error('В это время часы переводятся. Выберите другое время.');
-    const item={...v,id:single||!e?crypto.randomUUID():e.id,skip:single?[]:e?.skip||[],created:Date.now(),seen:0};
+    const item={...e,...v,snooze:0,waiting:0,id:single||!e?crypto.randomUUID():e.id,skip:single?[]:e?.skip||[],created:Date.now(),seen:0};
     const next=events.filter(o=>o!==e);
     if(single)next.push({...e,skip:[...e.skip,source]});
     selectedId=item.id;day=wall(ms,zone).slice(0,10);localFilter='';showEvents=true;
@@ -377,7 +378,7 @@ function calendarWorkspace(ui){
    const when=due(e,now);if(!when)continue;
    const me=people[0].id;
    // Ключ привязан к началу повтора, поэтому отсрочка не создаёт второе сообщение.
-   desk.enqueue([...new Set([...(e.participants||[]),me])],{...e.methods,[me]:e.personal||'local'},e.title+' · '+stamp(when/1000),'event:'+e.id+':'+when).catch(ui.report);
+   desk.enqueue([...new Set([...(e.localOnly?[]:e.participants||[]),me])],{...e.methods,[me]:e.personal||'local'},e.title+' · '+stamp(when/1000),'event:'+e.id+':'+when).catch(ui.report);
    if(e.personal==='off'||(e.personal&&!['local','sound'].includes(e.personal))){e.seen=when;e.snooze=0;commit().catch(ui.report);continue}
    alarm.innerHTML=`<div class="cap">Напоминание · ${stamp(when/1000)}</div><h2>${esc(e.title)}</h2><p class="letterText">${esc(e.text)}</p><div class="row"><button class="outline">Через 10 мин</button><button class="primary">Готово</button></div>`;
    alarm.oncancel=ev=>ev.preventDefault();
@@ -397,7 +398,8 @@ function calendarWorkspace(ui){
   const event={id:crypto.randomUUID(),title:a.title,day:a.day,time:a.time,duration,zone,cat,allDay:false,alarm:a.reminder?0:15,repeat:'none',until:'',skip:[],created:Date.now(),seen:0,participants:[],methods:{},personal:'local',text:[source.from,source.subject,a.text||''].join('\n'),mail:source.id};
   const next=[...events,event];await save('calendar',next);events=next;checkAlarms()
  }
- return {zone,wall,instant,occurs,expand:d=>rows(d,true),addFromMail,entries:()=>events.filter(e=>!e.cancelled),raw:()=>events,currentId:()=>selectedId,replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
+ async function saveWork(next){await save("calendar",next);events=next;if($("calendarNav").classList.contains("active"))render();checkAlarms()}
+ return {saveWork,zone,wall,instant,occurs,expand:d=>rows(d,true),addFromMail,entries:()=>events.filter(e=>!e.cancelled),raw:()=>events,currentId:()=>selectedId,replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
   matches,render,search:()=>render(),create:()=>edit(),commit,finish:()=>true,
   async test(){
    if(!body.querySelector('.calGrid'))throw Error('month');

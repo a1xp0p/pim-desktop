@@ -189,7 +189,7 @@ const work=(()=>{
     const a=s.a;
     for(const [k,v] of Object.entries(edits[i]||{}))if(Object.hasOwn(a,k)&&!s.fixed)a[k]=typeof a[k]==='number'?Number(v):v;
     for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
-    const saved=await applyTask(s);if(saved?.revision)versions.set(saved.id,saved.revision);
+    const saved=s.event?await applyEvent(s,versions):await applyTask(s);if(saved?.revision)versions.set(saved.id,saved.revision);
     report.push((i+1)+' · '+s.tool+' · выполнено'+(saved?.id?' · '+saved.id:''))
    }catch(e){report.push((i+1)+' · '+String(e))}
   }
@@ -427,7 +427,55 @@ const work=(()=>{
   if(['calendar_get_day','calendar_get_week','calendar_get_month','calendar_get_range'].includes(n))result.deadlines=live().filter(t=>t.state<5&&dates.includes(t.due)).map(summary);
   return result
  }
- async function prepare(n,a,ctx){return {steps:taskSteps(n,a,ctx)}}
+ // Снимок хранится в предложении. Проверяем только затронутые записи, включая исключения серии.
+ const eventUndo=[],stampOf=e=>JSON.stringify(e,Object.keys(e||{}).concat(['alarm','seen','waiting','snooze']).sort());
+ const eventFields='title day time duration cat location url participants text allDay zone alarm repeat until weekdays taskId'.split(' ');
+ function eventStep(tool,a,ctx){
+  if(tool==='calendar_undo'){
+   const u=eventUndo.at(-1);check(u,'Нет изменений');return {tool,a:{},event:true,label:u.label,key:u.key}
+  }
+  const old=a.id?eventBy(a.id,tool==='calendar_restore'):null;
+  if(tool==='calendar_set_participants')a.participants??=[];
+  if(tool==='calendar_set_location')a.location??='';
+  if(tool==='calendar_set_meeting_link')a.url??='';
+  const s={tool,a,event:true,category:ctx.category,label:(old?.title||a.title)+(old?.repeat&&old.repeat!=='none'&&!a.source?' · вся серия':''),snapshot:stampOf(old)};
+  eventChange(s,old);return s
+ }
+ function eventChange(s,old){
+  const {tool:n,a}=s;
+  const e=copy(old||{id:uid(),time:'09:00',zone:cal().zone,allDay:false,duration:60,cat:s.category||cats[0]?.id,text:'',participants:[],methods:{},repeat:'none',skip:[],until:'',created:Date.now(),seen:0,alarm:15,personal:'local',localOnly:true});
+  for(const k of eventFields)if(Object.hasOwn(a,k))e[k]=a[k];
+  if(a.cat)e.cat=resolve(cats,a.cat).id;
+  if(a.participants){e.participants=a.participants.map(v=>resolve(people,v).id);e.methods={};e.localOnly=true}
+  if(n==='calendar_copy'){e.id=uid();e.created=Date.now();e.localOnly=true;e.skip=[]}
+  if(n==='calendar_cancel'||n==='calendar_restore')e.cancelled=n==='calendar_cancel';
+  if(a.day||a.time||a.zone||a.alarm!=null){e.seen=0;e.snooze=0}
+  check(e.title?.trim()&&validDay(e.day)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time),'Укажите название, дату и время');
+  check(cal().wall(cal().instant(e.day,e.time,e.zone),e.zone)===e.day+'T'+e.time,'Недоступное время');
+  check(Number.isInteger(+e.duration)&&e.duration>0&&e.duration<=1440&&Number.isInteger(+e.alarm)&&e.alarm>=-1&&e.alarm<=525600);
+  if(a.url)check(new URL(a.url).protocol==='https:','Нужна ссылка HTTPS');
+  return [e]
+ }
+ async function applyEvent(s,versions){
+  const rows=cal().raw(),id=s.a.id;
+  if(s.tool==='calendar_undo'){
+   const u=eventUndo.at(-1);check(u?.key===s.key&&u.after.every(x=>stampOf(eventBy(x.id,true))===stampOf(x)),'Календарь изменился');
+   await cal().saveWork(rows.filter(x=>!u.after.some(y=>x.id===y.id)).concat(u.before));eventUndo.pop();return
+  }
+  const old=id?eventBy(id,true):null;
+  check(!id||stampOf(old)===(versions.get(id)??s.snapshot),'Событие изменилось');
+  const after=eventChange(s,old),before=rows.filter(x=>after.some(y=>x.id===y.id));
+  await cal().saveWork(rows.filter(x=>!before.includes(x)).concat(after));
+  eventUndo.push(copy({before,after,label:s.label,key:uid()}));if(eventUndo.length>50)eventUndo.shift();
+  for(const e of after)versions.set(e.id,stampOf(e));return after.at(-1)
+ }
+ function stepsFor(n,a,ctx){
+  if(n==='calendar_create_many')return a.records.map(v=>{check(Object.keys(v).every(k=>eventFields.includes(k)));return eventStep('calendar_create',v,ctx)});
+  if(n==='calendar_update_many'){const {ids,...patch}=a;return [...new Set(ids)].map(id=>eventStep('calendar_update',{...patch,id},ctx))}
+  if(/^(calendar|reminder)_/.test(n))return [eventStep(n,a,ctx)];
+  return taskSteps(n,a,ctx)
+ }
+ async function prepare(n,a,ctx){return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
   try{result=await (p.reading?read:prepare)(p.name,p.args,p)}

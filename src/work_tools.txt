@@ -99,3 +99,17 @@
 Расписание и аналитика|calendar_get_reminders|r|since? until? offset?|Напоминания по датам событий.
 Расписание и аналитика|calendar_get_missed|r|since? until? offset?|Прошедшие события без подтверждения напоминания. Посещение не определяется.
 Расписание и аналитика|calendar_statistics|r|since? until?|Статистика событий по категории, дню и длительности.
+Управление событиями|calendar_create|w|title day time? duration? cat? location? url? participants? text? allDay? zone? alarm?|Создать событие. Участники локально, без рассылки.
+Управление событиями|calendar_create_many|w|records|Создать события с полями calendar_create.
+Управление событиями|calendar_update|w|id title? day? time? duration? cat? location? url? participants? text? allDay? zone? alarm?|Изменить событие или всю серию.
+Управление событиями|calendar_update_many|w|ids title? day? time? duration? cat? location? url? participants? text? allDay? zone? alarm?|Изменить несколько событий.
+Управление событиями|calendar_copy|w|id day time?|Скопировать событие на дату.
+Управление событиями|calendar_move|w|id day time?|Перенести событие.
+Управление событиями|calendar_change_duration|w|id duration|Изменить продолжительность в минутах.
+Управление событиями|calendar_set_category|w|id cat|Изменить категорию.
+Управление событиями|calendar_set_participants|w|id participants?|Установить список участников без рассылки.
+Управление событиями|calendar_set_location|w|id location?|Указать место встречи.
+Управление событиями|calendar_set_meeting_link|w|id url?|Указать ссылку HTTPS.
+Управление событиями|calendar_cancel|w|id|Отменить событие со всеми повторами.
+Управление событиями|calendar_restore|w|id|Восстановить отменённое событие.
+Управление событиями|calendar_undo|w||Отменить последнюю правку ИИ в календаре.
