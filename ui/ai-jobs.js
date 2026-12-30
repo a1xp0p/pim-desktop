@@ -11,8 +11,20 @@ function mailJobs({state,save,readyToRun,modelOptions,runJob}){
  // В профиль пишем только определения и журнал. Активацию не импортируем с чужими данными.
  const enabled=new Map(),incoming=new Map(),queue=new Map();
  let host,running=false;
- const modes={daily:'Ежедневно',weekly:'Еженедельно',interval:'Через интервал',arrival:'При получении почты'};
- const fingerprint=(job,model)=>JSON.stringify([job.model,job.box,job.prompt,job.category,job.mode,job.minutes,job.time,job.weekday,model,state().allowed,state().rules]);
+ const snapshots=new Map();
+ // При включении запоминаем исходное состояние. Старые завершения повторно не обрабатываем.
+ function changes(j){
+  const before=snapshots.get(j.id),now=new Map(tasks.filter(t=>!t.trash).map(t=>[t.id,t.state]));
+  snapshots.set(j.id,now);
+  if(j.mode==='deadline')return tasks.filter(t=>!t.trash&&t.state<5&&t.due&&t.due<=date(1)).map(t=>t.id);
+  if(j.mode==='meeting')return [date(),date(1)].flatMap(day=>agenda.calendar.expand(day)).filter(e=>{
+   const delta=agenda.calendar.instant(e.source,e.allDay?'00:00':agenda.calendar.raw().find(x=>x.id===e.id).time,e.zone)-Date.now();
+   return !e.allDay&&delta>0&&delta<=j.minutes*60000
+  }).map(e=>e.id);
+  return before?[...now.keys()].filter(id=>j.mode==='created'?!before.has(id):before.has(id)&&before.get(id)!==5&&now.get(id)===5):[]
+ }
+ const modes={created:'При создании задачи',completed:'При завершении задачи',deadline:'Срок до завтра включительно',meeting:'Перед встречей',daily:'Ежедневно',weekly:'Еженедельно',interval:'Через интервал',arrival:'При получении почты'};
+ const fingerprint=(job,model)=>JSON.stringify([job.access,job.model,job.box,job.prompt,job.category,job.mode,job.minutes,job.time,job.weekday,model,state().allowed,state().rules]);
  function arrival(box,ids){
   for(const j of state()?.jobs||[])if(enabled.has(j.id)&&j.mode==='arrival'&&j.box===box)incoming.set(j.id,[...new Set([...(incoming.get(j.id)||[]),...ids])])
  }
@@ -30,18 +42,19 @@ function mailJobs({state,save,readyToRun,modelOptions,runJob}){
    else if(!model)return status('Выберите существующую модель',true);
    else if(d.now!=null)await execute(j,model,[]);
    else if(enabled.has(j.id)){enabled.delete(j.id);incoming.delete(j.id)}
-   else enabled.set(j.id,fingerprint(j,model));
+   else {changes(j);enabled.set(j.id,fingerprint(j,model))}
    paint()
   }
  }
  function mount(root){
   host=root;const db=state();
-  host.innerHTML=`<h2>Почтовые задания</h2><p>Запуск передаёт результаты разрешённых почтовых команд поставщику модели и может расходовать платные токены. Доступ к 1С и отправка отключены. Изменения ждут решения в диалогах ИИ.</p>
-   <small>${esc(db.allowed.filter(n=>n.startsWith('mail_')&&n!=='mail_schedule_send').join(', ')||'Разрешите почтовые команды в Инструментах ИИ')}</small>
+  host.innerHTML=`<h2>Задания ИИ</h2><p>Запуск передаёт результаты разрешённых команд выбранных разделов поставщику модели и может расходовать платные токены. Доступ к 1С и отправка отключены. Изменения ждут решения в диалогах ИИ.</p>
+   <small>${esc(db.allowed.filter(n=>/^(mail|task|calendar|planner|meeting|reminder|control|pim)_/.test(n)&&n!=='mail_schedule_send').join(', ')||'Разрешите почтовые команды в Инструментах ИИ')}</small>
    <div id="jobRows"></div>
    <form id="jobEdit"><h3>Новое задание</h3>
    <label>Название<input name="title" required maxlength="100"></label>
    <label>Модель<select name="model" required>${modelOptions(db.last)}</select></label>
+   <label>Источники<select name="access"><option value="mail">Почта</option><option value="work">Задачи и календарь</option><option value="both">Почта, задачи и календарь</option></select></label>
    <label>Ящик<select name="box" required>${agenda.mail.boxOptions()}</select></label>
    <label>Категория<select name="category" required>${catOptions()}</select></label>
    <label>Когда запускать<select name="mode">${Object.entries(modes).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')}</select></label>
@@ -52,15 +65,18 @@ function mailJobs({state,save,readyToRun,modelOptions,runJob}){
    <button class="primary">Сохранить задание</button></form>`;
   const f=host.querySelector('form'),fields=f.elements;
   fields.mode.onchange=()=>{
+   fields.box.disabled=fields.access.value==='work';fields.box.parentNode.hidden=fields.box.disabled;
+   for(const o of fields.mode.options)o.disabled=o.value==='arrival'?fields.box.disabled:['created','completed','deadline','meeting'].includes(o.value)&&fields.access.value==='mail';
+   if(fields.mode.selectedOptions[0].disabled)fields.mode.value='daily';
    fields.time.parentNode.hidden=!['daily','weekly'].includes(fields.mode.value);
-   fields.minutes.parentNode.hidden=fields.mode.value!=='interval';
+   fields.minutes.parentNode.hidden=!['interval','meeting'].includes(fields.mode.value);
    fields.weekday.parentNode.hidden=fields.mode.value!=='weekly'
   };
-  fields.mode.onchange();
+  fields.access.onchange=fields.mode.onchange;fields.mode.onchange();
   f.onsubmit=async e=>{
    e.preventDefault();const j=Object.fromEntries(new FormData(f));
    if(!j.title.trim()||!j.prompt.trim())return;
-   (db.jobs??=[]).push({...j,id:crypto.randomUUID(),email:fields.box.selectedOptions[0].textContent});
+   (db.jobs??=[]).push({...j,id:crypto.randomUUID(),email:fields.box.disabled?'Задачи и календарь':fields.box.selectedOptions[0].textContent});
    await save();f.reset();fields.mode.onchange();paint()
   };
   paint()
@@ -69,7 +85,7 @@ function mailJobs({state,save,readyToRun,modelOptions,runJob}){
   if(running)return;
   running=true;
   try{
-   if(!cats.some(c=>c.id===job.category)||!agenda.mail.accountExists(job.box,job.email))throw Error('Проверьте ящик и категорию');
+   if(!cats.some(c=>c.id===job.category)||job.access!=='work'&&!agenda.mail.accountExists(job.box,job.email))throw Error('Проверьте ящик и категорию');
    if(queue.size>=30)throw Error('Разберите предложения в чате');
    const result=await runJob(job,model,ids);
    if(result.proposal)queue.set(result.id,result.proposal);
@@ -85,6 +101,11 @@ function mailJobs({state,save,readyToRun,modelOptions,runJob}){
    if(!enabled.has(j.id))continue;
    const model=db.models.find(x=>x.id===j.model);
    if(!model||enabled.get(j.id)!==fingerprint(j,model)){enabled.delete(j.id);j.status='Настройки изменились. Включите задание заново.';paint();continue}
+   if(['created','completed','deadline','meeting'].includes(j.mode)){
+    const ids=changes(j),key=date()+'-'+ids.join(',');
+    if(!ids.length||(['deadline','meeting'].includes(j.mode)&&key===j.slot))continue;
+    j.slot=key;await execute(j,model,ids);break
+   }
    const arrivals=incoming.get(j.id)||[],slot=jobSlot(j,new Date(),arrivals);
    if(!slot||slot===j.slot)continue;
    j.slot=slot;incoming.set(j.id,arrivals.slice(100));

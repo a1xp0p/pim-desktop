@@ -27,11 +27,12 @@ function aiWorkspace(){
  const jobs=mailJobs({state:()=>db,save,modelOptions:id=>modelOptions(id),
   readyToRun:()=>ready&&!testingMode&&!busy&&!pending&&panel.hidden&&!profileBusy&&!desk.busy()&&!agenda.mail.busy()&&!agenda.mail.polling()&&!document.querySelector('dialog[open]'),
   async runJob(j,model,ids){
-   const allowed=db.allowed.filter(n=>n.startsWith('mail_')&&n!=='mail_schedule_send');
-   if(!allowed.length)throw Error('Разрешите почтовые команды');
-   const prompt=j.prompt+(ids.length?'\nНовые письма, используй только эти UUID: '+ids.join(', '):'');
-   const result=await invoke('ai_ask',{request:{background:true,model,mailbox:j.box,mail_session:uid(),history:[{role:'user',content:prompt}],scope:[],allowed,direct:false,category:j.category,rules:db.rules||'',day:date()}});
-   const c=blank(),source='mail:'+j.box+':pim';
+   const work_access=['work','both'].includes(j.access);
+   const allowed=db.allowed.filter(n=>j.access!=='work'&&n.startsWith('mail_')&&n!=='mail_schedule_send'||work_access&&/^(task|planner|meeting|reminder|control|calendar|pim)_/.test(n)&&n!=='calendar_read');
+   if(!allowed.length)throw Error('Разрешите команды для выбранного источника');
+   const prompt=j.prompt+(ids.length?'\nОбъекты запуска, используй эти UUID: '+ids.join(', '):'');
+   const result=await invoke('ai_ask',{request:{background:true,work_access,model,mailbox:j.box||null,mail_session:uid(),history:[{role:'user',content:prompt}],scope:[],allowed,direct:false,category:j.category,rules:db.rules||'',day:date()}});
+   const c=blank(),source=(work_access?'work:':'')+(j.box?'mail:'+j.box+':':'')+'pim';
    c.title='⏱ '+j.title;c.model=model.id;c.at=Math.floor(Date.now()/1000);
    c.messages=[{role:'user',content:prompt,source},{role:'assistant',content:result.text||'Подготовлено предложение',source,meter:result.usage.meter,outcome:result.proposal?'Предложение не подтверждено':undefined}];
    c.events=result.log.map(k=>({index:1,label:'Вызов · '+k}));

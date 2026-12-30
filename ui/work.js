@@ -676,6 +676,24 @@ const work=(()=>{
   }
   return {steps,warnings}
  }
+ function settings(body,save){
+  const p=config(),labels={start:'Начало работы',end:'Конец работы',lunch:'Начало обеда',resume:'Конец обеда',reserve:'Резерв, %',prep:'Подготовка, мин',buffer:'Перерыв, мин',minimum:'Минимальный блок, мин',limit:'Встреч в день',off:'Выходные даты',on:'Рабочие даты'};
+  body.innerHTML='<form><h2>Интеллектуальное планирование</h2><p>Местное время · '+esc(cal().zone)+'. Переносы требуют подтверждения.</p>'+
+   ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'].map((v,i)=>'<label class="personCheck"><input name="week" type="checkbox" value="'+i+'" '+(p.week.includes(i)?'checked':'')+'>'+v+'</label>').join('')+
+   Object.entries(labels).map(([k,label])=>'<label>'+label+'<input name="'+k+'" value="'+esc(p[k])+'" '+(Array.isArray(p[k])?'placeholder="ГГГГ-ММ-ДД через запятую"':typeof p[k]==='number'?'type="number" min="0" max="'+(k==='reserve'?100:1440)+'" required':'type="time" required')+'></label>').join('')+
+   '<label class="personCheck"><input name="morning" type="checkbox" '+(p.morning?'checked':'')+'>Оставлять утро для приоритетных задач</label><button class="primary">Сохранить</button></form>';
+  const form=body.querySelector('form');
+  form.onsubmit=async ev=>{
+   ev.preventDefault();
+   try{
+    const f=new FormData(form),next={week:f.getAll('week').map(Number),morning:f.has('morning')};
+    for(const k in labels)next[k]=Array.isArray(p[k])?f.get(k).split(/[,\s]+/).filter(Boolean):typeof p[k]==='number'?Number(f.get(k)):f.get(k);
+    check(next.week.length&&next.start<=next.lunch&&next.lunch<=next.resume&&next.resume<=next.end&&next.start<next.end&&next.minimum>0&&[...next.off,...next.on].every(validDay),'Проверьте даты, часы и рабочие дни');
+    const before=desk.prefs.planning;desk.prefs.planning=next;
+    try{await save()}catch(err){desk.prefs.planning=before;throw err}status('График сохранён')
+   }catch(err){status(String(err),true)}
+  }
+ }
  async function prepare(n,a,ctx){if(n==="pim_plan")return composite(a,ctx);if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
@@ -683,5 +701,5 @@ const work=(()=>{
   catch(e){result={error:String(e)}}
   await window.__TAURI__.core.invoke('ai_work_result',{id:p.id,result})
  });
- return {read,prepare,viewStep,execute,panel,preview}
+ return {read,prepare,viewStep,execute,panel,preview,settings}
 })();

@@ -901,13 +901,13 @@ async fn ask(
 ) -> Result<Value> {
     if req.background
         && (req.mcp.is_some()
-            || req.mailbox.is_none()
+            || (req.mailbox.is_none() && !req.work_access)
             || req
                 .allowed
                 .iter()
-                .any(|n| !n.starts_with("mail_") || n == "mail_schedule_send"))
+                .any(|n| !(req.work_access && work::spec(n).is_some() || req.mailbox.is_some() && n.starts_with("mail_") && n != "mail_schedule_send")))
     {
-        return Err("Для фонового задания доступна только почта без отправки".into());
+        return Err("Проверьте источники фонового задания. Отправка отключена".into());
     }
     let mut bridge = bridge;
     // Сценарии сверки ограничиваем чтением, даже если у подключения больше прав.
