@@ -683,27 +683,6 @@ fn open_web_link(address: String) -> Result<()> {
     }
     Err("Не удалось открыть браузер".into())
 }
-// Установщик задаёт только числовые параметры нового профиля. Права, пароли и адреса
-// не импортируем, существующий профиль при обновлении не меняем.
-fn initial_preferences(profile: &Path, file: &Path) -> Result<()> {
-    let dest = profile.join("preferences.json");
-    if dest.exists() || dest.with_extension("bak").exists() || !file.is_file() {
-        return Ok(());
-    }
-    let Ok(data) = fs::read(file) else {
-        return Ok(());
-    };
-    let Ok([first, last, period, poll]) = serde_json::from_slice::<[u32; 4]>(&data) else {
-        return Ok(());
-    };
-    if first < last && last <= 24 && period <= 1440 && (1..=3600).contains(&poll) {
-        save(
-            &dest,
-            &serde_json::json!({"first":first,"last":last,"period":period,"pollSeconds":poll}),
-        )?;
-    }
-    Ok(())
-}
 fn main() {
     #[cfg(all(windows, target_arch = "x86_64"))]
     if std::env::args_os()
@@ -737,26 +716,10 @@ fn main() {
             } else {
                 transfer::active(&base)
             };
-            let profile = path
-                .and_then(|path| {
-                    let fresh = !testing
-                        && !path.join("categories.json").exists()
-                        && path == base.join("profile");
-                    let p = Profile::open(path)?;
-                    if fresh {
-                        initial_preferences(
-                            &p.path,
-                            &std::env::current_exe()
-                                .map_err(io)?
-                                .with_file_name("pim-initial.json"),
-                        )?;
-                    }
-                    Ok(p)
-                })
-                .map(|mut p| {
-                    p.self_test = testing;
-                    p
-                });
+            let profile = path.and_then(Profile::open).map(|mut p| {
+                p.self_test = testing;
+                p
+            });
             // Скрытое окно не сможет показать ошибку открытия тестового профиля.
             if testing && profile.is_err() {
                 return Err("Не удалось открыть профиль самопроверки".into());

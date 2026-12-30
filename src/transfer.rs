@@ -413,11 +413,12 @@ mod tests {
             p.contact(None, "Дубль".into(), false, Some(routes.clone().into()))
                 .is_err()
         );
-        let initial = p.path.with_file_name("pim-initial.json");
-        fs::write(&initial, b"[9,20,10,17]").unwrap();
-        initial_preferences(&p.path, &initial).unwrap();
-        fs::write(&initial, b"[8,19,5,3]").unwrap();
-        initial_preferences(&p.path, &initial).unwrap();
+        // Настройки календаря, почты и сервера по-прежнему переносятся с профилем.
+        save(
+            &p.path.join("preferences.json"),
+            &json!({"first":9,"last":20,"period":10,"pollSeconds":17}),
+        )
+        .unwrap();
         let snapshot = export(&p, &base).unwrap();
         assert!(!snapshot.join(local_log.file_name().unwrap()).exists());
         assert!(!snapshot.join(local_mcp.file_name().unwrap()).exists());
