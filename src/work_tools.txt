@@ -52,3 +52,13 @@
 Контроль исполнения|control_prepare_report|r|assignee? offset?|Отчёт по поручениям, результатам и срокам.
 Контроль исполнения|control_get_rework|r|offset?|Задачи на доработке.
 Контроль исполнения|control_find_risks|r|days? offset?|Активные поручения с близким сроком, конфликтом или без обновлений.
+Связи и вложения|task_list_attachments|r|id|Имена, размеры и UUID вложений задачи.
+Связи и вложения|task_read_attachment|r|id part offset?|Извлечь текст документа или передать модели JPEG или PNG. part — UUID вложения.
+Связи и вложения|task_add_attachment|w|id fileId|Прикрепить выбранный файл из Данных.
+Связи и вложения|task_save_attachment|w|id part name?|Скопировать вложение в выбранную категорию Данных.
+Связи и вложения|task_link_mail|w|id target|Связать с письмом выбранного ящика по UUID.
+Связи и вложения|task_link_event|w|id target|Связать с событием по UUID.
+Связи и вложения|task_link_note|w|id target|Связать с выбранной заметкой.
+Связи и вложения|task_link_file|w|id target|Связать с выбранным файлом.
+Связи и вложения|task_link_task|w|id target|Связать две задачи.
+Связи и вложения|task_unlink|w|id target|Снять связь по UUID без удаления объекта.

@@ -1,8 +1,6 @@
 use super::*;
 #[path = "ai_cases.rs"]
 mod cases;
-#[path = "work.rs"]
-pub(crate) mod work;
 #[path = "ai_mail.rs"]
 mod mailbox;
 #[path = "ai_meter.rs"]
@@ -13,6 +11,8 @@ mod research;
 mod tables;
 #[path = "ai_window.rs"]
 mod window;
+#[path = "work.rs"]
+pub(crate) mod work;
 #[tauri::command]
 pub fn ai_cases() -> Vec<Value> {
     cases::cases()
@@ -1397,7 +1397,9 @@ async fn ask(
             match action {
                 Action::Data(mut data) => {
                     // Бинарное изображение передаём отдельной мультимодальной частью после ответов на все вызовы.
-                    if name == "mail_analyze_image" && data["image"].is_string() {
+                    if matches!(name, "mail_analyze_image" | "task_read_attachment")
+                        && data["image"].is_string()
+                    {
                         images.push(Upload {
                             name: "Вложение".into(),
                             kind: "image".into(),

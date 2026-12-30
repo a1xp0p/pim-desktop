@@ -137,6 +137,39 @@ pub(super) async fn call(
     args: Value,
 ) -> Result<Action> {
     let reading = validate(req, name, &args)?;
+    if name == "task_read_attachment" {
+        // Файлы задач и почты находятся в едином хранилище. Доступ даёт только связь с задачей.
+        return using(app.state(), |p| {
+            let task = p
+                .tasks
+                .iter()
+                .find(|t| !t.fields.trash && args["id"] == t.id.to_string())
+                .ok_or("Задача недоступна")?;
+            let part = task
+                .fields
+                .attachments
+                .iter()
+                .find(|f| args["part"] == f.id.to_string())
+                .ok_or("Вложение недоступно")?;
+            let image = matches!(
+                part.name.to_lowercase().rsplit('.').next(),
+                Some("jpg" | "jpeg" | "png")
+            );
+            let data = json!({"messages":[{"box":task.id,"id":task.id,"subject":task.fields.name,"parts":[part]}]});
+            mailbox::attachments::call(
+                &p.path,
+                &data,
+                task.id,
+                if image {
+                    "mail_analyze_image"
+                } else {
+                    "mail_read_attachment"
+                },
+                &args,
+            )
+            .map(Action::Data)
+        });
+    }
     let id = Uuid::new_v4();
     let (tx, rx) = oneshot::channel();
     *session.4.0.lock().map_err(|_| "Ошибка сессии")? = Some((id, tx));

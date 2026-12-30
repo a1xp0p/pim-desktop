@@ -21,6 +21,7 @@ const work=(()=>{
    (!a.since||t.due>=a.since)&&(!a.until||t.due&&t.due<=a.until)&&(!a.query||clean([t.number,t.name,t.description,t.result,t.wait,personName(t.assignee),personName(t.requester),catName(t.cat),...(t.work?.checklist||[]).map(x=>x.text),...t.attachments.map(x=>x.name)].join(' ')).includes(clean(a.query))))
  }
  function readTasks(n,a){
+  if(n==='task_list_attachments')return task(a.id).attachments;
   if(n==='task_read')return full(task(a.id));
   if(n==='task_read_many'){check(a.ids.length<=30);return a.ids.map(id=>full(task(id)))}
   if(n==='task_list_categories')return cats;
@@ -86,6 +87,20 @@ const work=(()=>{
  function taskStep(n,a,ctx){
   if(n==='task_undo'){const u=latestUndo();return {tool:n,a:{id:u.id},revision:u.revision,label:task(u.id,true).name+' · '+u.op}}
   const t=a.id&&!a.id.startsWith('$')?task(a.id,n==='task_restore'):null;
+  if(n==='task_add_attachment'||n.startsWith('task_link_')||n==='task_unlink'){
+   const id=a.target||a.fileId,obj=objects.catalog().find(x=>x.id===id);
+   if(!id.startsWith('$')){
+    check(obj&&id!==a.id,'Объект не найден');
+    if(n==='task_unlink')check(objects.related(a.id).has(id),'Связь не найдена');
+    else{
+     check(obj.kind===(n==='task_add_attachment'?'file':n.slice(10)),'Неверный вид объекта');
+     if(['file','note'].includes(obj.kind))check(ctx.scope.includes(id),'Добавьте объект в материалы');
+     if(obj.kind==='mail')check(agenda.mail.entries().some(m=>m.id===id&&m.box===ctx.box),'Выберите ящик письма')
+    }
+    a={...a,objectTitle:obj.title}
+   }
+  }
+  if(n==='task_save_attachment'){const part=t.attachments.find(f=>f.id===a.part);check(part,'Нет вложения');a={...a,name:a.name||part.name}}
   if(n==='control_prepare_reminder'){
    const to=people.find(p=>p.id===t.assignee)?.routes?.email;
    check(ctx.box&&to,'Выберите ящик и укажите email исполнителя');a={...a,to,box:ctx.box}
@@ -108,6 +123,23 @@ const work=(()=>{
   let t=a.id?task(a.id,n==='task_restore'):null;
   if(n==='control_prepare_reminder')return agenda.mail.workDraft(a.box,a.to,'Напоминание · '+t.name,a.text);
   let x=t?copy(t):{...newFields(''),cat:category};
+  if(n.startsWith('task_link_')||n==='task_unlink'){
+   check(objects.catalog().some(o=>o.id===a.target)&&a.target!==t.id,'Объект недоступен');
+   await objects.change(t.id,a.target,n==='task_unlink');return
+  }
+  if(n==='task_add_attachment'){
+   x.attachments.push(await invoke('file_to_mail',{id:a.fileId}));return write(t,x,n)
+  }
+  if(n==='task_save_attachment'){
+   check(t.attachments.some(f=>f.id===a.part),'Вложение больше не доступно');
+   const bytes=new Uint8Array(await invoke('get_part',{id:a.part}));
+   const token=await invoke('begin_upload',{cat:category,name:a.name,size:bytes.length});
+   try{
+    for(let i=0;i<bytes.length;i+=2097152)await invoke('append_chunk',bytes.subarray(i,i+2097152),{headers:{'x-upload':token}});
+    await invoke('finish_upload',{token});await notes.refresh()
+   }catch(e){await invoke('abort_upload',{token}).catch(()=>{});throw e}
+   return
+  }
   if(n in stages){
    review(x,n,a);if(n==='task_return')x.work.lastComment=a.comment;
    return write(t,x,n)
