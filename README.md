@@ -1,6 +1,6 @@
 <h1 align="center">PIM Desktop</h1>
 
-**PIM Desktop 0.8.26 · Windows x64**. Установщик предлагает выбрать папку, ярлык и автозапуск. Рабочие часы календаря, проверку почты и опрос PIM Server можно настроить в самом PIM.
+**PIM Desktop 0.8.27 · Windows x64**. Установщик предлагает выбрать папку, ярлык и автозапуск. Рабочие часы календаря, проверку почты и опрос PIM Server можно настроить в самом PIM.
 
 **Опубликованная версия 0.8.18 для Windows x64** · [Установщик EXE](https://github.com/a1xp0p/pim-desktop/releases/download/v0.8.18/pim-0.8.18-windows-x64-setup.exe) · [Переносной ZIP](https://github.com/a1xp0p/pim-desktop/releases/download/v0.8.18/pim-0.8.18-windows-x64.zip)
 

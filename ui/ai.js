@@ -295,7 +295,12 @@ function aiWorkspace(){
   pending=p;
   let title='Проверить предложение',body='',button='Подтвердить',canSend=false;
   // Карточку строим из проверенной команды. Текст ответа модели не создаёт кнопок записи.
-  if(p.tool.startsWith('mail_')){
+  const describe=item=>'<b>'+esc(toolName(item.tool))+'</b><div class="aiPlain">'+esc(JSON.stringify(item.args,(k,v)=>['box','ids','destination'].includes(k)?undefined:v,2))+'</div>';
+  if(p.tool==='mail_plan'){
+   title='План действий · '+p.args.actions.length;button='Подтвердить выбранное';
+   body=p.args.actions.map((item,i)=>'<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"> '+(i+1)+'. '+esc(toolName(item.tool))+'</label><details><summary>Параметры</summary>'+describe(item)+'</details></div>').join('')
+  }else if(p.args?.targets){body=describe(p)}
+  else if(p.tool.startsWith('mail_')){
    const a=p.args,letter=['mail_compose','mail_reply'].includes(p.tool);
    const fields={'Ящик':a.account,'Письмо':a.original?.subject,'Автор':a.original?.from,'Из папки':a.original?.folder,
     'Кому':a.to,'Тема':letter?a.subject:null,'Отправитель содержит':a.from,'Тема содержит':letter?null:a.subject,
@@ -333,6 +338,10 @@ function aiWorkspace(){
     if(details.open&&!details.querySelector('li'))details.querySelector('ol').innerHTML=p.args.batch.map(m=>'<li>'+esc(m.subject||'Без темы')+' · '+esc(m.from||'')+' · '+esc(m.folder)+'</li>').join('')
    }
   }
+  if(p.tool==='mail_plan'){
+   const all=document.createElement('button');all.type='button';all.textContent='Подтвердить всё';
+   all.onclick=run(()=>decide(true,false,true));card.querySelector('.aiButtons').append(all)
+  }
   lockDecision(true);
   $('aiConversation').append(card);
   $('aiConversation').scrollTop=$('aiConversation').scrollHeight;
@@ -348,8 +357,10 @@ function aiWorkspace(){
  function record(label,item){
   chat.events.push({label,index:chat.messages.length-1,kind:item?.kind,id:item?.item.id});
  }
- async function decide(approve,send=false){
+ async function decide(approve,send=false,all=false){
   if(!pending)return;
+  const selected=new Set([...$('aiDecision').querySelectorAll('input:checked')].map(x=>Number(x.value)));
+  if(approve&&pending.tool==='mail_plan'&&!all&&!selected.size)return info('Выберите действия.',true);
   const p=pending;pending=null;busy=true;$('aiDecision').inert=true;
   // Передаём итог только в следующем сообщении той же истории, без скрытого обращения к модели.
   const answer=chat.messages.at(-1);
@@ -357,7 +368,17 @@ function aiWorkspace(){
   try{
    let result=await invoke('ai_decide',{token:p.token,approve});
    if(result?.kind==='mail_action'){
-    result=await agenda.mail.approvedMail(result,send);
+    if(result.tool==='mail_plan'){
+     const report=[];
+     // Используем только проверенные сервером элементы. При ошибке не повторяем уже сделанное.
+     for(const [i,item] of result.args.actions.entries()){
+      if(!all&&!selected.has(i)){report.push((i+1)+' · пропущено');continue}
+      try{await agenda.mail.approvedMail(item,false);report.push((i+1)+' · '+item.tool+' · выполнено')}
+      catch(e){report.push((i+1)+' · '+item.tool+' · '+String(e))}
+     }
+     result={summary:report.join('\n')};list()
+    }else result=await agenda.mail.approvedMail(result,send);
+    if(result?.summary){collect();if(agenda.mailActive())agenda.mail.render();answer.outcome=result.summary;record(result.summary);info('Обработка завершена');return}
     collect();if(agenda.mailActive())agenda.mail.render();
     if(result?.count){
      const label=(p.tool==='mail_move_found'?'Перемещено в «'+p.args.folder+'»':'Помечено прочитанными')+' · '+result.count;

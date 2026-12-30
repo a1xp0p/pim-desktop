@@ -434,7 +434,7 @@ function mailWorkspace(ui){
   }
   body.innerHTML=`<div class="listTitle"><h2>${q?'Поиск по ящикам':esc(folders[folder]||custom().find(f=>f.id===folder)?.name||'')}</h2><span>${rows.length}</span>${folder==='trash'&&!q?'<button data-act="clear">Очистить</button>':''}</div>`+
    (rows.map(m=>`<button draggable="${!['outbox','draft','trash'].includes(m.folder)}" class="mailRow ${picked.has(m.id)?'picked':m.id===selectedId?'active':''} ${m.read?'':'unread'}" data-msg="${m.id}">
-   <div>${desk.prefs.lines===2?'':`<time>${stamp(m.at)}</time>`}${esc(peer(m))}</div><b>${m.parts.length?'📎 ':''}${esc(subject(m))}</b>${desk.prefs.lines===2?'':`<small>${esc(m.body.slice(0,180))}</small>`}</button>`).join('')||
+   <div>${desk.prefs.lines===2?'':`<time>${stamp(m.at)}</time>`}${esc(peer(m))}</div><b>${m.flag?'🚩 ':''}${m.category&&cats.some(c=>c.id===m.category)?'['+esc(catName(m.category))+'] ':''}${m.parts.length?'📎 ':''}${esc(subject(m))}</b>${desk.prefs.lines===2?'':`<small>${esc(m.body.slice(0,180))}</small>`}</button>`).join('')||
    `<div class="vacant"><h3>${q?'Совпадений нет':'Здесь пока нет писем'}</h3>${!q&&folder==='inbox'?'<button data-act="receive" class="outline">Получить с сервера</button>':''}</div>`)
  }
  function render(id){
@@ -540,6 +540,56 @@ function mailWorkspace(ui){
    }
   });
  }
+ // Обратимые изменения держим в памяти. Сверяем изменённые поля перед отменой.
+ const undoMail=new Map();
+ function keepUndo(a,items,keys){
+  const values=()=>items.map(x=>keys.map(k=>x[k]));
+  const before=values();
+  return ()=>{
+   const after=JSON.stringify(values());
+   undoMail.set(a.box,()=>{
+    if(items.some(x=>!data.messages.includes(x))||JSON.stringify(values())!==after)throw Error('Письмо изменилось после операции');
+    items.forEach((x,i)=>keys.forEach((k,j)=>{x[k]=before[i][j]}))
+   })
+  }
+ }
+ async function extraMail(tool,a,category,stale){
+  const index=new Map(data.messages.map(x=>[x.id,x]));
+  const items=a.targets.map(row=>{
+   const x=index.get(row.id);
+   if(!x||x.box!==a.box||x.from!==row.from||x.subject!==row.subject||x.folder!==row.folder)stale();
+   return x
+  });
+  const own=data.folders.filter(f=>f.box===a.box);
+  if(tool==='mail_undo'){
+   const undo=undoMail.get(a.box);if(!undo)throw Error('Нет обратимых операций в этом ящике');
+   undo();undoMail.delete(a.box)
+  }else if(['mail_create_folder','mail_rename_folder'].includes(tool)){
+   const name=a.name.trim(),folder=own.find(x=>x.name===a.folder);
+   if([...Object.values(folders),...own.map(x=>x.name)].some(x=>x.toLowerCase()===name.toLowerCase()))throw Error('Название папки уже используется');
+   if(tool==='mail_create_folder'){
+    const f={id:uuid(),box:a.box,name};data.folders.push(f);
+    undoMail.set(a.box,()=>{if(!data.folders.includes(f)||f.name!==name||data.messages.some(x=>x.folder===f.id)||data.rules.some(x=>x.destination===f.id))stale();data.folders=data.folders.filter(x=>x!==f)})
+   }else{
+    if(!folder)stale();folder.name=name;undoMail.set(a.box,()=>{if(!data.folders.includes(folder)||folder.name!==name)stale();folder.name=a.folder})
+   }
+  }else{
+   const cat=cats.find(c=>c.name===a.category);
+   if(tool==='mail_set_category'&&a.category&&!cat)throw Error('Категория не найдена');
+   const keys={mail_mark_unread:['read'],mail_set_flag:['flag'],mail_set_category:['category'],mail_trash:['folder','previous'],mail_restore:['folder','previous']}[tool];
+   if(!keys)throw Error('Команда недоступна');
+   const done=keepUndo(a,items,keys);
+   for(const x of items){
+    if(tool==='mail_mark_unread')x.read=false;
+    if(tool==='mail_set_flag')x.flag=a.flag;
+    if(tool==='mail_set_category')x.category=cat?.id||'';
+    if(tool==='mail_trash'){x.previous=x.folder;x.folder='trash'}
+    if(tool==='mail_restore'){x.folder=folders[x.previous]||own.some(f=>f.id===x.previous)?x.previous:'inbox';delete x.previous}
+   }
+   done()
+  }
+  selectedId='';clearSelection();await commit();return {summary:'Выполнено · '+tool+(items.length?' · '+items.length:'')}
+ }
  // Применяем только одноразовое решение Rust. Работаем с живыми объектами,
  // чтобы не затереть письма, полученные во время ответа модели.
  async function approvedMail({tool,args:a,category},send=false){
@@ -553,6 +603,7 @@ function mailWorkspace(ui){
   if((a.task||tool==='mail_task')&&!cats.some(c=>c.id===category))stale();
   busy=true;
   try{
+   if(a.targets)return await extraMail(tool,a,category,stale);
    if(tool==='mail_move_found'||tool==='mail_mark_found_read'){
     // Сначала проверяем всю группу. При расхождении ни одно письмо не меняем.
     const byId=new Map(data.messages.map(x=>[x.id,x]));
@@ -563,6 +614,7 @@ function mailWorkspace(ui){
      return x
     });
     if(!group.length||new Set(group).size!==group.length)stale();
+    const done=keepUndo(a,group,tool==='mail_move_found'?['folder','origin']:['read']);
     for(const x of group){
      if(tool==='mail_mark_found_read')x.read=true;
      else{
@@ -570,7 +622,7 @@ function mailWorkspace(ui){
       x.folder=a.destination;if(selectedId===x.id)selectedId=''
      }
     }
-    clearSelection();await commit();return {count:group.length}
+    done();clearSelection();await commit();return {count:group.length}
    }
    if(tool==='mail_task'){
     if(m.task)stale();
@@ -587,12 +639,13 @@ function mailWorkspace(ui){
     if(send)await transmit(draft);
     return {kind:'mail',item:draft}
    }
+   const done=keepUndo(a,[m],tool==='mail_move'?['folder','origin']:['read']);
    if(tool==='mail_mark_read')m.read=true;
    else if(tool==='mail_move'){
     if(a.destination!=='archive'&&folders[m.folder])m.origin=m.folder;
     m.folder=a.destination;if(selectedId===m.id)selectedId='';clearSelection()
    }else throw Error('Неизвестная команда почты');
-   await commit();return {kind:'mail',item:m}
+   done();await commit();return {kind:'mail',item:m}
   }finally{busy=false}
  }
  // Адаптер переписки работает с единым почтовым хранилищем без второй копии сообщения.

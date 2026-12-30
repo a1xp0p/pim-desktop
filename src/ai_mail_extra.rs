@@ -28,6 +28,62 @@ fn spec(name: &str, description: &str, section: &str, read: bool, fields: &str) 
 pub(super) fn tools() -> Vec<Value> {
     let read = |n, d, p| spec(n, d, "Поиск и анализ", true, p);
     vec![
+        spec(
+            "mail_create_folder",
+            "Создать папку с названием name.",
+            "Организация",
+            false,
+            "name",
+        ),
+        spec(
+            "mail_rename_folder",
+            "Переименовать свою папку folder в name.",
+            "Организация",
+            false,
+            "folder name",
+        ),
+        spec(
+            "mail_mark_unread",
+            "Отметить письма непрочитанными.",
+            "Организация",
+            false,
+            "ids",
+        ),
+        spec(
+            "mail_set_flag",
+            "Установить или убрать флаг важности.",
+            "Организация",
+            false,
+            "ids flag",
+        ),
+        spec(
+            "mail_set_category",
+            "Задать цветовую метку по названию категории PIM. Пустое значение снимает метку.",
+            "Организация",
+            false,
+            "ids category?",
+        ),
+        spec(
+            "mail_trash",
+            "Переместить письма в Удалённые без физического удаления.",
+            "Организация",
+            false,
+            "ids",
+        ),
+        spec(
+            "mail_restore",
+            "Восстановить письма из Удалённых по известным UUID.",
+            "Организация",
+            false,
+            "ids",
+        ),
+        spec(
+            "mail_undo",
+            "Отменить последнее изменение статуса, метки, папки или переноса ИИ в текущем сеансе.",
+            "Организация",
+            false,
+            "",
+        ),
         read(
             "mail_list_accounts",
             "Показать доступный для текущего диалога ящик. Другие подключаются пользователем.",

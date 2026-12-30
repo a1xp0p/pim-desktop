@@ -200,6 +200,39 @@ pub(super) fn run(
             json!({"total":total,"items":items,"next":next,"folders":folders.iter().map(|p|p.0).collect::<Vec<_>>()}),
         ));
     }
+    // Для дополнительных операций фиксируем доступные цели и состояние до подтверждения.
+    if extra::tools()
+        .iter()
+        .any(|s| s["name"] == tool && s["reading"] == false)
+    {
+        let mut targets = Vec::new();
+        for id in rows(&a, "ids") {
+            let m = rows(mail, "messages")
+                .iter()
+                .find(|m| {
+                    m["id"] == *id
+                        && m["box"] == key
+                        && if tool == "mail_restore" {
+                            m["folder"] == "trash"
+                        } else {
+                            folders.iter().any(|(_, f)| m["folder"] == *f)
+                        }
+                })
+                .ok_or("Письмо недоступно для операции")?;
+            targets.push(json!({"id":id,"subject":m["subject"],"from":m["from"],"folder":m["folder"],"read":m["read"]}));
+        }
+        a["targets"] = json!(targets);
+        a["box"] = key;
+        a["account"] = acc["email"].clone();
+        return Ok(Action::Write(Proposal {
+            onec: None,
+            source: None,
+            token: Uuid::new_v4(),
+            category,
+            tool: tool.into(),
+            args: a,
+        }));
+    }
     if !group(tool) && !matches!(tool, "mail_compose" | "mail_rule") {
         let m = messages
             .clone()
