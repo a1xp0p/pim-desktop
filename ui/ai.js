@@ -71,6 +71,7 @@ function aiWorkspace(){
    <label>Сервер<select id="aiPreset"><option value="">Свой адрес</option>${Object.keys(presets).map(n=>`<option ${presets[n]===(m?.url||presets.OpenAI)?'selected':''}>${n}</option>`).join('')}</select></label>
    <label>Полный адрес API<input required type="url" name="url" value="${esc(m?.url||presets.OpenAI)}"></label>
    <label>Идентификатор модели<input required name="model" placeholder="Имя модели у провайдера" value="${esc(m?.model||suggested.OpenAI)}"></label>
+   ${aiEconomyForm(m?.economy)}
    <label>Шагов с инструментами<select name="steps">${[8,16,32,64].map(n=>`<option value="${n}" ${n===(m?.steps??32)?'selected':''}>${n}</option>`).join('')}</select></label>
    <small>Плюс один итоговый запрос. При длинных цепочках растут время и стоимость.</small>
    <label>Контекст модели, токенов<input type="number" required name="contextSize" min="4096" max="2000000" value="${m?.context??32768}"></label>
@@ -80,7 +81,7 @@ function aiWorkspace(){
    ${m?'<button type="button" class="outline" id="aiTest">Проверить сохранённое подключение</button><small>Проверка отправит только тестовую фразу без материалов PIM.</small><button id="aiForget" type="button">Забыть ключ</button><button type="button" id="aiRemoveProfile">Удалить профиль</button>':''}`,
    async form=>{
     const f=form.elements;
-    const profile={id:m?.id||uid(),name:f.label.value.trim(),url:f.url.value.trim(),model:f.model.value.trim(),steps:+f.steps.value,context:+f.contextSize.value};
+    const profile={id:m?.id||uid(),name:f.label.value.trim(),url:f.url.value.trim(),model:f.model.value.trim(),economy:aiEconomyRead(f),steps:+f.steps.value,context:+f.contextSize.value};
     if(!profile.name)throw Error('Введите название');
     if(m&&db.chats.some(c=>c.model===id)&&(profile.url!==m.url||profile.model!==m.model))throw Error('Для другой модели или сервера создайте новый профиль. История привязана к прежнему подключению.');
     profile.hasKey=await invoke('ai_profile',{model:profile,key:f.secret.value});
@@ -92,6 +93,7 @@ function aiWorkspace(){
     if(!chat.messages.length)chat.model=profile.id;
     await save();render();info('Профиль сохранён');
    });
+  form.elements.economy.onchange=()=>{form.elements.steps.value=({classic:32,eco:16,balanced:32,deep:64})[form.elements.economy.value]};
   $('aiChoose').onchange=e=>settings(e.target.value);
   $('aiPreset').onchange=e=>{
    const name=e.target.value;if(!name)return;
@@ -319,7 +321,7 @@ function aiWorkspace(){
    chat.stats={...result.usage,model:req.model.model,ms:performance.now()-start,calls:result.log.filter(k=>!k.startsWith('skill/')).length,items:scope.length,files:req.files.length};
    if(!chat.messages.length)chat.title=Array.from(content).slice(0,55).join('');
    const source=req.source,skills=result.log.filter(k=>k.startsWith('skill/')).map(k=>k.slice(6));
-   chat.messages.push({role:'user',content,source},{role:'assistant',source,skills,content:result.text||'Подготовлено предложение для проверки.',outcome:result.proposal?'Предложение не подтверждено · '+result.proposal.tool:undefined});
+   chat.messages.push({role:'user',content,source},{role:'assistant',source,skills,meter:result.usage.meter,content:result.text||'Подготовлено предложение для проверки.',outcome:result.proposal?'Предложение не подтверждено · '+result.proposal.tool:undefined});
    if(result.usage.stop)record('Завершение · '+result.usage.stop);
    for(const id of scope)record(labels[entry(id).kind]+' · '+entry(id).title,{kind:entry(id).kind,item:entry(id)});
    for(const name of extras.names())record('Вложение · '+name);
@@ -352,13 +354,15 @@ function aiWorkspace(){
  $('aiKind').onchange=materialList;$('aiSearch').oninput=materialList;
  $('aiDirect').onchange=context;
  $('aiSelected').onclick=async e=>{const id=e.target.closest('button')?.dataset.goto;if(id){await close();if(panel.hidden)await objects.jump(id);return}scope=scope.filter(id=>id!==e.target.closest('button')?.dataset.drop);context()};
+ $('aiCosts').onclick=()=>popup('Расход диалога',aiReport(chat));
+ $('aiCompare').onclick=run(()=>aiCompare(active(),popup));
  $('aiPreview').onclick=run(async()=>{
   const r=await request();
   if(!r.model)throw Error('Выберите профиль модели');
   const template=extras.selected(db.templates||[]);
   const prompt=aiQuery($('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':r.files.length?'Проанализируй вложения':''),r.scope,r.mcp);
   const plan=await invoke('ai_preview',{request:{...r,history:[...r.history,{role:'user',content:prompt}]}});
-  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent+' · '+$('aiMcpInfo').title+($('aiSkillBox').hidden?'':' · '+$('aiSkill').selectedOptions[0].textContent))+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
+  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent+' · '+$('aiMcpInfo').title+($('aiSkillBox').hidden?'':' · '+$('aiSkill').selectedOptions[0].textContent))+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
    <div class="aiPlain">${esc([r.rules,...r.history.slice(plan.removed*2).map(t=>t.content),prompt].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${r.direct?esc(d.text):'Только карточка. Текст доступен через разрешённые команды.'}</div>`).join('')}`);
@@ -415,7 +419,7 @@ function aiWorkspace(){
  $('aiClose').onclick=run(close);
  // Индикатор не содержит параметры вызовов или данные базы.
  window.__TAURI__.event.listen('ai-progress',({payload:p})=>{
-  if(busy)info((p.finish?'Итоговый ответ':'Шаг '+p.step+' из '+p.limit)+' · вызовов '+p.calls+' · вход ≈ '+p.estimate+' токенов');
+  if(busy)info((p.finish?'Итоговый ответ':'Шаг '+p.step+' из '+p.limit)+' · вызовов '+p.calls+' · вход ≈ '+p.estimate+' токенов'+(p.warning?' · близко к бюджету':''));
  }).catch(()=>{});
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));
  return {
@@ -452,8 +456,20 @@ function aiWorkspace(){
   const req=await request();if(req.scope.length!==1||req.scope[0].id!==first.id)throw Error('ai scope');
   const files=new DataTransfer();files.items.add(new File(['fixture'],'sample.txt'));$('aiPickFiles').files=files.files;$('aiPickFiles').onchange();
   if((await request()).files[0].data!=='fixture')throw Error('AI file');extras.clear();
+  let compared=0;
+  await aiCompare({name:'Демо',steps:32},popup,async q=>{
+   if(q.mcp||q.files.length||q.allowed.join()!=='read'||q.history.length!==1||q.rules||q.model.economy.mode!==['classic','balanced'][compared++])throw Error('AI mixed data');
+   return {usage:{meter:{tokens:100,spend:0,steps:[]}},text:'{"sum":14520,"count":120}',log:['read']};
+  });
+  await $('aiRunCases').onclick();
+  if(compared!==2||!$('aiCaseStatus').textContent.includes('2/2 → 2/2'))throw Error('AI control run '+$('aiCaseStatus').textContent);
+  modal.close();
+  await aiCompare(null,popup);
+  if(modal.querySelectorAll('[name=control]').length!==7||!$('aiRunCases').disabled||aiScore('{"key":1}',{key:1,x:null})!==1)throw Error('AI control cases');
+  modal.close();
   settings();if(!$('aiPreset'))throw Error('ai setup');
   const f=modal.firstChild;
+  if(aiEconomyRead(f.elements).mode!=='balanced'||!aiReport({messages:[{meter:{steps:[],tokens:5,estimated:0,priced:false}}]}).includes('Вопросов с замерами'))throw Error('AI costs');
   if(f.elements.steps.value!=='32'||f.elements.contextSize.value!=='32768')throw Error('AI limits');
   const plan=await invoke('ai_preview',{request:{...req,model:{id:uid(),model:'test',url:presets.OpenAI},history:[{role:'user',content:'Пример'}]}});
   if(plan.steps!==32||!plan.estimate)throw Error('AI preview');

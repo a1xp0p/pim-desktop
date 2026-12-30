@@ -63,6 +63,8 @@ function aiExtras(){
    'Запросов '+stats.requests+' · Вызовов инструментов '+stats.calls,
    stats.peak?'Пик входа ≈ '+stats.peak+' токенов · исключено пар '+stats.removed+' · раундов '+stats.dropped:'',
    stats.corrections?'Ошибок для исправления · '+stats.corrections:'',
+   stats.meter?'За вопрос · '+aiMoney(stats.meter)+' · снимков '+stats.meter.snapshots+' · из памяти '+stats.meter.hits:'',
+   stats.meter?.warning?'Достигнуто 80% бюджета':'',
    stats.stop,
    'Материалов '+stats.items+' · Файлов '+stats.files
   ].filter(Boolean).join('\n'):'';

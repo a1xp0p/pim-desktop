@@ -1,6 +1,6 @@
 [package]
 name = "pim"
-version = "0.8.16"
+version = "0.8.17"
 edition = "2024"
 publish = false
 
@@ -9,6 +9,7 @@ time = "0.3"
 tauri-build = "2"
 
 [dependencies]
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["process","io-util","time","sync"] }
 flate2 = "1"
 pim-speech-model = { path = "speech-model" }

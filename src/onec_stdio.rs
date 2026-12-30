@@ -162,10 +162,29 @@ impl Client {
         if r["isError"] == true {
             return Err(text.chars().take(500).collect());
         }
-        if text.len() > 64000 {
+        // Для оптимизированного диалога локальный снимок может быть больше порции для модели.
+        if text.len() > 64000 && mcp_1c_rust::is_mutation(name) {
             return Err("Ответ 1С больше 64 КБ. Уточните отбор или уменьшите страницу".into());
         }
         serde_json::from_str(text).map_err(|_| "Неверный JSON от MCP".into())
+    }
+    // Справочник приходит только от проверенного исполняемого файла.
+    pub async fn skill_text(&self, name: &str) -> Result<String> {
+        let skill = self
+            .skills
+            .iter()
+            .find(|r| r["name"] == name)
+            .ok_or("Неизвестный навык MCP")?;
+        let v = self
+            .process
+            .lock()
+            .await
+            .rpc("resources/read", json!({"uri":skill["uri"]}))
+            .await?;
+        Ok(v["contents"][0]["text"]
+            .as_str()
+            .ok_or("Нет текста навыка")?
+            .to_owned())
     }
     // Навыки выбираются только из проверенного по контрольной сумме комплекта. Данные 1С сюда не попадают.
     pub async fn instructions(
@@ -236,23 +255,8 @@ impl Client {
         }
         let mut text = String::new();
         for name in &names {
-            let skill = self
-                .skills
-                .iter()
-                .find(|r| r["name"] == *name)
-                .ok_or("Неизвестный навык MCP")?;
-            let v = self
-                .process
-                .lock()
-                .await
-                .rpc("resources/read", json!({"uri":skill["uri"]}))
-                .await?;
-            text.push_str("\n");
-            text.push_str(
-                v["contents"][0]["text"]
-                    .as_str()
-                    .ok_or("Нет текста навыка")?,
-            );
+            text.push('\n');
+            text.push_str(&self.skill_text(name).await?);
         }
         Ok((text, names))
     }

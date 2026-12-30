@@ -604,9 +604,25 @@ impl Bridge {
         }
         self.execute(name, args).await
     }
-    async fn execute(&self, name: &str, args: Value) -> Result<Value> {
+    // Большее окно доступно только для локального анализа чтения. Запись проходит через approved.
+    pub async fn snapshot(&self, name: &str, args: Value) -> Result<Value> {
+        if !self.allowed.iter().any(|k| k == name) || mcp_1c_rust::is_mutation(name) {
+            return Err("Команда запрещена для снимка".into());
+        }
         if let Some(client) = &self.external {
             return client.call(name, args).await;
+        }
+        self.server
+            .call_limited(name, args, Some(3 * 1024 * 1024))
+            .await
+    }
+    async fn execute(&self, name: &str, args: Value) -> Result<Value> {
+        if let Some(client) = &self.external {
+            let data = client.call(name, args).await?;
+            if data.to_string().len() > 64000 {
+                return Err("Ответ 1С больше 64 КБ. Уточните отбор или уменьшите страницу".into());
+            }
+            return Ok(data);
         }
         self.server.call_limited(name, args, Some(64000)).await
     }
@@ -779,4 +795,24 @@ pub(crate) fn test_client() -> stdio::Client {
         String::new(),
     ))
     .unwrap()
+}
+// Контрольная серия работает только со встроенным в отдельный процесс справочником.
+// Адрес, выгрузка и пароль пользовательской базы здесь никогда не используются.
+pub(super) async fn control_reference() -> Result<Bridge> {
+    let external = stdio::Client::start(
+        &Settings {
+            reference: true,
+            ..Default::default()
+        },
+        String::new(),
+    )
+    .await?;
+    Ok(Bridge {
+        external: Some(external),
+        server: Server {
+            label: "Учебная справка".into(),
+            ..Default::default()
+        },
+        allowed: vec!["bsl_syntax_help".into()],
+    })
 }

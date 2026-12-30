@@ -390,7 +390,7 @@ mod tests {
         save(&p.path.join("links.json"), &json!([{"a":task.id,"b":file}])).unwrap();
         save(
             &p.path.join("ai.json"),
-            &json!({"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[{"messages":[{"role":"user","content":"Старый вопрос"},{"role":"assistant","content":"Ответ"},{"role":"user","content":"Изменить","source":"demo"},{"role":"assistant","content":"Проверить","source":"demo","skills":["mcp-1c-data"],"outcome":"Отклонено"}]}],"models":[{"steps":64,"context":32768}]}),
+            &json!({"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[{"messages":[{"role":"user","content":"Старый вопрос"},{"role":"assistant","content":"Ответ"},{"role":"user","content":"Изменить","source":"demo"},{"role":"assistant","content":"Проверить","source":"demo","skills":["mcp-1c-data"],"outcome":"Отклонено","meter":{"spend":0.012,"steps":[{"input":120,"output":35,"parts":{"history":10}}]}}]}],"models":[{"steps":64,"context":32768,"economy":{"mode":"deep","tokens":50000,"input":1.5,"cached":0.2,"output":4,"money":0.5}}]}),
         )
         .unwrap();
         // Настройки MCP лежат рядом с профилем. Импорт не должен выдавать доступ к этим базам.
