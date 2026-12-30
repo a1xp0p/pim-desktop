@@ -12,3 +12,20 @@
 Поиск и аналитика|task_find_without_deadline|r|offset?|Открытые задачи без срока.
 Поиск и аналитика|task_find_without_result|r|offset?|Завершённые без результата.
 Поиск и аналитика|task_statistics|r|since? until? assignee? cat?|Статистика по срокам, статусам, исполнителям и категориям.
+Создание и изменение|task_create|w|name description? due? priority? state? cat? assignee? requester? result? wait? star? notify? methods?|Создать задачу. Участники и категория по имени или UUID.
+Создание и изменение|task_create_many|w|records|Создать задачи по массиву объектов с полями task_create.
+Создание и изменение|task_update|w|id name? description? due? priority? state? cat? assignee? requester? result? wait? star? notify? methods?|Изменить указанные реквизиты. Замена описания снимает форматирование.
+Создание и изменение|task_update_many|w|ids name? description? due? priority? state? cat? assignee? requester? result? wait? star?|Изменить одни и те же поля у выбранных задач.
+Создание и изменение|task_copy|w|id name? due?|Сделать локальную копию с вложениями.
+Создание и изменение|task_split|w|id names|Разделить задачу на самостоятельные задачи по названиям. Исходная остаётся.
+Создание и изменение|task_merge|w|ids name|Объединить задачи в новую с исходными сведениями, вложениями и ссылками. Оригиналы сохраняются.
+Создание и изменение|task_set_category|w|id cat|Сменить категорию.
+Создание и изменение|task_set_priority|w|id priority|Изменить приоритет.
+Создание и изменение|task_set_deadline|w|id due|Установить срок.
+Создание и изменение|task_shift_deadline|w|id days workdays?|Перенести срок на число дней, в том числе назад.
+Создание и изменение|task_set_assignee|w|id assignee|Сменить исполнителя.
+Создание и изменение|task_set_requester|w|id requester|Сменить постановщика.
+Создание и изменение|task_set_status|w|id state|Изменить статус.
+Создание и изменение|task_set_result|w|id result|Записать результат.
+Создание и изменение|task_add_comment|w|id text|Добавить комментарий в описание с сохранением разметки.
+Создание и изменение|task_set_star|w|id star|Изменить отметку избранного.

@@ -338,7 +338,10 @@ function aiWorkspace(){
    };
    return '<div class="aiPlain"><b>'+esc(toolName(item.tool))+'</b><p>Категория · '+esc(catName(item.category))+'</p>'+show(item.args)+'</div>'
   };
-  if(p.tool==='mail_plan'){
+  if(p.args?.steps){
+   title='План · '+p.args.steps.length;button='Подтвердить выбранное';
+   body=p.args.steps.map((s,i)=>work.viewStep(s,i,toolName(s.tool))).join('')
+  }else if(p.tool==='mail_plan'){
    title='План действий · '+p.args.actions.length;button='Подтвердить выбранное';
    body=p.args.actions.map((item,i)=>'<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"> '+(i+1)+'. '+esc(toolName(item.tool))+' · '+esc([item.args.account,item.args.to,item.args.title,item.args.name,item.args.folder,item.args.subject,item.args.targets?.[0]?.subject,item.args.batch?.length].filter(Boolean).join(' · '))+'</label><details><summary>Параметры</summary>'+describe(item)+'</details></div>').join('')
   }else if(p.args?.targets){body=describe(p);if(p.tool==='mail_schedule_send'){title='Отправка по расписанию · '+p.args.when;button='Разрешить отправку по SMTP'}}
@@ -380,7 +383,7 @@ function aiWorkspace(){
     if(details.open&&!details.querySelector('li'))details.querySelector('ol').innerHTML=p.args.batch.map(m=>'<li>'+esc(m.subject||'Без темы')+' · '+esc(m.from||'')+' · '+esc(m.folder)+'</li>').join('')
    }
   }
-  if(p.tool==='mail_plan'){
+  if(p.tool==='mail_plan'||p.args?.steps?.length>1){
    const all=document.createElement('button');all.type='button';all.textContent='Подтвердить всё';
    all.onclick=run(()=>decide(true,false,true));card.querySelector('.aiButtons').append(all)
   }
@@ -413,7 +416,7 @@ function aiWorkspace(){
  async function decide(approve,send=false,all=false){
   if(!pending)return;
   const selected=new Set([...$('aiDecision').querySelectorAll('input:checked')].map(x=>Number(x.value)));
-  if(approve&&pending.tool==='mail_plan'&&!all&&!selected.size)return info('Выберите действия.',true);
+  if(approve&&(pending.tool==='mail_plan'||pending.args?.steps)&&!all&&!selected.size)return info('Выберите действия.',true);
   const p=pending;pending=null;busy=true;$('aiDecision').inert=true;
   // Передаём итог только в следующем сообщении той же истории, без скрытого обращения к модели.
   const answer=chat.messages.at(-1);
@@ -423,6 +426,12 @@ function aiWorkspace(){
     await invoke('ai_decide',{token:p.token,approve:false});throw Error('Разрешения изменились. Повторите запрос.')
    }
    let result=await invoke('ai_decide',{token:p.token,approve});
+   if(result?.kind==='work'){
+    if(!db.allowed.includes(result.tool))throw Error('Разрешение отозвано');
+    const edits=[...$('aiDecision').querySelectorAll('.aiStep')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-param]')].map(el=>[el.dataset.param,el.value])));
+    answer.outcome=await work.execute(result.args.steps,selected,all,edits);
+    collect();record(answer.outcome);info('Обработка завершена');return
+   }
    if(result?.kind==='mail_action'){
     if(result.tool==='mail_plan'){
      result=await executePlan(result.args.actions,selected,all)

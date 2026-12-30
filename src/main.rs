@@ -41,6 +41,9 @@ struct Attachment {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Fields {
+    // Расширения карточки локальны. Отсутствие поля допустимо для прежних профилей.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    work: serde_json::Value,
     // Серверная редакция, история и очередь сохраняются атомарно вместе с карточкой.
     // Личные задачи старых профилей не получают сетевых атрибутов.
     #[serde(default, skip_serializing_if = "Option::is_none")]

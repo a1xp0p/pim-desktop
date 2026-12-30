@@ -46,12 +46,96 @@ const work=(()=>{
  async function read(n,a,ctx){
   return readTasks(n,a)
  }
- async function prepare(n,a,ctx){fail('Неизвестная операция')}
+ const workFields=['name','description','due','priority','state','cat','assignee','requester','result','wait','star','notify','methods'];
+ const fieldNames={name:'Название',title:'Заголовок',description:'Описание',due:'Срок',priority:'Приоритет',state:'Статус',cat:'Категория',assignee:'Исполнитель',requester:'Постановщик',result:'Результат',wait:'Ожидание',star:'Избранное',text:'Текст',day:'Дата',time:'Начало',duration:'Минут',source:'Повтор',minutes:'Минут',estimate:'План, мин',progress:'Готовность, %',remaining:'Осталось, мин',minimum:'Минимум, мин',parent:'Родитель',target:'Связь',start:'Начало',until:'До',location:'Место',url:'Ссылка',alarm:'Напомнить за, мин',repeat:'Повтор',zone:'Часовой пояс',participants:'Участники',share:'Передать через сервер',split:'Делить на части',days:'Дней',items:'Пункты',index:'Номер',done:'Готово',comment:'Комментарий',reason:'Причина',notify:'Оповещения'};
+ const undo=[],readable=v=>typeof v==='object'?JSON.stringify(v):String(v??'');
+ function patch(a){
+  const out={};
+  for(const key of workFields)if(Object.hasOwn(a,key)){
+   const v=a[key];
+   if(key==='cat')out.cat=resolve(cats,v).id;
+   else if(['assignee','requester'].includes(key))out[key]=resolve(people,v).id;
+   else if(key==='notify')out.notify=v.map(id=>resolve(people,id).id);
+   else out[key]=v
+  }
+  if(out.description!=null)out.rich='';
+  return out
+ }
+ function addText(t,s){
+  t.description+=(t.description?'\n':'')+s;
+  if(t.rich)t.rich+='<p>'+esc(s).replaceAll('\n','<br>')+'</p>'
+ }
+ async function write(t,fields,op,remember=true){
+  const before=t&&copy(t);
+  const x=copy(fields);
+  x.work??={};x.work.log=[...(x.work.log||[]),{at:now(),action:op}].slice(-150);
+  if(x.shared)fail('Используйте команды совместной работы');
+  const saved=await invoke('write_task',{id:t?.id||null,revision:t?.revision||0,fields:x});
+  if(t)Object.assign(t,saved);else tasks.push(saved);
+  if(remember&&!x.shared){undo.push({id:saved.id,revision:saved.revision,before,op});if(undo.length>30)undo.shift()}
+  return saved
+ }
+ function taskStep(n,a,ctx){
+  const t=a.id&&!a.id.startsWith('$')?task(a.id,n==='task_restore'):null;
+  const extra=a.ids?.map(id=>task(id)).map(x=>({id:x.id,revision:x.revision,name:x.name}));
+  return {tool:n,a,category:ctx.category,revision:t?.revision,label:t?.name||a.name||a.title||'',shared:!!t?.shared,extra}
+ }
+ function taskSteps(n,a,ctx){
+  if(n==='task_create_many')return a.records.map(v=>{check(v.name&&Object.keys(v).every(k=>workFields.includes(k)));return taskStep('task_create',v,ctx)});
+  if(n==='task_update_many'){const {ids,...fields}=a;return [...new Set(ids)].map(id=>taskStep('task_update',{...fields,id},ctx))}
+  if(n==='task_split')return a.names.map(name=>taskStep(n,{id:a.id,name},ctx));
+  return [taskStep(n,a,ctx)]
+ }
+ async function applyTask(s){
+  const {tool:n,a,category}=s;
+  let t=a.id?task(a.id,n==='task_restore'):null;
+  let x=t?copy(t):{...newFields(''),cat:category};
+  if(n==='task_merge'){
+   const sources=s.extra.map(v=>task(v.id));check(sources.length>=2,'Выберите несколько задач');
+   x.name=a.name;x.description=sources.map(o=>'№ '+o.number+' · '+o.name+'\n'+o.description+'\n'+o.result).join('\n\n');
+   x.attachments=[...new Map(sources.flatMap(o=>o.attachments).map(f=>[f.id,f])).values()];
+   const saved=await write(null,x,n);
+   for(const o of sources)await objects.change(saved.id,o.id,false);return saved
+  }
+  if(['task_copy','task_split'].includes(n)){
+   x={...newFields(a.name||t.name+' · копия'),description:t.description,rich:t.rich,attachments:t.attachments,cat:t.cat,priority:t.priority,due:a.due??t.due,assignee:t.assignee,requester:t.requester};t=null
+  }else if(n==='task_shift_deadline'){
+   check(Math.abs(a.days)<=3650&&validDay(t.due),'Проверьте срок и сдвиг');
+   for(let left=Math.abs(a.days);left;){x.due=shift(x.due,Math.sign(a.days));if(!a.workdays||working(x.due))left--}
+  }else if(n==='task_add_comment')addText(x,a.text);
+  else Object.assign(x,patch(a));
+  return write(t,x,n)
+ }
+ function working(d){return ![0,6].includes(new Date(d).getUTCDay())}
+ function viewStep(s,i,title){
+  const rows=Object.entries(s.a).filter(([k])=>!['id','ids'].includes(k)).map(([k,v])=>{
+   const label=fieldNames[k]||k;
+   const editable=['name','title','description','text','result','due','time','day','duration','location','minutes','comment'].includes(k)&&!s.fixed;
+   return editable?'<label>'+label+'<textarea rows="'+(String(v).length>70?3:1)+'" data-param="'+esc(k)+'">'+esc(v)+'</textarea></label>':'<div>'+esc(label)+' · '+esc(readable(v))+'</div>'
+  }).join('');
+  return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+'</p>'+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
+ }
+ async function execute(steps,selected,all,edits){
+  const report=[],versions=new Map();
+  for(const [i,s] of steps.entries()){
+   if(!all&&!selected.has(i)){report.push((i+1)+' · пропущено');continue}
+   try{
+    const a=s.a;
+    for(const [k,v] of Object.entries(edits[i]||{}))if(Object.hasOwn(a,k)&&!s.fixed)a[k]=typeof a[k]==='number'?Number(v):v;
+    for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
+    const saved=await applyTask(s);if(saved?.revision)versions.set(saved.id,saved.revision);
+    report.push((i+1)+' · '+s.tool+' · выполнено'+(saved?.id?' · '+saved.id:''))
+   }catch(e){report.push((i+1)+' · '+String(e))}
+  }
+  list();if(selectedTaskVisible())card();return report.join('\n')
+ }
+ function selectedTaskVisible(){return !!selected&&!$('tasksView').hidden}
+ async function prepare(n,a,ctx){return {steps:taskSteps(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
   try{result=await (p.reading?read:prepare)(p.name,p.args,p)}
   catch(e){result={error:String(e)}}
   await window.__TAURI__.core.invoke('ai_work_result',{id:p.id,result})
  });
- return {read,prepare}
+ return {read,prepare,viewStep,execute}
 })();

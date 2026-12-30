@@ -10,9 +10,11 @@ pub(super) struct Pending(Mutex<Option<(Uuid, oneshot::Sender<Value>)>>);
 
 fn property(name: &str) -> Value {
     match name {
-        "ids" | "participants" | "weekdays" | "items" | "minutesList" | "names" | "available" => {
+        "ids" | "notify" | "participants" | "weekdays" | "items" | "minutesList" | "names"
+        | "available" => {
             json!({"type":"array","maxItems":100,"items":{"type":if matches!(name,"weekdays"|"minutesList"){"integer"}else{"string"}}})
         }
+        "methods" => json!({"type":"object","description":"Канал по UUID участника"}),
         "actions" | "records" => json!({"type":"array","maxItems":40,"items":{"type":"object"}}),
         "star" | "trash" | "done" | "allDay" | "split" | "share" | "workdays" | "enabled" => {
             json!({"type":"boolean"})

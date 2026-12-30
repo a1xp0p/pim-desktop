@@ -86,3 +86,6 @@ button.recording{background:#a23133;color:white;border-color:#a23133}
 #jobEdit label[hidden]{display:none}
 .aiStep{padding:10px 0;border-bottom:1px solid #aacfc5}
 .aiLog{white-space:pre-wrap}
+.aiStep textarea{display:block;width:100%;border:1px solid var(--line);border-radius:6px;padding:7px;resize:vertical}
+.aiStep label{margin:5px 0;display:block}
+#aiDecision .aiReview{max-height:48vh}
