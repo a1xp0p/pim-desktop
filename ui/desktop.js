@@ -378,9 +378,10 @@ function desktopWorkspace(){
   settings('mcp');for(let i=0;i<100&&!$('mcpTest');i++)await new Promise(ok=>setTimeout(ok,20));
   // Кнопка появляется до окончания настройки формы. Не запускаем отправку без обработчиков.
   if(!$('mcpTest')?.onclick||!$('mcpForm')?.onsubmit)throw Error('MCP: форма подключения не инициализирована');
+  $('mcpForm').elements.external.checked=false;
   $('mcpMode').value='http';$('mcpMode').onchange();
   if(!body.querySelector('[value="execute_query"]'))throw Error('MCP HTTP');
-  // Режим записи выбирается отдельно даже при наличии общих разрешений.
+  // Режим записи не включается при выборе команд.
   if($('mcpAccess').value!=='read_only'||body.querySelector('[value="create_record"]'))throw Error('MCP read default');
   $('mcpAccess').value='full';$('mcpAccess').onchange();
   for(const name of ['create_record','update_record','delete_record'])if(!body.querySelector('[value="'+name+'"]'))throw Error('MCP full '+name);
@@ -417,6 +418,7 @@ function desktopWorkspace(){
   // Вторая база проверяет выбор в чате без отправки данных и сетевого подключения.
   $('mcpBase').value='';$('mcpBase').onchange();
   const second=$('mcpForm');
+  second.elements.external.checked=false;second.elements.external.onchange();
   if(!second.onsubmit)throw Error('MCP: нет обработчика сохранения второй базы');
   second.elements.label.value='Учебный HTTP';second.elements.endpoint.value='https://example.org/hs/mcp-1c';second.elements.endpoint.oninput();
   if(!$('mcpHttpWarning').hidden)throw Error('MCP HTTPS warning');
@@ -443,7 +445,21 @@ function desktopWorkspace(){
   for(let i=0;i<100&&(removed.isConnected||!$('mcpTest'));i++)await new Promise(ok=>setTimeout(ok,20));
   if(removed.isConnected||$('mcpMode')?.value!=='reference')throw Error('MCP remove');
   // Проверка выбора и записи из тестового списка без обращения к установленным базам.
+  const imported=onecRows('[{"name":"Демо","base":"https://example.org","access":"full","credential":"ignore"}]');
+  if(!imported[0].full_access||!imported[0].external||imported[0].credential)throw Error('MCP bases JSON');
   const snapshot=(await invoke('mcp_settings')).settings;
+  // Если рядом есть отдельный сервер, проверяем навыки без подключения к рабочей базе.
+  if((await invoke('mcp_settings')).hasExternal){
+   const sample={name:'Учебные навыки',reference:true,external:true};
+   const catalog=await invoke('mcp_discover',{settings:sample});
+   if(catalog.skills.length!==16||!catalog.tools.some(t=>t.name==='bsl_syntax_help'))throw Error('MCP skills');
+   await invoke('mcp_save',{revision:snapshot.revision,settings:sample,password:null,allowed:['bsl_syntax_help']});
+   await mcpContext();
+   if($('aiSkillBox').hidden||$('aiSkill').options.length!==17||$('aiMcp').disabled)throw Error('MCP skills UI');
+   const saved=(await invoke('mcp_settings')).settings;
+   await invoke('mcp_remove',{choice:{revision:saved.revision,id:saved.active}});
+   snapshot.revision=(await invoke('mcp_settings')).settings.revision;
+  }
   const demo={kind:'web',name:'Демо',target:'https://example.org/demo',url:'https://example.org/demo/hs/mcp-1c'};
   await pickOneC(()=>({entries:[demo],platforms:['demo']}),()=>{throw Error('install')},rows=>invoke('mcp_import',{revision:snapshot.revision,rows}));
   const picker=$('oneCPicker');picker.querySelector('article input').click();

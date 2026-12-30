@@ -265,7 +265,7 @@ function aiWorkspace(){
  }
  async function request(sending=false){
   const history=chat.messages.slice(-32).map(({role,content})=>({role,content}));
-  return {model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,mcp:mcpSelection(sending)};
+  return {model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:$('aiSkill').value||'auto',mcp:mcpSelection(sending)};
  }
  async function send(){
   if(dictation.busy($('aiInput')))return;
@@ -275,17 +275,17 @@ function aiWorkspace(){
   busy=true;$('aiWorkspace').inert=true;info('Ожидание ответа…');
   try{
    const req=await request(true);
-   req.history=req.history.slice(-31);req.history.push({role:'user',content:aiQuery(content,req.scope,req.mcp)});
+   req.history=req.history.slice(-30);req.history.push({role:'user',content:aiQuery(content,req.scope,req.mcp)});
    $('aiStop').hidden=false;
    const start=performance.now();
    const result=await invoke('ai_ask',{request:req});
-   chat.stats={...result.usage,model:req.model.model,ms:performance.now()-start,calls:result.log.length,items:scope.length,files:req.files.length};
+   chat.stats={...result.usage,model:req.model.model,ms:performance.now()-start,calls:result.log.filter(k=>!k.startsWith('skill/')).length,items:scope.length,files:req.files.length};
    if(!chat.messages.length)chat.title=Array.from(content).slice(0,55).join('');
    chat.messages.push({role:'user',content},{role:'assistant',content:result.text||'Подготовлено предложение для проверки.'});
    for(const id of scope)record(labels[entry(id).kind]+' · '+entry(id).title,{kind:entry(id).kind,item:entry(id)});
    for(const name of extras.names())record('Вложение · '+name);
    extras.clear();
-   for(const k of result.log)record('Вызов · '+k);
+   for(const k of result.log)record(k.startsWith('skill/')?'Навык · '+k.slice(6):'Вызов · '+k);
    chat.at=Math.floor(Date.now()/1000);
    db.chats=[chat,...db.chats.filter(c=>c!==chat)];db.last=chat.model;
    $('aiInput').value='';info('');render();
@@ -315,8 +315,8 @@ function aiWorkspace(){
  $('aiSelected').onclick=async e=>{const id=e.target.closest('button')?.dataset.goto;if(id){await close();if(panel.hidden)await objects.jump(id);return}scope=scope.filter(id=>id!==e.target.closest('button')?.dataset.drop);context()};
  $('aiPreview').onclick=run(async()=>{
   const r=await request();
-  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>История · до 31 предыдущего сообщения из этого диалога, текущий вопрос и правила. ${esc($('aiHint').textContent)}</p>
-   <div class="aiPlain">${esc([r.rules,...r.history.slice(-31).map(t=>t.content),aiQuery($('aiInput').value.trim(),r.scope,r.mcp)].filter(Boolean).join('\n\n'))}</div>
+  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent+' · '+$('aiMcpInfo').title+($('aiSkillBox').hidden?'':' · '+$('aiSkill').selectedOptions[0].textContent))+'</p>':''}<p>История · до 30 предыдущих сообщений из этого диалога, текущий вопрос и правила. ${esc($('aiHint').textContent)}</p>
+   <div class="aiPlain">${esc([r.rules,...r.history.slice(-30).map(t=>t.content),aiQuery($('aiInput').value.trim(),r.scope,r.mcp)].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${esc(d.text)}</div>`).join('')}`);
  });

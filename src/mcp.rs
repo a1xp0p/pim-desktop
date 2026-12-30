@@ -1,5 +1,7 @@
 //! Локальная настройка PIM. Экспорт профиля не переносит доступ к базам и каталогам машины.
 use super::*;
+#[path = "onec_stdio.rs"]
+mod stdio;
 use mcp_1c_rust::diagnostics::{Filter, Journal};
 use mcp_1c_rust::{Connection, Dump, Server};
 use serde_json::{Value, json};
@@ -48,11 +50,16 @@ pub fn mcp_import(store: State<Store>, revision: Uuid, rows: Vec<Settings>) -> R
                 id: Uuid::new_v4(),
                 name: row.name.trim().into(),
                 url: row.url,
+                external: row.external,
+                user: row.user,
+                timeout: row.timeout,
+                max_mib: row.max_mib,
+                full_access: row.full_access,
                 dump: row.dump,
                 ..Settings::default()
             };
             item.server(String::new())?;
-            config.put(Uuid::nil(), item, config.allowed.clone())?;
+            config.put(Uuid::nil(), item, vec![])?;
         }
         config.write(p)
     })
@@ -83,6 +90,9 @@ pub struct Settings {
     dump: String,
     epf: bool,
     full_access: bool,
+    external: bool,
+    hidden: bool,
+    grants: Option<Vec<String>>,
     reference: bool,
     secret: bool,
     timeout: u64,
@@ -98,6 +108,9 @@ impl Default for Settings {
             dump: String::new(),
             epf: false,
             full_access: false,
+            external: false,
+            hidden: false,
+            grants: None,
             reference: false,
             secret: false,
             timeout: 30,
@@ -177,7 +190,7 @@ impl Config {
         }
         Ok(self.bases[self.index(Selection { revision, id })?].clone())
     }
-    fn put(&mut self, old: Uuid, s: Settings, mut allowed: Vec<String>) -> Result<()> {
+    fn put(&mut self, old: Uuid, mut s: Settings, mut allowed: Vec<String>) -> Result<()> {
         if s.name.trim().is_empty()
             || self
                 .bases
@@ -189,9 +202,12 @@ impl Config {
         if s.epf && self.bases.iter().any(|b| b.id != old && b.epf) {
             return Err("Уже есть подключение к открытой базе".into());
         }
-        let catalog = Server::catalog_access(true, true, true);
-        allowed.retain(|n| catalog.iter().any(|t| t["name"] == *n));
-        self.allowed = allowed;
+        // Старое общее разрешение остаётся только для ещё не редактированных подключений.
+        if !s.external {
+            let catalog = Server::catalog_access(true, true, true);
+            allowed.retain(|n| catalog.iter().any(|t| t["name"] == *n));
+        }
+        s.grants = Some(allowed);
         self.active = s.id;
         if let Some(item) = self.bases.iter_mut().find(|b| b.id == old) {
             *item = s
@@ -411,9 +427,16 @@ pub async fn mcp_log(
 pub fn mcp_settings(store: State<Store>) -> Result<Value> {
     using(store, |p| {
         Ok(
-            json!({"diagnostics":p.mcp_log.status(),"license":mcp_1c_rust::LICENSE,"settings":Config::load(p)?,"both":Server::catalog_access(true,true,true),"http":Server::catalog_access(true,false,true),"epf":Server::catalog(true,false).into_iter().filter(|v|!matches!(v["name"].as_str(),Some("service_info"|"extension_inventory"|"read_record"|"compare_records"|"query_package"|"live_extensions"))).collect::<Vec<_>>(),"offline":Server::catalog(false,true),"reference":Server::catalog(false,false)}),
+            json!({"hasExternal":std::env::current_exe().is_ok_and(|p|p.with_file_name("mcp-1c-rust.exe").is_file()),"diagnostics":p.mcp_log.status(),"license":mcp_1c_rust::LICENSE,"settings":Config::load(p)?,"both":Server::catalog_access(true,true,true),"http":Server::catalog_access(true,false,true),"epf":Server::catalog(true,false).into_iter().filter(|v|!matches!(v["name"].as_str(),Some("service_info"|"extension_inventory"|"read_record"|"compare_records"|"query_package"|"live_extensions"))).collect::<Vec<_>>(),"offline":Server::catalog(false,true),"reference":Server::catalog(false,false)}),
         )
     })
+}
+#[tauri::command]
+pub async fn mcp_discover(settings: Settings) -> Result<Value> {
+    // Для списка команд пароль и запрос к данным 1С не нужны.
+    settings.server(String::new())?;
+    let client = stdio::Client::start(&settings, String::new()).await?;
+    Ok(json!({"tools":client.catalog,"skills":client.skills}))
 }
 #[tauri::command]
 pub async fn mcp_check(
@@ -422,25 +445,38 @@ pub async fn mcp_check(
     settings: Settings,
     password: Option<String>,
 ) -> Result<String> {
-    let server = using(store, |p| {
-        settings.logged(
-            settings.prepare(&Config::load(p)?.old(revision, settings.id)?, password),
-            &p.mcp_log,
-        )
+    let (pass, journal) = using(store, |p| {
+        Ok((
+            settings.prepare(&Config::load(p)?.old(revision, settings.id)?, password)?,
+            p.mcp_log.clone(),
+        ))
     })?;
+    let server = settings.logged(Ok(pass.clone()), &journal)?;
+    let external = if settings.external {
+        Some(stdio::Client::start(&settings, pass).await?)
+    } else {
+        None
+    };
+    let check = Bridge {
+        server,
+        external,
+        allowed: vec![],
+    };
     if settings.reference {
-        server
-            .call("bsl_syntax_help", json!({"query":"StrLen"}))
+        check
+            .execute("bsl_syntax_help", json!({"query":"StrLen"}))
             .await?;
         return Ok("Локальная справка BSL и шаблоны форм доступны".into());
     }
     let mut parts = vec![];
-    if server.dump.is_some() {
-        server.call("reload_dump", json!({})).await?;
+    if check.server.dump.is_some() {
+        if check.external.is_none() {
+            check.execute("reload_dump", json!({})).await?;
+        }
         parts.push("XML открыт".to_owned())
     }
-    if server.online.is_some() {
-        let info = server.call("get_configuration_info", json!({})).await?;
+    if check.server.online.is_some() {
+        let info = check.execute("get_configuration_info", json!({})).await?;
         parts.push(format!(
             "{} · {}",
             if settings.epf { "EPF" } else { "HTTP" },
@@ -448,7 +484,7 @@ pub async fn mcp_check(
         ))
     }
     if settings.full_access {
-        let v = server.call("service_info", json!({})).await?;
+        let v = check.execute("service_info", json!({})).await?;
         if v["can_write"] != true {
             return Err("Чтение работает. Для записи нужны MCP_HTTPService с поддержкой records-1 и роль MCP_Запись".into());
         }
@@ -514,23 +550,43 @@ pub fn mcp_remove(store: State<Store>, choice: Selection) -> Result<()> {
 }
 pub(super) struct Bridge {
     pub(super) server: Server,
+    pub(super) external: Option<stdio::Client>,
     pub(super) allowed: Vec<String>,
 }
-pub(super) fn connect(store: State<Store>, choice: Selection) -> Result<Bridge> {
+pub(super) async fn connect(store: State<'_, Store>, choice: Selection) -> Result<Bridge> {
     let (config, journal) = using(store, |p| Ok((Config::load(p)?, p.mcp_log.clone())))?;
     let s = &config.bases[config.index(choice)?];
-    if config.allowed.is_empty() {
-        return Err("Проверьте общий список инструментов MCP".into());
+    if s.hidden {
+        return Err("База отключена для ИИ".into());
+    }
+    let mut allowed = s.grants.clone().unwrap_or(config.allowed);
+    let pass = s.password()?;
+    let server = s.logged(Ok(pass.clone()), &journal)?;
+    let external = if s.external {
+        Some(stdio::Client::start(s, pass).await?)
+    } else {
+        None
+    };
+    let tools = external
+        .as_ref()
+        .map(|c| c.catalog.clone())
+        .unwrap_or_else(|| server.tools());
+    allowed.retain(|n| tools.iter().any(|t| t["name"] == *n));
+    if allowed.is_empty() {
+        return Err("Проверьте инструменты выбранной базы MCP".into());
     }
     Ok(Bridge {
-        server: s.logged(s.password(), &journal)?,
-        allowed: config.allowed,
+        server,
+        external,
+        allowed,
     })
 }
 impl Bridge {
     pub fn tools(&self) -> Vec<Value> {
-        self.server
-            .tools()
+        self.external
+            .as_ref()
+            .map(|c| c.catalog.clone())
+            .unwrap_or_else(|| self.server.tools())
             .into_iter()
             .filter(|t| self.allowed.iter().any(|n| t["name"] == *n))
             .map(|t| {
@@ -545,6 +601,12 @@ impl Bridge {
         }
         if mcp_1c_rust::is_mutation(name) {
             return Err("Для записи требуется подтверждённое предложение".into());
+        }
+        self.execute(name, args).await
+    }
+    async fn execute(&self, name: &str, args: Value) -> Result<Value> {
+        if let Some(client) = &self.external {
+            return client.call(name, args).await;
         }
         self.server.call_limited(name, args, Some(64000)).await
     }
@@ -586,9 +648,9 @@ pub async fn approved(
     name: &str,
     args: Value,
 ) -> Result<Value> {
-    let bridge = connect(store, choice)?;
+    let bridge = connect(store, choice).await?;
     bridge.preview(name, &args)?;
-    let result = bridge.server.call_limited(name, args, Some(64000)).await?;
+    let result = bridge.execute(name, args).await?;
     Ok(
         json!({"kind":"onec","uuid":result["uuid"],"marked":result["marked"],"deleted":result["deleted"]}),
     )
@@ -624,6 +686,11 @@ mod tests {
         assert_eq!(restored.allowed, ["bsl_syntax_help"]);
         let first = restored.old(restored.revision, id).unwrap();
         assert!(first.secret);
+        assert!(first.grants.is_none() && !first.hidden && !first.external);
+        assert_eq!(
+            restored.bases[1].grants.as_deref().unwrap(),
+            ["bsl_syntax_help"]
+        );
         assert_eq!(first.user, "reader");
         assert_eq!(first.url, "https://example.org/demo");
         assert!(Config::decode(b"null").is_err());
@@ -647,6 +714,7 @@ mod tests {
         s.reference = true;
         assert!(s.server(String::new()).is_err());
         let bridge = Bridge {
+            external: None,
             server: restored.server(String::new()).unwrap(),
             allowed: vec!["delete_record".into()],
         };
@@ -685,6 +753,7 @@ mod tests {
     #[test]
     fn only_allowed_tools_are_visible_and_callable() {
         let b = Bridge {
+            external: None,
             server: Server::default(),
             allowed: vec!["form_patterns".into()],
         };
@@ -699,4 +768,15 @@ mod tests {
             );
         });
     }
+}
+#[cfg(test)]
+pub(crate) fn test_client() -> stdio::Client {
+    tauri::async_runtime::block_on(stdio::Client::start(
+        &Settings {
+            reference: true,
+            ..Default::default()
+        },
+        String::new(),
+    ))
+    .unwrap()
 }

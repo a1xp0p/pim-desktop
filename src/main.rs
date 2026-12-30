@@ -770,6 +770,7 @@ fn main() {
             mcp::mcp_editor,
             mcp::mcp_import,
             mcp::mcp_settings,
+            mcp::mcp_discover,
             mcp::mcp_log,
             mcp::mcp_epf,
             mcp::mcp_save,

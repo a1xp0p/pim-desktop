@@ -208,3 +208,7 @@ body:not(.hasServer) .serverOnly{display:none}
 #internalList .active,#openInternal{background:#dceee9;color:#19554b}
 #internalState{display:block;color:var(--dim);margin-bottom:12px}
 .internalForm [role=alert]{color:#a03928}
+/* Длинные описания навыков и каталог MCP остаются внутри панели. */
+#aiSkill{display:block;width:100%;min-width:0;margin-bottom:8px}#aiSkillBox[hidden]{display:none}
+#mcpTools{max-height:38vh;overflow:auto;overflow-wrap:anywhere;margin-bottom:12px}
+#mcpForm [name=toolFilter]{width:100%;margin:8px 0}
