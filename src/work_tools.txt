@@ -338,3 +338,10 @@
 Данные · Аналитика|report_pivot|r|type? kind? group column field? filter?|Сводные итоги на пересечениях строк и колонок.
 Данные · Аналитика|report_compare_periods|r|since until start end type? kind? field? group?|Сравнить два периода по датам изменения.
 Данные · Аналитика|report_find_anomalies|r|type field|Пропуски и отклонения за полтора межквартильных размаха.
+Данные · Отчёты и диаграммы|report_list|r||Сохранённые настройки и последние результаты.
+Данные · Отчёты и диаграммы|report_save|w|name options|Сохранить параметры report_create в options.
+Данные · Отчёты и диаграммы|report_run|r|id|Заново рассчитать отчёт.
+Данные · Отчёты и диаграммы|report_build_chart|w|id|Открыть диаграмму и таблицу итогов.
+Данные · Отчёты и диаграммы|report_schedule|w|id repeat|Пересчёт в открытом PIM daily, weekly, monthly или off.
+Данные · Отчёты и диаграммы|report_export_excel|w|id name cat?|Экспорт отчёта Excel.
+Данные · Отчёты и диаграммы|report_export_pdf|w|id name cat?|Печатный PDF.

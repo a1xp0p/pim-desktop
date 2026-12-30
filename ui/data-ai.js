@@ -24,7 +24,7 @@ const dataAI=(()=>{
  const similarity=(a,b)=>2*[...a].filter(v=>b.has(v)).length/(a.size+b.size||1);
  const score=(rows,q)=>rows.map(x=>({...title(x),score:similarity(words(q),words(body(x)))})).filter(x=>x.score).sort((a,b)=>b.score-a.score);
  let db;
- async function init(){db={log:[],tags:{},labels:[],templates:[],reports:[],operations:[],...(await invoke('agenda_load',{area:'library'}))}}
+ async function init(){$('libraryReports').onclick=reportUI;db={log:[],tags:{},labels:[],templates:[],reports:[],operations:[],...(await invoke('agenda_load',{area:'library'}))}}
  async function store(patch){const next={...db,...patch};await invoke('agenda_save',{area:'library',data:next});db=next}
  const missing=x=>x.file?x.missing:x.custom?records.typeOf(x.type).fields.some(f=>x.values[f.id]==null||x.values[f.id]===''):x.service?!x.owner||!x.purpose:!x.body.length;
  const duplicates=rows=>Object.values(group(rows,x=>x.file&&x.hash?'hash:'+x.hash:kind(x)+(x.type||'')+norm(x.title))).filter(g=>g.length>1).map(g=>g.map(title));
@@ -598,6 +598,51 @@ const dataAI=(()=>{
   check(values.length,'Нет чисел');const q=f=>values[Math.floor(values.length*f)],range=q(.75)-q(.25);
   return rows.filter(x=>!Number.isFinite(+x[a.field])||+x[a.field]<q(.25)-1.5*range||+x[a.field]>q(.75)+1.5*range)
  };
+ const reportBy=id=>check(db.reports.find(r=>r.id===id||r.name===id),'Нет отчёта');
+ handlers.report_list=()=>db.reports;
+ handlers.report_run=a=>calculateReport(reportBy(a.id).options);
+ writers.report_save=async a=>{
+  const options=pick(a.options,['kind','type','field','group','column','filter','since','until']);
+  check(!db.reports.some(r=>r.name===a.name),'Уже существует');await calculateReport(options);
+  const r={id:uid(),name:a.name,options};await store({reports:[...db.reports,r]});return r
+ };
+ writers.report_schedule=async a=>{
+  const item=reportBy(a.id);check(['daily','weekly','monthly','off'].includes(a.repeat));
+  await store({reports:db.reports.map(r=>r===item?{...r,schedule:a.repeat,last:''}:r)})
+ };
+ async function reportTick(){
+  if(!db||testingMode||!ready||profileBusy||!db.reports.some(x=>x.schedule&&x.schedule!=='off'))return;
+  for(const r of db.reports){
+   if(!r.schedule||r.schedule==='off')continue;
+   const slot=r.schedule==='monthly'?date().slice(0,7):r.schedule==='weekly'?date(-((new Date().getDay()+6)%7)):date();
+   if(r.last===slot)continue;
+   const rows=await calculateReport(r.options);
+   await store({reports:db.reports.map(x=>x.id===r.id?{...x,last:slot,result:rows}:x)});status('Рассчитан отчёт · '+r.name)
+  }
+ }
+ setInterval(()=>reportTick().catch(e=>status(String(e),true)),60000);
+ function dialog(title,html){
+  const d=document.createElement('dialog');d.className='libraryDialog';d.innerHTML='<button data-close>Закрыть</button><h2>'+esc(title)+'</h2>'+html;document.body.append(d);
+  d.querySelector('[data-close]').onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d
+ }
+ function chart(rows){
+  const max=Math.max(1,...rows.map(v=>Math.abs(+v.sum)));
+  return '<table><thead><tr><th>Группа</th><th>Колонка</th><th>Строк</th><th>Сумма</th><th>Среднее</th><th>Доля от максимума</th></tr></thead><tbody>'+rows.map(v=>'<tr>'+[v.group,v.column,v.count,v.sum,v.average].map(x=>'<td>'+esc(x)+'</td>').join('')+'<td><meter min="0" max="'+max+'" value="'+Math.abs(+v.sum)+'"></meter></td></tr>').join('')+'</tbody></table>'
+ }
+ function reportUI(){
+  const d=dialog('Конструктор отчётов','<form><label>Сохранённые отчёты<select name="saved"><option value="">Новый</option>'+db.reports.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('')+'</select></label><label>Тип<select name="type">'+records.schemas().map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('')+'</select></label><label>Группировка<input name="group" list="reportFields"></label><label>Колонки<input name="column" list="reportFields"></label><label>Числовое поле<input name="field" placeholder="По умолчанию количество" list="reportFields"></label><datalist id="reportFields"></datalist><label>Название<input name="title"></label><button type="button" data-run>Рассчитать</button><button>Сохранить</button></form><section></section>');
+  const form=d.querySelector('form'),f=form.elements,out=d.querySelector('section');
+  const options=()=>pick(Object.fromEntries(new FormData(form)),['type','field','group','column']);
+  f.type.onchange=()=>{d.querySelector('datalist').innerHTML=(records.typeOf(f.type.value)?.fields||[]).map(x=>'<option value="'+esc(x.label)+'"></option>').join('')};
+  f.type.onchange();
+  f.saved.onchange=()=>{if(!f.saved.value)return;const r=reportBy(f.saved.value);for(const k of ['type','group','column','field'])f[k].value=r.options[k]||'';f.title.value=r.name;f.type.onchange();out.innerHTML=r.result?chart(r.result):''};
+  d.querySelector('[data-run]').onclick=async()=>{try{out.innerHTML=chart(await calculateReport(options()))}catch(e){out.textContent=String(e)}};
+  form.onsubmit=async e=>{e.preventDefault();try{check(f.title.value.trim(),'Введите название');await writers.report_save({name:f.title.value,options:options()});d.close()}catch(e){out.textContent=String(e)}}
+ }
+ writers.report_build_chart=async a=>{const r=reportBy(a.id);dialog(r.name,chart(await calculateReport(r.options)))};
+ register(writers,'report_export_excel report_export_pdf',async(a,x,c,n)=>{
+  const rows=await handlers.report_run(a);return output(a,c,n.endsWith('pdf')?'pdf':'xlsx',documentsAI.matrix(rows).map(r=>r.join(' · ')).join('\n'),rows)
+ });
  // Расширения каталога
  return {imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
