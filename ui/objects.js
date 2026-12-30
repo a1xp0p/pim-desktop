@@ -90,5 +90,5 @@ function objectLinks(){
   };
   draw(false)
  }
- return {panel,jump,related,change,async init(){edges=await invoke('agenda_load',{area:'links'})||[]}}
+ return {panel,jump,related,change,catalog,async init(){edges=await invoke('agenda_load',{area:'links'})||[]}}
 }

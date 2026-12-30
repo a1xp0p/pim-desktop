@@ -759,6 +759,7 @@ fn main() {
             ai::ai_profile,
             ai::ai_tools,
             ai::ai_ask,
+            ai::ai_work_result,
             ai::ai_preview,
             ai::ai_cases,
             ai::ai_cancel,

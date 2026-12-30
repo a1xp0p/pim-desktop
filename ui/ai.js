@@ -153,7 +153,7 @@ function aiWorkspace(){
   const groups={'Общие':{},'Задачи':{},'Календарь':{},'Почта':{},'Коммуникации':{},'Данные':{}};
   for(const t of tools){
    const n=t.name,mail=n.startsWith('mail_')||n==='draft_reply';
-   const group=groups[mail?'Почта':n==='calendar_read'?'Календарь':n==='contact_read'?'Коммуникации':n.includes('task')?'Задачи':n.includes('note')?'Данные':'Общие'];
+   const group=groups[/^(calendar_|reminder_|planner_|meeting_)/.test(n)?'Календарь':/^(control_|task_)/.test(n)?'Задачи':mail?'Почта':n==='calendar_read'?'Календарь':n==='contact_read'?'Коммуникации':n.includes('task')?'Задачи':n.includes('note')?'Данные':'Общие'];
    const section=t.section||(mail?'Письма и правила':'');
    const reading=t.reading||['read','search','calendar_read','contact_read','mail_search','mail_read'].includes(n);
    (group[section]??=[]).push(`<label class="aiCheck"><input type="checkbox" name="${n}" ${db.allowed.includes(n)?'checked':''}><span>${esc(t.description)}<small>${reading?'Чтение':'Предложение'} · ${n}</small></span></label>`)
@@ -231,7 +231,7 @@ function aiWorkspace(){
   area.innerHTML=chat.messages.map((m,i)=>{
    const events=chat.events.filter(e=>e.index===i),user=m.role==='user';
    const origin=!m.source?'Старая история':m.source==='mixed'?'Сравнение':m.source==='pim'?'PIM':
-    m.source.startsWith('mail:')?'Почта':m.source===mcpSelection()?.id?'1С':'Прежнее подключение 1С';
+    m.source.startsWith('work:')?'Планирование':m.source.startsWith('mail:')?'Почта':m.source===mcpSelection()?.id?'1С':'Прежнее подключение 1С';
    const body=user?esc(m.content):aiMarkdown(m.content,new Set(events.map(e=>e.id).filter(Boolean)));
    return `<article class="${user?'aiUser':'aiAnswer'}"><b>${user?'Вы · '+esc(origin):esc(active()?.name||'ИИ')}</b><div>${body}</div></article>`+
     events.map(e=>`<small class="aiLog">${esc(e.label)} ${e.id?`<button data-open="${esc(e.id)}">Открыть →</button>`:''}</small>`).join('')
@@ -266,8 +266,9 @@ function aiWorkspace(){
  // Разделяем историю по ящику и подключению, даже если пользователь открыл старый диалог.
  let mailSession=uid();
  const mailBox=$('aiMailbox');
- const sourceKey=mcp=>(mailBox.value?'mail:'+mailBox.value+':':'')+(mcp?.id||'pim');
- function resetMail(){mailBox.value='';$('aiMailHint').hidden=true}
+ $('aiWork').onchange=()=>{isolation();if($('aiWork').checked&&!db.allowed.some(n=>/^(task|calendar|control|planner|meeting|reminder)_/.test(n)))permissions()};
+ const sourceKey=mcp=>($('aiWork').checked?'work:':'')+(mailBox.value?'mail:'+mailBox.value+':':'')+(mcp?.id||'pim');
+ function resetMail(){$('aiWork').checked=false;mailBox.value='';$('aiMailHint').hidden=true}
  mailBox.onchange=()=>{
   mailSession=uid();
   $('aiCross').checked=false;
@@ -468,7 +469,7 @@ function aiWorkspace(){
   if(sending)$('aiCross').checked=false;
   const mail_onec=!!extras.selected(availableTemplates())?.id.startsWith('mail-onec-');
   if(mail_onec&&(!mcp||!mailBox.value))throw Error('Для сверки выберите ящик и включите доступ к 1С.');
-  return {mail_onec,mail_session:mailBox.value?mailSession:null,mailbox:mailBox.value||null,model:active(),history,previous_skills,source:compare?'mixed':source,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(availableTemplates())].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:'auto',mcp};
+  return {work_access:$('aiWork').checked,mail_onec,mail_session:mailBox.value?mailSession:null,mailbox:mailBox.value||null,model:active(),history,previous_skills,source:compare?'mixed':source,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(availableTemplates())].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:'auto',mcp};
  }
  async function send(){
   if(dictation.busy($('aiInput')))return;

@@ -1,0 +1,160 @@
+//! Реестр инструментов рабочего профиля. Выбор команды и разрешения остаются в Rust.
+//! WebView выполняет чтение и предварительный расчёт в активном профиле без записи.
+use super::*;
+use std::sync::OnceLock;
+use tauri::Emitter;
+use tokio::sync::oneshot;
+
+#[derive(Default)]
+pub(super) struct Pending(Mutex<Option<(Uuid, oneshot::Sender<Value>)>>);
+
+fn property(name: &str) -> Value {
+    match name {
+        "ids" | "participants" | "weekdays" | "items" | "minutesList" | "names" | "available" => {
+            json!({"type":"array","maxItems":100,"items":{"type":if matches!(name,"weekdays"|"minutesList"){"integer"}else{"string"}}})
+        }
+        "actions" | "records" => json!({"type":"array","maxItems":40,"items":{"type":"object"}}),
+        "star" | "trash" | "done" | "allDay" | "split" | "share" | "workdays" | "enabled" => {
+            json!({"type":"boolean"})
+        }
+        "state" => {
+            json!({"type":"integer","description":"0 новая, 1 неразобрано, 2 в работе, 3 поручено, 4 на контроле, 5 завершено, 6 отменено"})
+        }
+        "priority" => json!({"type":"integer","description":"0 низкий, 1 обычный, 2 высокий"}),
+        "days" | "minutes" | "offset" | "duration" | "progress" | "estimate" | "remaining"
+        | "minimum" | "interval" | "index" | "alarm" | "weeks" => json!({"type":"integer"}),
+        "day" | "due" | "since" | "until" | "source" | "start" => {
+            json!({"type":"string","description":"Дата ГГГГ-ММ-ДД"})
+        }
+        "time" => json!({"type":"string","description":"ЧЧ:ММ"}),
+        _ => json!({"type":"string"}),
+    }
+}
+pub(super) fn catalog() -> &'static [Value] {
+    static SPECS: OnceLock<Vec<Value>> = OnceLock::new();
+    SPECS.get_or_init(||include_str!("work_tools.txt").lines().filter(|l|!l.trim().is_empty()).map(|l|{
+ let f:Vec<_>=l.split('|').collect();
+ let mut required=vec![];let mut props=json!({});
+ for arg in f[3].split_whitespace(){let key=arg.trim_end_matches('?');if key==arg{required.push(key)}props[key]=property(key)}
+ json!({"section":f[0],"name":f[1],"reading":f[2]=="r","description":f[4],"parameters":{"type":"object","properties":props,"required":required,"additionalProperties":false}})
+ }).collect())
+}
+pub(super) fn spec(name: &str) -> Option<&'static Value> {
+    catalog().iter().find(|t| t["name"] == name)
+}
+fn enabled(req: &Ask) -> Vec<&'static Value> {
+    catalog()
+        .iter()
+        .filter(|t| req.work_access && req.allowed.iter().any(|k| t["name"] == *k))
+        .collect()
+}
+// Передаём только часть каталога. Список имён оставляет доступ к остальным разрешённым схемам.
+pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {
+    let mut list = enabled(req);
+    let mut out = vec![];
+    if list.len() > 18 {
+        let names = list.iter().map(|t| field(t, "name")).collect::<Vec<_>>();
+        out.push(json!({"name":"pim_select","description":"Выбери до 16 имён для получения схем на следующем шаге. Доступны только перечисленные команды.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string","enum":names},"maxItems":16}},"required":["names"],"additionalProperties":false}}));
+        list.sort_by_key(|t| {
+            if focus.iter().any(|k| t["name"] == *k) {
+                0
+            } else if matches!(
+                field(t, "name"),
+                "task_search"
+                    | "task_read"
+                    | "task_create"
+                    | "calendar_search"
+                    | "calendar_create"
+                    | "planner_plan_day"
+                    | "pim_plan"
+                    | "task_list_assignees"
+                    | "task_list_categories"
+            ) {
+                1
+            } else {
+                2
+            }
+        });
+    }
+    out.extend(list.into_iter().take(18).cloned());
+    out
+}
+fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
+    let t = spec(name)
+        .filter(|_| req.work_access && req.allowed.iter().any(|k| k == name))
+        .ok_or("Команда не разрешена")?;
+    let p = &t["parameters"];
+    let invalid = "Проверьте параметры команды";
+    for (k, v) in a.as_object().ok_or(invalid)? {
+        let prop = &p["properties"][k];
+        let ok = match field(prop, "type") {
+            "boolean" => v.is_boolean(),
+            "integer" => v
+                .as_i64()
+                .is_some_and(|n| (-1000000..=1000000).contains(&n)),
+            "string" => v.as_str().is_some_and(|s| s.len() <= 64000),
+            "array" => v.as_array().is_some_and(|l| {
+                l.len() <= prop["maxItems"].as_u64().unwrap_or(100) as usize
+                    && l.iter().all(|item| match field(&prop["items"], "type") {
+                        "integer" => item.is_i64(),
+                        "object" => item.is_object(),
+                        _ => item.is_string(),
+                    })
+            }),
+            _ => false,
+        };
+        if !ok {
+            return Err(format!("{invalid}: {k}"));
+        }
+    }
+    for k in p["required"].as_array().unwrap() {
+        let key = k.as_str().unwrap();
+        let v = &a[key];
+        if v.is_null()
+            || v.as_str().is_some_and(|s| s.trim().is_empty())
+            || v.as_array().is_some_and(Vec::is_empty)
+        {
+            return Err(format!("Укажите {key}"));
+        }
+    }
+    Ok(t["reading"] == true)
+}
+#[tauri::command]
+pub fn ai_work_result(session: State<Session>, id: Uuid, result: Value) -> Result<()> {
+    let mut guard = session.4.0.lock().map_err(|_| "Ошибка чтения")?;
+    if let Some((_, tx)) = guard.take_if(|(key, _)| *key == id) {
+        let _ = tx.send(result);
+    }
+    Ok(())
+}
+pub(super) async fn call(
+    app: &tauri::AppHandle,
+    session: &Session,
+    req: &Ask,
+    name: &str,
+    args: Value,
+) -> Result<Action> {
+    let reading = validate(req, name, &args)?;
+    let id = Uuid::new_v4();
+    let (tx, rx) = oneshot::channel();
+    *session.4.0.lock().map_err(|_| "Ошибка сессии")? = Some((id, tx));
+    app.emit("pim-work",json!({"id":id,"name":name,"args":args,"reading":reading,"category":req.category,"box":req.mailbox,"scope":req.scope.iter().map(|d|d.id).collect::<Vec<_>>()})).map_err(|_|"Ошибка запроса профиля")?;
+    let result = tokio::time::timeout(Duration::from_secs(30), rx)
+        .await
+        .map_err(|_| "Истекло время расчёта")?
+        .map_err(|_| "Расчёт остановлен")?;
+    if reading || result.get("error").is_some() {
+        return Ok(Action::Data(result));
+    }
+    if result["steps"].as_array().is_none_or(Vec::is_empty) {
+        return Ok(Action::Data(result));
+    }
+    Ok(Action::Write(Proposal {
+        token: Uuid::new_v4(),
+        onec: None,
+        source: None,
+        category: req.category,
+        tool: name.into(),
+        args: result,
+    }))
+}
