@@ -428,8 +428,10 @@ async function smoke(){
  const event=target=>({target,preventDefault(){}});
  const action=k=>$('detail').onclick(event(document.querySelector('[data-action="'+k+'"]')));
  if(tasks.length){
-  // Общие задачи тестового сеанса завершаются приёмкой, локальные остаются в работе.
-  check(tasks.every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
+  // Проверяем отдельно новую задачу из письма и прежние сценарии работы с задачами.
+  const fromMail=tasks.filter(t=>t.name==='Задача из письма');
+  check(fromMail.length&&fromMail.every(t=>!t.trash&&t.state===0&&t.description.endsWith('Проверить ответ')),'mail task restart');
+  check(tasks.filter(t=>!fromMail.includes(t)).every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
  }
  $('titleInput').value='Tauri <test>';
 

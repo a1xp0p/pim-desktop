@@ -79,6 +79,8 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
    <input type="search" id="aiSearch" placeholder="Найти по названию или тексту"><div id="aiList"></div>
    <label id="aiMode"><input type="checkbox" id="aiDirect" checked> Передавать текст сразу</label>
    <small id="aiHint"></small>
+   <label>Доступ ИИ к почте<select id="aiMailbox"><option value="">Без доступа к ящику</option></select></label>
+   <small id="aiMailHint" hidden>Разрешённые инструменты могут передавать модели данные писем этого ящика. Доступ сбрасывается при закрытии чата.</small>
    <button type="button" class="outline" aria-pressed="false" aria-describedby="aiMcpInfo" id="aiMcp">Использовать доступ к базам 1С</button><small id="aiMcpInfo" role="status"></small>
    <label>Категория новых задач и заметок<select id="aiCategory"></select></label>
    <label class="aiCheck" id="aiCrossBox" hidden><input type="checkbox" id="aiCross">На один вопрос включить историю других баз и старые сообщения</label>

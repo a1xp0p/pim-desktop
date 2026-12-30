@@ -8,14 +8,13 @@ pub(super) fn rows(v: &Value) -> Option<Vec<Value>> {
     if let Some(raw) = v["text"]
         .as_str()
         .filter(|s| s.trim_start().starts_with(['[', '{']))
+        && let Ok(mut parsed) = serde_json::from_str::<Value>(raw)
     {
-        if let Ok(mut parsed) = serde_json::from_str::<Value>(raw) {
-            if let Some(obj) = parsed.as_object_mut() {
-                obj.remove("text");
-            }
-            if parsed.is_array() || parsed["rows"].is_array() {
-                return rows(&parsed);
-            }
+        if let Some(obj) = parsed.as_object_mut() {
+            obj.remove("text");
+        }
+        if parsed.is_array() || parsed["rows"].is_array() {
+            return rows(&parsed);
         }
     }
     let data = v.as_array().or_else(|| v["rows"].as_array())?;

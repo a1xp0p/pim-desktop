@@ -218,11 +218,11 @@ function mailWorkspace(ui){
   data.messages.unshift(m);
   try{await transmit(m)}catch(e){throw Error(String(e)+' Проверьте «Исходящие» перед повтором.')}
  }
- async function makeTask(m,cat){
+ async function makeTask(m,cat,proposal={}){
   if(m.task)return;
-  const fields={name:Array.from(subject(m)).slice(0,200).join(''),cat,assignee:people[0].id,state:0,priority:1,due:date(5),description:[m.from,stamp(m.at),m.body].join('\n'),wait:'',result:'',star:false,trash:false};
+  const fields={name:proposal.title||Array.from(subject(m)).slice(0,200).join(''),cat,assignee:people[0].id,state:0,priority:1,due:proposal.due||date(5),description:[m.from,stamp(m.at),proposal.text||m.body].join('\n'),wait:'',result:'',star:false,trash:false};
   const task=await invoke('write_task',{id:null,revision:0,fields});
-  tasks.push(task);m.task=task.id;await commit();
+  tasks.push(task);m.task=task.id;await commit();return task
  }
  function accepts(r,m){
   const enabled=(k,flag)=>r[flag]!==false&&r[k]?.trim();
@@ -540,8 +540,44 @@ function mailWorkspace(ui){
    }
   });
  }
+ // Применяем только одноразовое решение Rust. Работаем с живыми объектами,
+ // чтобы не затереть письма, полученные во время ответа модели.
+ async function approvedMail({tool,args:a,category},send=false){
+  const acc=data.accounts.find(x=>x.id===a.box&&x.email===a.account);
+  const m=data.messages.find(x=>x.box===a.box&&x.id===a.id);
+  const stale=()=>{throw Error('Почта изменилась. Повторите запрос.')};
+  if(!acc||busy||polling)stale();
+  if(a.original&&(!m||m.folder==='trash'||m.subject!==a.original.subject||m.from!==a.original.from||
+    (folders[m.folder]||data.folders.find(f=>f.box===a.box&&f.id===m.folder)?.name)!==a.original.folder))stale();
+  if(a.destination&&a.destination!=='archive'&&!data.folders.some(f=>f.box===a.box&&f.id===a.destination&&f.name===a.folder))stale();
+  if((a.task||tool==='mail_task')&&!cats.some(c=>c.id===category))stale();
+  busy=true;
+  try{
+   if(tool==='mail_task'){
+    if(m.task)stale();
+    return {kind:'task',item:await makeTask(m,category,a)}
+   }
+   if(tool==='mail_rule'){
+    const rule={id:uuid(),box:a.box,from:a.from?.trim()||'',subject:a.subject?.trim()||'',useFrom:!!a.from?.trim(),useSubject:!!a.subject?.trim(),destination:a.destination||'',task:!!a.task,markRead:!!a.markRead,cat:category};
+    data.rules.push(rule);await commit();return null
+   }
+   if(tool==='mail_compose'||tool==='mail_reply'){
+    const id=uuid(),draft={id,box:a.box,from:acc.email,to:a.to,mid:id+'@'+acc.email.split('@').pop(),
+     parent:m?.mid||'',subject:a.subject,body:a.text,at:now(),folder:'draft',read:true,parts:[]};
+    data.messages.unshift(draft);await commit();
+    if(send)await transmit(draft);
+    return {kind:'mail',item:draft}
+   }
+   if(tool==='mail_mark_read')m.read=true;
+   else if(tool==='mail_move'){
+    if(a.destination!=='archive'&&folders[m.folder])m.origin=m.folder;
+    m.folder=a.destination;if(selectedId===m.id)selectedId='';clearSelection()
+   }else throw Error('Неизвестная команда почты');
+   await commit();return {kind:'mail',item:m}
+  }finally{busy=false}
+ }
  // Адаптер переписки работает с единым почтовым хранилищем без второй копии сообщения.
- return {key,polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
+ return {key,approvedMail,polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
   previousContacts:()=>data.contacts||[],
   async migrated(){if(data.contacts?.length){data.contacts=[];await commit()}},
   correspondence(addresses){
@@ -734,6 +770,21 @@ function mailWorkspace(ui){
    revised.elements.existing.checked=true;revised.requestSubmit();
    for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
    if(!source.read||source.folder!=='archive')throw Error('archive read rule');
+   // Проверяем команды ИИ на тестовом ящике, без подключения к SMTP.
+   const aiArgs={box:source.box,account:owner(source).email,id:source.id,original:{subject:source.subject,from:source.from,folder:'Архив'}};
+   const approveTest=(tool,args)=>approvedMail({tool,args,category:cats[0].id});
+   source.read=false;
+   await approveTest('mail_mark_read',aiArgs);
+   const linked=await approveTest('mail_task',{...aiArgs,title:'Задача из письма',text:'Проверить ответ'});
+   if(!source.read||source.task!==linked.item.id)throw Error('AI mail task');
+   const reply=await approveTest('mail_reply',{...aiArgs,to:source.from,subject:'Re: Тема',text:'Ответ'});
+   const fresh=await approveTest('mail_compose',{box:source.box,account:aiArgs.account,to:source.from,subject:'Тема',text:'Новое'});
+   if(reply.item.parent!==source.mid||fresh.item.parent||fresh.item.folder!=='draft'||reply.item.folder!=='draft')throw Error('AI drafts');
+   await approveTest('mail_rule',{box:source.box,account:aiArgs.account,from:source.from,markRead:true});
+   await approveTest('mail_move',{...aiArgs,destination:target.id,folder:target.name});
+   const savedMail=await invoke('agenda_load',{area:'mail'});
+   if(!savedMail.rules.at(-1).markRead||!savedMail.messages.some(x=>x.id===source.id&&x.folder===target.id&&x.task===source.task))throw Error('AI mail save');
+   data.messages=data.messages.filter(x=>x!==fresh.item&&x!==reply.item);
    source.folder='trash';switchFolder('trash');clearTrash();
    $('agendaDialog').querySelector('form').requestSubmit();
    for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
