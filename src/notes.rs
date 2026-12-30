@@ -64,7 +64,7 @@ fn validate(parts: &[Part], depth: u8) -> Result<()> {
                     | "pre"
                     | "code"
                     | "blockquote"
-                    | "mark"
+                    | "mark" | "table" | "tbody" | "thead" | "th" | "tr" | "td"
             ) {
                 return Err("Неизвестный формат текста".into());
             }

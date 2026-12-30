@@ -131,7 +131,7 @@ function noteWorkspace(){
  const pictureIds=new Map(),urls=new Set(),pending=new Set();
  const body=$('textEditor');
  const foldKey=()=>testing?'pim.testFolders':'pim.dataFolders';
- const tags=new Set('div p br h2 h3 b i u em strong s strike pre code ul ol li blockquote mark'.split(' '));
+ const tags=new Set('div p br h2 h3 b i u em strong s strike pre code ul ol li blockquote mark table tbody thead th tr td'.split(' '));
  const icons=[
  'M5 3h14v14l-4 4H5z M9 8h6 M9 12h5 M14 21v-5h5',
  'M2 5h8l2 3h10v12H2z',
@@ -177,7 +177,7 @@ function noteWorkspace(){
   const q=localFilter.trim().toLowerCase();
   const branch=n=>!folder||($('includeChildren').checked?inside(n.cat,folder):n.cat===folder);
   const items=data.filter(n=>kind==='all'||(n.custom?n.type:n.service?'service':n.file?'file':'note')===kind).filter(n=>q?!n.trash&&matches(n,q):deleted?n.trash:!n.trash&&branch(n));
-  table.render(items,kind,testing);
+  table.render(items,kind,testing);items.sort((a,b)=>Number(dataAI.pinned(b.id))-Number(dataAI.pinned(a.id)));
   const next=JSON.stringify([q,folder,kind,deleted,$('includeChildren').checked]);
   if(next!==context){picked.clear();anchor='';context=next}
   visible=items.map(n=>n.id);
@@ -258,7 +258,7 @@ function noteWorkspace(){
   <article class="rich" id="noteContent"></article><div id="noteInfo" hidden><label>Категория</label>${esc(path(n.cat))}<label>Создана</label>${stamp(n.created)}<label>Изменена</label>${stamp(n.modified)}</div>
   ${n.trash?'':'<hr><button id="trashNote">В удалённые</button>'}`;
   $('noteHistory').onclick=()=>dataAI.history(n.id).catch(e=>status(String(e),true));
-  paint($('noteContent'),n.body);
+  paint($('noteContent'),n.body);if(!n.trash)dataAI.decorate(n,$('noteContent'));
   const info=on=>{
    $('noteInfo').hidden=!on;$('noteContent').hidden=on;
    $('contentTab').classList.toggle('active',!on);$('infoTab').classList.toggle('active',on);

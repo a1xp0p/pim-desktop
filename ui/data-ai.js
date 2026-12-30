@@ -140,6 +140,34 @@ const dataAI=(()=>{
    f.querySelector('.letterText').innerHTML='<h3>Выбранная редакция</h3>'+esc(plain(v.body))+'<hr><del>'+esc(d.removed.join('\n'))+'</del><br><ins>'+esc(d.added.join('\n'))+'</ins>'
   };field.onchange()
  }
+ const fill=(text,v)=>text.replace(/\{\{([^{}]+)\}\}/g,(m,k)=>Object.hasOwn(v,k)?String(v[k]):m);
+ const fillParts=(p,v)=>p.map(x=>typeof x==='string'?fill(x,v):x.children?{...x,children:fillParts(x.children,v)}:x);
+ handlers.note_list_templates=()=>db.templates.map(t=>t.name);
+ handlers.note_outline=a=>({headings:note(a.id).body.filter(x=>['h2','h3'].includes(x.tag)).map(x=>plain(x.children)),links:related(a.id)});
+ writers.note_save_template=async a=>{check(!db.templates.some(t=>t.name===a.name),'Уже существует');await store({templates:[...db.templates,{name:a.name,body:note(a.id).body}]})};
+ writers.note_from_template=(a,x,c)=>writeNote({...fresh(a.title,cat(a.cat||c),''),body:fillParts(check(db.templates.find(t=>t.name===a.name),'Нет шаблона').body,a.values||{})});
+ writers.note_pin=async a=>{note(a.id);await store({pins:{...db.pins,[a.id]:a.enabled}});notes.render()};
+ writers.note_link=a=>objects.change(note(a.id).id,note(a.target).id,false);
+ writers.note_add_table=a=>{
+  const x=note(a.id),keys=Object.keys(a.records[0]);
+  const row=(v,tag)=>block('tr',...keys.map(k=>block(tag,String(v?v[k]??'':k))));
+  return writeNote({...x,body:[...x.body,block('table',block('tbody',row(null,'th'),...a.records.map(r=>row(r,'td'))))]})
+ };
+ writers.note_add_checklist=a=>{const x=note(a.id);return writeNote({...x,body:[...x.body,...a.items.map(v=>block('p','☐ '+v))]})};
+ const pinned=id=>!!db?.pins?.[id];
+ function decorate(n,el){
+  const put=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(e=>status(String(e),true));return b};
+  const bar=document.createElement('div');el.before(bar);
+  bar.append(put(pinned(n.id)?'Открепить':'Закрепить',()=>writers.note_pin({id:n.id,enabled:!pinned(n.id)})));
+  for(const h of el.querySelectorAll('h2,h3'))bar.append(put(h.textContent,()=>h.scrollIntoView()));
+  for(const x of related(n.id))bar.append(put('↔ '+x.title,()=>objects.jump(x.id)));
+  for(const [i,p] of n.body.entries())if(p.tag==='p'&&/^[☐☑] /.test(p.children[0])){
+   const line=[...el.childNodes][i];if(!line)continue;
+   line.replaceChildren(put(plain(p.children),()=>{
+    const x=clone(n),old=x.body[i].children[0];x.body[i].children[0]=(old[0]==='☐'?'☑':'☐')+old.slice(1);return writeNote(x)
+   }))
+  }
+ }
  // Расширения каталога
- return {history,owns,init,steps,review,read,apply}
+ return {pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
