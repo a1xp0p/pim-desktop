@@ -139,3 +139,9 @@
 Планирование задач|planner_plan_day|w|day? ids?|Подготовить план дня для указанных или моих открытых задач.
 Планирование задач|planner_plan_week|w|day? ids?|План недели по дате.
 Планирование задач|planner_plan_month|w|day? ids?|План месяца по дате.
+Перепланирование|planner_reschedule|w|since? until? ids?|Заново выделить время незавершённым задачам с прошедшими блоками.
+Перепланирование|planner_balance_workload|w|since? until? ids?|Распределить оставшуюся работу по наименее загруженным дням.
+Перепланирование|planner_resolve_conflicts|w|since until|Предложить перенос пересекающихся разовых событий.
+Перепланирование|planner_optimize_schedule|w|since until|Разгрузить перегруженные дни переносом блоков задач.
+Перепланирование|planner_check_deadlines|r|since? until? ids?|Сопоставить сроки с доступной ёмкостью.
+Перепланирование|planner_find_risks|r|since? until? ids?|Выявить просрочки, блокировки и нехватку времени.

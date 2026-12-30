@@ -48,6 +48,7 @@ const work=(()=>{
  }
  async function read(n,a,ctx){
   if(['task_list_subtasks','task_get_dependencies','task_find_blocked','task_find_critical_path','task_checklist_progress'].includes(n))return graph(n,a);
+  if(n.startsWith('planner_'))return risks(n,a);
   if(n.startsWith('control_'))return control(n,a);
   if(/_(free_slots|busy_slots|conflicts|working_hours|workdays|availability|common_slot|workload)$/.test(n)&&n.startsWith('calendar_'))return availability(n,a);
   if(n.startsWith('calendar_')||n==='reminder_list')return calendarRead(n,a);
@@ -542,6 +543,8 @@ const work=(()=>{
  }
  // Сначала учитываем уже выделенное время. Заблокированные задачи остаются в отчёте.
  function plan(n,a,ctx){
+  if(['planner_resolve_conflicts','planner_optimize_schedule'].includes(n))return rearrange(n,a,ctx);
+  if(n==='planner_reschedule')a.ids=cal().entries().filter(e=>e.taskId&&(!a.ids||a.ids.includes(e.taskId))&&cal().instant(e.day,e.time,e.zone)<Date.now()).map(e=>e.taskId);
   const dates=bounds(n,a).filter(d=>d>=date()&&working(d)),p=config(),steps=[],warnings=[],reserved=[];
   const ids=a.ids||(a.id?[a.id]:null);
   const candidates=live().filter(t=>t.state<5&&(ids?ids.includes(t.id):t.assignee===people[0].id))
@@ -552,6 +555,7 @@ const work=(()=>{
    let left=effort(t)-cal().entries().filter(e=>e.taskId===t.id&&cal().instant(e.day,e.time,e.zone)>=Date.now()).reduce((s,e)=>s+(+e.duration),0);
    const min=t.work?.minimum||p.minimum;
    const choices=dates.filter(d=>(!t.due||d<=t.due)&&(!t.work?.start||d>=t.work.start));
+   if(n==='planner_balance_workload'){const score=new Map(choices.map(d=>[d,loadDay(d,reserved).budget]));choices.sort((a,b)=>score.get(b)-score.get(a))}
    for(const day of choices){
     if(left<=0||steps.length>=100)break;
     const info=loadDay(day,reserved);
@@ -585,9 +589,41 @@ const work=(()=>{
   btn.onclick=()=>{
    const blocks=[...card.querySelectorAll('.aiStep')].flatMap((el,i)=>steps[i].planned&&el.querySelector('input').checked?[{...steps[i].a,...Object.fromEntries([...el.querySelectorAll('[data-param]')].map(t=>[t.dataset.param,t.value]))}]:[]);
    const dialog=document.createElement('dialog');
-   dialog.innerHTML='<h2>Предпросмотр календаря</h2>'+[...new Set(blocks.map(x=>x.day))].filter(validDay).sort().map(d=>'<h3>'+d+'</h3>'+[...cal().expand(d),...blocks.filter(x=>x.day===d)].sort((a,b)=>a.time.localeCompare(b.time)).map(x=>'<p '+(blocks.includes(x)?'style="background:#549ddd38;padding:8px"':'')+'>'+esc(x.time||'Весь день')+' · '+esc(x.title)+' · '+esc(x.duration)+' мин</p>').join('')).join('')+'<button>Изменить план</button>';
+   dialog.innerHTML='<h2>Предпросмотр календаря</h2>'+[...new Set(blocks.map(x=>x.day))].filter(validDay).sort().map(d=>'<h3>'+d+'</h3>'+[...cal().expand(d),...blocks.filter(x=>x.day===d)].sort((a,b)=>a.time.localeCompare(b.time)).map(x=>'<p '+(blocks.includes(x)?'style="background:#549ddd38;padding:8px"':'')+'>'+esc(x.time||'Весь день')+' · '+esc(x.title||eventBy(x.id).title)+' · '+esc(x.duration)+' мин</p>').join('')).join('')+'<button>Изменить план</button>';
    document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.querySelector('button').onclick=()=>dialog.close();dialog.showModal()
   }
+ }
+ function risks(n,a){
+  const dates=bounds(n,a),end=dates.at(-1),loads=dates.filter(d=>d>=date()).map(d=>loadDay(d));
+  let required=0;
+  return live().filter(t=>t.state<5&&(a.ids?a.ids.includes(t.id):t.assignee===people[0].id)&&(!t.due||t.due<=end)).sort((x,y)=>(x.due||'9999').localeCompare(y.due||'9999')).flatMap(t=>{
+   const available=loads.filter(x=>!t.due||x.day<=t.due);
+   const blocks=available.flatMap(x=>x.busy).filter(b=>b.taskId===t.id).reduce((s,b)=>s+b.r-b.l,0);
+   required+=Math.max(0,effort(t)-blocks);
+   const shortage=Math.max(0,required-available.reduce((s,x)=>s+x.budget,0)),blocked=pendingDeps(t);
+   return n==='planner_check_deadlines'||blocked.length||shortage||!t.due||t.due<date()||!t.work?.estimate?[{...summary(t),blocked,shortage,estimated:!!t.work?.estimate,blocks}]:[]
+  })
+ }
+ // Исходное окно сохраняется занятым до подтверждения, поэтому отказ от переноса безопасен для остальных шагов.
+ function rearrange(n,a,ctx){
+  const dates=bounds(n,a).filter(d=>d>=date()),seen=new Set(),steps=[],warnings=[],extra=[];
+  const conflicts=n==='planner_resolve_conflicts';
+  for(const d of dates){
+   const info=loadDay(d);
+   const ids=conflicts?info.conflicts.map(([i,j])=>eventBy(j).repeat==='none'?j:i):info.budget===0||info.meetings>config().limit?info.busy.filter(x=>x.taskId).map(x=>x.id):[];
+   for(const id of ids){
+    if(seen.has(id))continue;seen.add(id);
+    const e=eventBy(id),t=live().find(x=>x.id===e.taskId);
+    if(e.repeat!=='none'||e.allDay||e.zone!==cal().zone||e.taskId&&(!t||t.state>=5)){warnings.push(e.title+' · требуется ручной перенос');continue}
+    const options=dates.filter(day=>day>=d&&(!t?.due||day<=t.due)).map(day=>loadDay(day,extra)).sort((x,y)=>y.budget-x.budget);
+    const best=options.find(x=>x.budget>=e.duration&&(t||x.meetings<config().limit)&&x.slots.some(([l,r])=>r-l>=e.duration&&cal().instant(x.day,clock(l),e.zone)>Date.now()));
+    if(!best){warnings.push(e.title+' · нет окна');continue}
+    const l=best.slots.find(([l,r])=>r-l>=e.duration&&cal().instant(best.day,clock(l),e.zone)>Date.now())[0];
+    const v={id,day:best.day,time:clock(l),duration:+e.duration};
+    steps.push({...eventStep(n,v,ctx),planned:true});extra.push({...v,title:e.title,taskId:e.taskId})
+   }
+  }
+  return {steps,warnings}
  }
  async function prepare(n,a,ctx){if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
