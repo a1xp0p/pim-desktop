@@ -60,11 +60,12 @@ const dataAI=(()=>{
   const x=a.id&&lookup(a.id);
   return [{tool:n,a,data:true,category:ctx.category,label:x?.title||a.title||a.name||n,before:x?snapshot(x):null}]
  }
- function review(s){if(s.tool.startsWith('category_')&&s.a.id)return '<p>Общая категория · '+esc(catName(s.a.id))+' · '+esc(json(stats(s.a.id)))+' · меняется и папка на диске</p>';return s.before?'<details><summary>До изменения</summary><pre class="letterText">'+esc(s.before.slice(0,4000))+'</pre></details>':''}
+ function review(s){if(s.importRow)return mappingView(s);if(s.tool.startsWith('category_')&&s.a.id)return '<p>Общая категория · '+esc(catName(s.a.id))+' · '+esc(json(stats(s.a.id)))+' · меняется и папка на диске</p>';return s.before?'<details><summary>До изменения</summary><pre class="letterText">'+esc(s.before.slice(0,4000))+'</pre></details>':''}
  async function apply(s,versions){
   check(await notes.finish(),'Сохраните открытую карточку');
   const {a,tool:n}=s,x=lookup(a.id);
   if(s.before)check(x&&snapshot(x)===(versions.get('data:'+x.id)??s.before),'Объект изменился');
+  if(s.importRow&&s.mapping&&json(s.mapping)!==json(s.importRow.mapping))Object.assign(a,mapped(schema(a.type),s.importRow.row,s.mapping));
   if(n==='data_open'){await objects.jump(a.id);return}
   check(writers[n],'Неизвестное изменение '+n);
   const saved=await writers[n](a,x,s.category,n);
@@ -498,6 +499,92 @@ const dataAI=(()=>{
    }
   }draw(id);d.showModal()
  }
+ // Переводы строк и двойные кавычки внутри ячейки не должны сдвигать последующие колонки.
+ function parseCsv(text){
+  text=text.replace(/^\ufeff/,'');
+  const first=text.split(/\r?\n/)[0],sep=[';',',','\t'].sort((x,y)=>first.split(y).length-first.split(x).length)[0];
+  const rows=[];let row=[],s='',quoted=false;
+  for(let i=0;i<text.length;i++){
+   const ch=text[i];
+   if(ch==='"'){if(quoted&&text[i+1]==='"'){s+='"';i++}else quoted=!quoted}
+   else if(!quoted&&ch===sep){row.push(s);s=''}
+   else if(!quoted&&ch==='\n'){row.push(s.replace(/\r$/,''));if(row.some(Boolean))rows.push(row);row=[];s=''}
+   else s+=ch
+  }
+  check(!quoted,'Незакрытые кавычки CSV');if(row.length||s)rows.push([...row,s]);return rows
+ }
+ async function sourceRows(id){
+  const ext=file(id).filename.split('.').pop().toLowerCase();
+  if(ext==='json'){
+   const data=JSON.parse((await textOf(id)).replace(/^\ufeff/,''));
+   check(Array.isArray(data)&&data.length&&data.every(x=>x&&typeof x==='object'&&!Array.isArray(x)),'Нужен массив объектов');return data
+  }
+  const matrix=ext==='csv'?parseCsv(await textOf(id)):await disk(id,'sheet');
+  const keys=check(matrix.shift(),'Нет заголовка').map(x=>String(x).trim());
+  check(keys.every(Boolean)&&new Set(keys).size===keys.length&&matrix.length,'Нужны уникальные заголовки и строки');
+  return matrix.map((r,i)=>{check(r.length<=keys.length,'Лишние колонки в строке '+(i+2));return Object.fromEntries(keys.map((k,j)=>[k,r[j]??'']))})
+ }
+ function mapFields(t,keys,mapping){
+  return Object.fromEntries(keys.map(k=>[k,mapping?.[k]??(['название','наименование','title','name'].includes(norm(k))?'title':t.fields.find(f=>norm(f.label)===norm(k))?.label||'')]))
+ }
+ function mapped(t,row,mapping){
+  const values=Object.create(null);let title='';
+  for(const [k,to] of Object.entries(mapping)){
+   if(!to)continue;
+   if(to==='title'){title=String(row[k]??'').trim();continue}
+   const f=field(t,to);let v=row[k];
+   if(f.kind==='flag')v=['1','да','true'].includes(norm(v));
+   if(['number','percent'].includes(f.kind)&&typeof v==='string')v=v.replace(',','.');
+   values[f.label]=v
+  }
+  return {type:t.id,title,values}
+ }
+ const matches=(t,v)=>records.list().filter(x=>!x.trash&&x.type===t.id&&norm(x.title)===norm(v.title));
+ register(handlers,'import_analyze import_preview import_map_fields import_validate import_find_matches',async(a,c,n)=>{
+  const rows=await sourceRows(a.id),keys=Object.keys(rows[0]);
+  if(n==='import_analyze')return {keys,total:rows.length,sample:rows.slice(0,3)};
+  const t=schema(a.type),mapping=mapFields(t,keys,a.mapping);
+  if(n==='import_map_fields')return mapping;
+  const seen=new Set(),result=rows.map((r,i)=>{
+   try{
+    const v=mapped(t,r,mapping),found=matches(t,v);check(!seen.has(norm(v.title)),'Повтор названия');seen.add(norm(v.title));
+    recordEdit(v,null,c.category,'record_create');
+    return {row:i+2,...v,matches:found.map(title)}
+   }catch(e){return {row:i+2,error:String(e)}}
+  });return {mapping,...page(result.filter(r=>n==='import_validate'?r.error:n==='import_find_matches'?r.matches?.length:true),a)}
+ });
+ register(writers,'import_create_records import_from_excel import_from_csv import_from_json import_update_records',async(a,x,c,n)=>{
+  const found=matches(schema(a.type),a);
+  if(n==='import_update_records')check(found.length===1&&found[0].id===a.id,'Нет однозначного совпадения');
+  else check(!found.length,'Название уже существует');
+  return writers.record_update(a,x,c,a.id?'record_update':'record_create')
+ });
+ async function imports(plan){
+  const rows=[];
+  for(const s of plan.steps){
+   if(!s.tool.startsWith('import_')||s.tool==='import_from_documents'){rows.push(s);continue}
+   const a=s.a,t=schema(a.type),data=await sourceRows(a.id),start=Math.max(0,a.offset||0),keys=Object.keys(data[0]),mapping=mapFields(t,keys,a.mapping);
+   if(data.length>start+40)(plan.warnings??=[]).push('Следующая страница с offset '+(start+40));
+   for(const [i,row] of data.slice(start,start+40).entries()){
+    const v=mapped(t,row,mapping),old=s.tool==='import_update_records'?matches(t,v):[];
+    if(s.tool==='import_update_records'&&old.length!==1){(plan.warnings??=[]).push('Строка '+(i+start+2)+' · нет однозначного совпадения');continue}
+    rows.push({...s,before:old.length?snapshot(old[0]):null,a:{...v,...(a.cat?{cat:a.cat}:{}),...(old.length?{id:old[0].id}:{})},origin:a.id,label:'Строка '+(start+i+2)+' · '+v.title,importRow:{row,mapping}})
+   }
+   check(!s.ref||data.length===1,'Ссылка на пакетный импорт недоступна')
+  }
+  check(rows.length<=400,'Разделите план');return {...plan,steps:rows}
+ }
+ expanders.import_from_documents=(a,c)=>a.records.map(v=>({...steps('record_create',{type:a.type,title:v.title,values:v.values,cat:a.cat||c.category},c)[0],origin:file(v.source).id}));
+ function mappingView(s){
+  const t=schema(s.a.type);
+  return '<details><summary>Сопоставление колонок</summary>'+Object.entries(s.importRow.mapping).map(([k,v])=>'<label>'+esc(k)+' · '+esc(s.importRow.row[k])+'<select data-map="'+esc(k)+'">'+['','title',...t.fields.map(f=>f.label)].map(x=>'<option value="'+esc(x)+'" '+(v===x?'selected':'')+'>'+esc(x==='title'?'Название':x||'Пропустить')+'</option>').join('')+'</select></label>').join('')+'</details>'
+ }
+ const flat=x=>{const {values,...rest}=safe(x);return {...rest,...values}};
+ register(writers,'export_records export_selection export_report',async(a,x,c)=>{
+  const rows=a.records||(a.ids?a.ids.map(find):rowsOf({type:a.type,filter:a.filter})).map(flat);
+  check(rows.length,'Нет данных');
+  return output(a,c,a.format,documentsAI.matrix(rows).map(r=>r.join(' · ')).join('\n'),rows)
+ });
  // Расширения каталога
- return {relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

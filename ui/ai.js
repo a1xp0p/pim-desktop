@@ -430,7 +430,7 @@ function aiWorkspace(){
    let result=await invoke('ai_decide',{token:p.token,approve});
    if(result?.kind==='work'){
     if(!db.allowed.includes(result.tool)||result.args.steps.some(s=>s.permission&&!db.allowed.includes(s.permission)))throw Error('Разрешение отозвано');
-    const edits=[...$('aiDecision').querySelectorAll('.aiStep')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-param]')].map(el=>[el.dataset.param,el.value])));
+    const edits=[...$('aiDecision').querySelectorAll('.aiStep')].map(row=>({...Object.fromEntries([...row.querySelectorAll('[data-param]')].map(el=>[el.dataset.param,el.value])),mapping:Object.fromEntries([...row.querySelectorAll('[data-map]')].map(el=>[el.dataset.map,el.value]))}));
     answer.outcome=await work.execute(result.args.steps,selected,all,edits);
     collect();record(answer.outcome);info('Обработка завершена');return
    }

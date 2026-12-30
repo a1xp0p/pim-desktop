@@ -9,6 +9,15 @@ pub(super) async fn library_read(app:tauri::AppHandle,id:Uuid,mode:String)->Resu
         match mode.as_str(){
             #[cfg(windows)]
             key if key.starts_with("ocr:")=>ocr(&bytes,name.to_lowercase().ends_with(".pdf"),key[4..].parse().unwrap_or(1)).map(Value::String).map_err(|e|format!("Проверьте страницу и языковой пакет OCR Windows · {e}")),
+            "sheet"=>{
+                use calamine::Reader;
+                // Сначала проверяем лимит распаковки, общий с просмотром вложений.
+                ai::document_text(&name,&bytes)?;
+                let mut book=calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).map_err(|e|e.to_string())?;
+                let sheet=book.worksheet_range_at(0).ok_or("Нет листа")?.map_err(|e|e.to_string())?;
+                let rows:Vec<Vec<_>>=sheet.rows().map(|r|r.iter().map(ToString::to_string).collect()).collect();
+                Ok(json!(rows))
+            }
             "text"=>Ok(json!(ai::document_text(&name,&bytes)?)),
             key if key.starts_with("media:")=>{
                 use std::io::{Cursor,Read};

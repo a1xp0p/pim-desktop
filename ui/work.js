@@ -194,6 +194,7 @@ const work=(()=>{
     if(s.needs?.some(k=>!outputs.has(k))){report.push((i+1)+' · пропущено из-за зависимости');continue}
     const a=s.a;
     if(!s.mail)for(const k of ['id','target','parent'])if(a[k]?.startsWith?.('$'))a[k]=outputs.get(a[k].slice(1))||fail('Нет результата связанного шага');
+    if(s.importRow)s.mapping=edits[i]?.mapping;
     for(const [k,v] of Object.entries(edits[i]||{}))if(Object.hasOwn(a,k)&&!s.fixed)a[k]=typeof a[k]==='number'?Number(v):v;
     for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
     if(s.meeting)check(stampOf(eventBy(s.meeting))===s.snapshot,'Встреча изменена');
@@ -731,7 +732,7 @@ const work=(()=>{
    await applyTask(taskStep('task_undo',{},ctx));check(!t.work?.checklist?.length,'Откат чек-листа')
   }finally{desk.prefs.planning=old;cal().replaceEvents(saved)}
  }
- async function prepare(n,a,ctx){if(n==="pim_plan")return composite(a,ctx);if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
+ async function prepare(n,a,ctx){if(n==="pim_plan")return dataAI.imports(composite(a,ctx));if(n.startsWith('import_'))return dataAI.imports({steps:stepsFor(n,a,ctx)});if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
   try{result=await (p.reading?read:prepare)(p.name,p.args,p)}

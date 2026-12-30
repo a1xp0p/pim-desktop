@@ -317,3 +317,17 @@
 Данные · Связи|link_get_graph|r|id|Соседние объекты и рёбра.
 Данные · Связи|link_show_graph|w|id|Открыть интерактивную карту.
 Данные · Связи|link_check_integrity|r||Связи с отсутствующими или удалёнными объектами.
+Данные · Импорт и экспорт|import_analyze|r|id|Колонки, количество и примеры строк первого листа Excel, CSV или JSON.
+Данные · Импорт и экспорт|import_preview|r|id type mapping? offset?|Показать сопоставленные поля и ошибки. mapping задаёт соответствие входной колонки реквизиту, title для названия.
+Данные · Импорт и экспорт|import_map_fields|r|id type|Автоматическое сопоставление колонок.
+Данные · Импорт и экспорт|import_validate|r|id type mapping? offset?|Ошибки строк и дубли.
+Данные · Импорт и экспорт|import_find_matches|r|id type mapping? offset?|Существующие карточки с тем же названием.
+Данные · Импорт и экспорт|import_create_records|w|id type mapping? cat? offset?|Импорт до 40 новых записей с выбором строк.
+Данные · Импорт и экспорт|import_update_records|w|id type mapping? offset?|Обновить однозначно найденные по заголовку записи.
+Данные · Импорт и экспорт|import_from_excel|w|id type mapping? cat? offset?|Импорт первого листа XLS или XLSX.
+Данные · Импорт и экспорт|import_from_csv|w|id type mapping? cat? offset?|Импорт CSV UTF-8.
+Данные · Импорт и экспорт|import_from_json|w|id type mapping? cat? offset?|Импорт массива объектов JSON.
+Данные · Импорт и экспорт|import_from_documents|w|type records cat?|Подготовь записи {source,title,values} на основе прочитанных документов. Создать со ссылками.
+Данные · Импорт и экспорт|export_records|w|type name format cat? filter?|Экспорт в csv, json, xlsx, docx или pdf. cat — назначение.
+Данные · Импорт и экспорт|export_selection|w|ids name format cat?|Экспорт выбранных карточек в хранилище.
+Данные · Импорт и экспорт|export_report|w|name format records cat?|Сохранить строки отчёта.
