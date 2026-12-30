@@ -37,10 +37,10 @@ function objectLinks(){
   }
   return set
  }
- async function change(a,b,remove){
+ async function change(a,b,remove,relation){
   if(a===b||!a||!b)return;
   const next=edges.filter(e=>!(e.a===a&&e.b===b||e.a===b&&e.b===a));
-  if(!remove)next.push({a,b});
+  if(!remove)next.push({a,b,relation});
   else if(agenda.mail.entries().some(m=>m.id===a&&m.task===b||m.id===b&&m.task===a))next.push({a,b,removed:true});
   await invoke('agenda_save',{area:'links',data:next});edges=next
  }
@@ -90,5 +90,5 @@ function objectLinks(){
   };
   draw(false)
  }
- return {panel,jump,related,change,catalog,async init(){edges=await invoke('agenda_load',{area:'links'})||[]}}
+ return {edges:()=>edges,panel,jump,related,change,catalog,async init(){edges=await invoke('agenda_load',{area:'links'})||[]}}
 }

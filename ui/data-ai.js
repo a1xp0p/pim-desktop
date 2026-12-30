@@ -465,6 +465,39 @@ const dataAI=(()=>{
   const items=all().filter(x=>x.cat===src&&!x.trash);
   return [...expanders.data_move_many({ids:items.map(x=>x.id),cat:dest},c),{tool:'category_merge',data:true,a:{id:src,target:dest},label:'Удалить только опустевшую категорию · '+catName(src)}]
  };
+ const obj=id=>check(objects.catalog().find(x=>x.id===id),'Нет объекта '+id);
+ const relations=['Относится к','Создано на основании','Является приложением','Является версией','Зависит от','Заменяет','Подтверждает','Противоречит','Требует выполнения','Ответственный'];
+ function graph(id){
+  const root=obj(id),nodes=[root,...related(id)],keys=new Set(nodes.map(x=>x.id));
+  const links=objects.edges().filter(e=>!e.removed&&keys.has(e.a)&&keys.has(e.b));
+  for(const x of nodes.slice(1))if(!links.some(e=>[e.a,e.b].includes(id)&&[e.a,e.b].includes(x.id)))links.push({a:id,b:x.id});
+  return {nodes,links}
+ }
+ handlers.link_get=handlers.link_get_graph=a=>graph(a.id);
+ handlers.link_suggest=a=>objects.catalog().filter(v=>v.id!==a.id&&!objects.related(a.id).has(v.id)).map(v=>({...v,score:similarity(words(v.title),words(obj(a.id).title))})).filter(v=>v.score).sort((a,b)=>b.score-a.score).slice(0,20);
+ handlers.link_find_path=a=>{
+  const queue=[[a.id]],seen=new Set([a.id]);
+  const ids=new Map(objects.catalog().map(x=>[x.id,x]));
+  while(queue.length){const path=queue.shift(),id=path.at(-1);if(id===a.target)return path.map(k=>ids.get(k));
+   for(const to of objects.related(id))if(!seen.has(to)&&ids.has(to)){queue.push([...path,to]);seen.add(to)}
+  }return []
+ };
+ handlers.link_find_orphans=a=>page(select(a).filter(x=>!objects.related(x.id).size).map(title),a);
+ handlers.link_check_integrity=()=>{const ids=new Set(objects.catalog().map(x=>x.id));return objects.edges().filter(e=>!e.removed&&(!ids.has(e.a)||!ids.has(e.b)))};
+ expanders.link_create_many=(a,c)=>a.records.flatMap(v=>steps('link_create',pick(v,['id','target','relation']),c));
+ writers.link_create=async a=>{check(a.id!==a.target);await objects.change(obj(a.id).id,obj(a.target).id,false,a.relation||relations[0])};
+ writers.link_remove=a=>objects.change(a.id,a.target,true);
+ writers.link_show_graph=a=>showGraph(a.id);
+ function showGraph(id){
+  const d=document.createElement('dialog');document.body.append(d);d.onclose=()=>d.remove();
+  function draw(key){
+   const {nodes,links}=graph(key),points=new Map(nodes.map((x,i)=>[x.id,i?[180+145*Math.cos(i*2*Math.PI/(nodes.length-1)),155+126*Math.sin(i*2*Math.PI/(nodes.length-1))]:[180,155]]));
+   d.innerHTML='<button data-close>Закрыть</button><h2>'+esc(nodes[0].title)+'</h2><svg width="360" height="310">'+links.map(e=>{const [x,y]=points.get(e.a),[l,r]=points.get(e.b);return '<line x1="'+x+'" y1="'+y+'" x2="'+l+'" y2="'+r+'" stroke="#8da7b7"/>'}).join('')+nodes.map((v,i)=>{const [x,y]=points.get(v.id);return '<g data-node="'+i+'" style="cursor:pointer"><circle cx="'+x+'" cy="'+y+'" r="13" fill="#276e99"/><text x="'+x+'" y="'+(y+4)+'" fill="white" text-anchor="middle">'+(i+1)+'</text><title>'+esc(v.title)+'</title></g>'}).join('')+'</svg>'+nodes.map((x,i)=>'<div><button data-node="'+i+'">'+(i+1)+' · '+esc(x.title)+'</button><button data-open="'+i+'">Открыть</button></div>').join('')+links.map(e=>'<p>'+esc(obj(e.a).title+' → '+(e.relation||relations[0])+' → '+obj(e.b).title)+'</p>').join('');
+   d.onclick=e=>{const a=e.target.closest('[data-node],button')?.dataset;if(!a)return;
+    if(a.node!=null)draw(nodes[+a.node].id);else{d.close();if(a.open!=null)objects.jump(nodes[+a.open].id).catch(err=>status(String(err),true))}
+   }
+  }draw(id);d.showModal()
+ }
  // Расширения каталога
- return {refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
