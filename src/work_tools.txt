@@ -347,3 +347,5 @@
 Данные · Отчёты и диаграммы|report_export_pdf|w|id name cat?|Печатный PDF.
 Данные · Индекс и поиск|knowledge_reindex|r|kind? cat?|Обновить локальный индекс активных данных в памяти, исключая недоступные файлы.
 Данные · Индекс и поиск|data_fulltext_search|r|query kind? cat? tags? offset?|Поиск по словам с фрагментами и UUID источников.
+Данные · Смысловой поиск|data_semantic_search|r|query kind? cat? offset?|Локальный поиск по контекстам слов и синонимам.
+Данные · Смысловой поиск|knowledge_search|r|query mode? kind? cat? tags? offset?|Поиск с источниками. mode text, semantic или hybrid.

@@ -680,7 +680,7 @@ const dataAI=(()=>{
  handlers.knowledge_reindex=a=>buildIndex(select(a),true);
  handlers.data_fulltext_search=a=>searchIndex(a);
  function searchUI(){
-  const d=dialog('Поиск по материалам','<label>Запрос<input name="query"></label><select name="mode"><option value="text">По словам</option></select><button data-run>Найти</button><section></section>'),out=d.querySelector('section');
+  const d=dialog('Поиск по материалам','<label>Запрос<input name="query"></label><select name="mode"><option value="text">По словам</option><option value="semantic">По смыслу</option><option value="hybrid">Гибридный</option></select><button data-run>Найти</button><section></section>'),out=d.querySelector('section');
   d.querySelector('[data-run]').onclick=async()=>{
    try{
     out.textContent='Подготовка индекса…';
@@ -690,6 +690,36 @@ const dataAI=(()=>{
    }catch(e){out.textContent=String(e)}
   }
  }
+ // Локальная модель распределительной семантики. Строим разреженные векторы
+ // контекстов по совместной встречаемости в окне ±4 слова. Веса PPMI неотрицательны.
+ function semantic(rows,query,mode){
+  const groups=['договор контракт соглашение','компьютер пк ноутбук','лицензия подписка продление','бэкап backup резервирование резервный','оплата платеж стоимость цена','срок дедлайн дата','ошибка сбой проблема неисправность','письмо почта email','инструкция руководство описание','встреча совещание собрание','сотрудник работник исполнитель','оборудование техника устройство'];
+  const stem=w=>w.length<5?w:w.replace(/(иями|ами|ого|ому|ыми|ой|ая|ия|ые|ый|ий|ое|ах|ам|ов|ей|ом|ю|а|е|у|ы|и|я)$/,'');
+  const dict=new Map();groups.forEach((g,i)=>g.split(' ').forEach(w=>dict.set(stem(w),'#'+i)));
+  const tokenize=s=>(norm(s).match(/[\p{L}\d]{2,}/gu)||[]).filter(w=>!['для','что','как','или','на','об','из','по','за','это'].includes(w)).map(w=>dict.get(stem(w))||stem(w));
+  const q=new Set(tokenize(query)),freq=new Map(),co=new Map(),targets=new Set(q);
+  const docs=rows.map(r=>tokenize(index.get(r.id).text.slice(0,20000)));let total=0;
+  const inc=(m,k)=>m.set(k,(m.get(k)||0)+1);
+  for(const tokens of docs)for(const [i,t] of tokens.entries()){
+   inc(freq,t);total++;if(q.has(t))tokens.slice(Math.max(0,i-8),i+9).forEach(w=>targets.add(w))
+  }
+  for(const tokens of docs)for(const [i,t] of tokens.entries())if(targets.has(t)){
+   if(!co.has(t))co.set(t,new Map());
+   for(let j=Math.max(i-4,0);j<=Math.min(i+4,tokens.length-1);j++)if(i!==j)inc(co.get(t),tokens[j])
+  }
+  const dot=(a,b)=>{let v=0;for(const [w,x] of a)v+=x*(b.get(w)||0);return v};
+  const normalize=m=>{const len=Math.sqrt(dot(m,m))||1;for(const [k,v] of m)m.set(k,v/len)};
+  for(const [w,vec] of co){for(const [k,v] of vec)vec.set(k,Math.max(0,Math.log(v*total/(8*freq.get(k)*freq.get(w)))));normalize(vec)}
+  const score=new Map();
+  for(const [t,v] of co)score.set(t,q.has(t)?1:Math.max(0,...[...q].map(w=>co.has(w)?dot(v,co.get(w))*.6:0)));
+  rows.forEach((r,i)=>{
+   const hits=[...new Set(docs[i])].map(w=>score.get(w)||0).filter(v=>v>.12).sort((a,b)=>b-a).slice(0,q.size);
+   const sim=hits.reduce((s,v)=>s+v,0)/(q.size||1);
+   r.rank=mode==='hybrid'?r.rank/3+sim:sim
+  })
+ }
+ handlers.data_semantic_search=a=>searchIndex(a,'semantic');
+ handlers.knowledge_search=a=>searchIndex(a,a.mode||'hybrid');
  // Расширения каталога
  return {imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
