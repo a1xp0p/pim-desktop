@@ -48,12 +48,13 @@ function mailWorkspace(ui){
   const ownerId=source?.box||box;
   if(!ownerId)throw Error('Выберите ящик для настройки правил');
   const condition=(key,title,value,flag)=>`<label class="personCheck"><input type="checkbox" name="${flag}" ${!r||(r[flag]??!!value)?'checked':''}>${title}</label><input aria-label="${title}" name="${key}" value="${esc(value||'')}">`;
-  modal('Правило для входящих',condition('from','Отправитель содержит',source?.from??r?.from,'useFrom')+condition('subject','Тема содержит',source?.subject??r?.subject,'useSubject')+`<label>Переместить в<select name="destination"><option value="">Оставить во входящих</option>${data.folders.filter(f=>f.box===ownerId).map(f=>`<option value="${f.id}" ${r?.destination===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select></label>
+  modal('Правило для входящих',condition('from','Отправитель содержит',source?.from??r?.from,'useFrom')+condition('subject','Тема содержит',source?.subject??r?.subject,'useSubject')+`<label>Переместить в<select name="destination"><option value="">Оставить во входящих</option><option value="archive" ${r?.destination==='archive'?'selected':''}>Архив</option>${data.folders.filter(f=>f.box===ownerId).map(f=>`<option value="${f.id}" ${r?.destination===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select></label>
+   <label class="personCheck"><input type="checkbox" name="markRead" ${r?.markRead?'checked':''}>Пометить прочитанным</label>
    <label class="personCheck"><input type="checkbox" name="task" ${!r||r.task!==false?'checked':''}>Создать задачу</label><select name="cat">${catOptions(r?.cat)}</select><label class="personCheck"><input type="checkbox" name="existing">Применить ко всем письмам во Входящие</label>`,async v=>{
    v.useFrom=!!(v.useFrom&&v.from.trim());v.useSubject=!!(v.useSubject&&v.subject.trim());
    const apply=v.existing;delete v.existing;
    if(!v.useFrom&&!v.useSubject)throw Error('Укажите хотя бы одно условие');
-   v.task=!!v.task;if(!v.task&&!v.destination)throw Error('Выберите действие');
+   v.markRead=!!v.markRead;v.task=!!v.task;if(!v.task&&!v.destination&&!v.markRead)throw Error('Выберите действие');
    const item=r||{id:uuid(),box:ownerId};Object.assign(item,v);
    if(!r)data.rules.push(item);
    await commit();
@@ -61,7 +62,7 @@ function mailWorkspace(ui){
    if(apply){
     for(const m of data.messages.filter(m=>m.folder==='inbox'&&accepts(item,m))){
      if(item.task)await makeTask(m,item.cat);
-     if(item.destination)m.folder=item.destination
+     applyRule(item,m)
     }
     await commit()
    }
@@ -83,15 +84,20 @@ function mailWorkspace(ui){
    for(const m of data.messages.filter(inBox)){
     if(m.folder===f.id)m.folder=m.origin||'inbox';if(m.previous===f.id)m.previous=m.origin||'inbox';
    }
-   data.rules=data.rules.filter(r=>r.destination!==f.id||r.task!==false);
+   data.rules=data.rules.filter(r=>r.destination!==f.id||r.task!==false||r.markRead);
    for(const r of data.rules)if(r.destination===f.id)r.destination='';
    await commit();switchFolder('inbox')
   },'Удалить')
  }
  async function move(m,target){
-  if(!m||m.box!==box||!custom().some(f=>f.id===target)||['draft','outbox','trash'].includes(m.folder))return;
-  if(folders[m.folder])m.origin=m.folder;
-  m.folder=target;await commit();selectedId='';render()
+  // В общем списке письмо остаётся в своём ящике. Для восстановления запоминаем и пользовательскую папку.
+  if(!m||m.folder===target||m.folder==='trash')return;
+  if(target==='trash')m.previous=m.folder;
+  else if(target!=='archive'){
+   if(m.box!==box||!custom().some(f=>f.id===target))return;
+   if(folders[m.folder])m.origin=m.folder;
+  }
+  m.folder=target;await commit();if(selectedId===m.id)selectedId='';render()
  }
  function removeBox(a){
   modal('Удалить ящик?',`<p>${esc(a.email)}</p>Будут удалены его локальные письма, черновики, папки, правила и пароль. На сервере письма сохранятся.`,async()=>{
@@ -152,6 +158,11 @@ function mailWorkspace(ui){
  }
  function matchRule(m){return data.rules.find(r=>accepts(r,m))}
 
+ // Одинаковая обработка новых писем и уже загруженных входящих. Старые правила сохраняют статус чтения.
+ function applyRule(r,m){
+  if(r.markRead)m.read=true;
+  if(r.destination==='archive'||data.folders.some(f=>f.box===m.box&&f.id===r.destination))m.folder=r.destination;
+ }
  async function receive(auto=false){
   if(polling)return;
   polling=true;let received=0,skipped=0;const errors=[];
@@ -165,7 +176,7 @@ function mailWorkspace(ui){
      received+=fresh.length;skipped+=result.skipped;
      for(const m of fresh){
       const r=matchRule(m);
-      if(r?.destination&&data.folders.some(f=>f.box===a.id&&f.id===r.destination))m.folder=r.destination;
+      if(r)applyRule(r,m);
      }
      data.messages.unshift(...fresh);if(fresh.length)await commit();
      for(const m of fresh){const r=matchRule(m);if(r&&r.task!==false)await makeTask(m,cats.some(c=>c.id===r.cat)?r.cat:cats[0].id)}
@@ -305,7 +316,33 @@ function mailWorkspace(ui){
   }
   paintImages(content)
  }
+ const canArchive=m=>m&&!['archive','trash','draft','outbox'].includes(m.folder);
+ // Меню привязано к строке под курсором. Открывать и отмечать письмо прочитанным для команды не нужно.
+ function letterMenu(e){
+  const row=e.target.closest('.mailRow');
+  if(!row)return;
+  e.preventDefault();
+  const m=data.messages.find(x=>x.id===row.dataset.msg);
+  if(!m||busy)return;
+  body.querySelector('.letterMenu')?.remove();
+  const menu=document.createElement('div');
+  menu.className='letterMenu';menu.popover='auto';
+  const received=!!m.remote,deleted=m.folder==='trash';
+  for(const [act,label,enabled] of [
+   ['fromLetter','＋ Правило',received],['archive','＋ В архив',canArchive(m)],['trash','Удалить',!deleted],
+   ['forward','Переслать',!deleted],['task',m.task?'Открыть задачу':'＋ Задача',!deleted],
+   ['contact','＋ Контакт',received],['reply','Ответить',!deleted&&!!(received||m.to)]
+  ]){
+   const b=document.createElement('button');
+   b.dataset.act=act;b.dataset.letter=m.id;b.textContent=label;b.disabled=!enabled;menu.append(b);
+  }
+  body.append(menu);menu.showPopover();
+  menu.style.left=Math.max(0,Math.min(e.clientX,innerWidth-menu.offsetWidth-6))+'px';
+  menu.style.top=Math.max(0,Math.min(e.clientY,innerHeight-menu.offsetHeight-6))+'px';
+  menu.ontoggle=()=>{if(!menu.matches(':popover-open'))menu.remove()};
+ }
  function list(){
+  body.oncontextmenu=letterMenu;
   const q=query();
   const rows=(q?matches(q):data.messages.filter(m=>inBox(m)&&m.folder===folder&&(!onlyUnread||!m.read))).sort((a,b)=>b.at-a.at);
   body.innerHTML=`<div class="listTitle"><h2>${q?'Поиск по ящикам':esc(folders[folder]||custom().find(f=>f.id===folder)?.name||'')}</h2><span>${rows.length}</span>${folder==='trash'&&!q?'<button data-act="clear">Очистить</button>':''}</div>`+
@@ -318,21 +355,23 @@ function mailWorkspace(ui){
   if(target){if(box||!folders[target.folder])box=target.box;folder=target.folder;selectedId=id;onlyUnread=false;if(!target.read){target.read=true;dirty=true;run(commit)()}}
   const a=account(),any=data.accounts.length;
   left.onclick=body.onclick=top.onclick=right.onclick=click;body.scrollTop=right.scrollTop=0;
-  left.innerHTML=`<div class="mailActions"><button data-act="addBox">＋ Ящик</button><button data-folder="contacts">Контакты</button><button data-folder="rules">Правила</button><button data-act="settings" ${a?'':'disabled'}>Настройка ящика</button><button data-act="deleteBox" ${a?'':'disabled'}>Удалить ящик</button></div>
-   <div class="cap">Ящики</div><button data-box="" class="${!box?'active':''}">Все</button>${data.accounts.map(o=>`<button class="${o.id===box?'active':''}" data-box="${o.id}">${esc(o.email)}</button>`).join('')}
-   ${any?'<hr>'+Object.entries(folders).map(([k,v])=>`<button data-folder="${k}" class="${folder===k?'active':''}">${v}<span>${data.messages.filter(m=>inBox(m)&&m.folder===k&&(k!=='inbox'||!m.read)).length||''}</span></button>`).join(''):''}
+  const unread=new Map();
+  for(const m of data.messages)if(m.folder==='inbox'&&!m.read)unread.set(m.box,(unread.get(m.box)||0)+1);
+  left.innerHTML=`<div class="mailActions"><button data-act="addBox">＋ Ящик</button><button data-folder="rules">Правила</button><button data-act="settings" ${a?'':'disabled'}>Настройка ящика</button><button data-act="deleteBox" ${a?'':'disabled'}>Удалить ящик</button></div>
+   <div class="cap">Ящики</div><button data-box="" class="${!box?'active':''}">Все</button>${data.accounts.map(o=>`<button class="${o.id===box?'active':''}" data-box="${o.id}">${esc(o.email)} (${unread.get(o.id)||0})</button>`).join('')}
+   ${any?'<hr>'+Object.entries(folders).map(([k,v])=>`<button ${['archive','trash'].includes(k)?`data-drop="${k}"`:''} data-folder="${k}" class="${folder===k?'active':''}">${v}<span>${data.messages.filter(m=>inBox(m)&&m.folder===k&&(k!=='inbox'||!m.read)).length||''}</span></button>`).join(''):''}
    ${a?`<hr><div class="cap">Мои папки</div>${custom().map(f=>`<div class="customFolder" data-drop="${f.id}"><button data-folder="${f.id}" class="${folder===f.id?'active':''}">${esc(f.name)}<span>${data.messages.filter(m=>m.folder===f.id).length||''}</span></button><button data-rename="${f.id}" title="Переименовать">✎</button><button data-delete="${f.id}" title="Удалить папку">×</button></div>`).join('')}<button data-act="newFolder">＋ Папка</button>`:''}`;
   body.ondragstart=e=>{const b=e.target.closest('[data-msg]');if(b)e.dataTransfer.setData('application/x-pim-letter',b.dataset.msg)};
   left.ondragover=e=>{const row=e.target.closest('[data-drop]');if(row&&e.dataTransfer.types.includes('application/x-pim-letter')){e.preventDefault();row.classList.add('over')}};
   left.ondragleave=e=>e.target.closest('[data-drop]')?.classList.remove('over');
   left.ondrop=e=>{const row=e.target.closest('[data-drop]');if(!row)return;e.preventDefault();row.classList.remove('over');const id=e.dataTransfer.getData('application/x-pim-letter');operate(()=>move(data.messages.find(x=>x.id===id),row.dataset.drop))};
   top.innerHTML=`<button class="primary" data-act="new">＋ Написать</button>${any?'<button class="outline" data-act="receive">Получить</button>':''}${folder==='inbox'&&any?`<button data-act="filter" class="${onlyUnread?'active':''}">Непрочитанные</button><button data-act="fromLetter" ${active()?'':'disabled'}>＋ Правило</button>`:''}`;
-  if(any&&folder!=='contacts'&&folder!=='rules')top.insertAdjacentHTML('beforeend','<button data-act="readAll">Прочитать все</button>');
+  if(any&&folder!=='contacts'&&folder!=='rules')top.insertAdjacentHTML('beforeend',`<button data-act="archive" ${canArchive(active())?'':'disabled'}>В архив</button><button data-act="readAll">Прочитать все</button>`);
   if(['contacts','rules'].includes(folder)){
    const contacts=folder==='contacts';
    const items=contacts?people:data.rules.filter(inBox);
    body.innerHTML=`<h2>${contacts?'Контакты':'Правила обработки'}</h2><button class="outline" data-act="addItem">＋ ${contacts?'Контакт':'Правило'}</button>`+
-    items.map(x=>`<div class="directoryRow"><button data-edit="${x.id}">${esc(contacts?x.name+' · '+(x.routes.email||''):[x.from,x.subject].filter(Boolean).join(' · ')+' → '+[data.folders.find(f=>f.id===x.destination)?.name,x.task!==false?catName(x.cat):''].filter(Boolean).join(', '))}</button>${contacts&&x.routes.email?`<button data-write="${x.id}">Написать</button>`:''}<button data-del="${x.id}" title="Удалить">×</button></div>`).join('');
+    items.map(x=>`<div class="directoryRow"><button data-edit="${x.id}">${esc(contacts?x.name+' · '+(x.routes.email||''):[x.from,x.subject].filter(Boolean).join(' · ')+' → '+[x.destination==='archive'?'Архив':data.folders.find(f=>f.id===x.destination)?.name,x.markRead?'Прочитано':'',x.task!==false?catName(x.cat):''].filter(Boolean).join(', '))}</button>${contacts&&x.routes.email?`<button data-write="${x.id}">Написать</button>`:''}<button data-del="${x.id}" title="Удалить">×</button></div>`).join('');
    right.innerHTML=contacts?'<h2>Адресная книга</h2>Общий справочник контактов PIM.':'<h2>Сортировка писем</h2>Выберите ящик и задайте правила. При получении применяется первое совпадение.';return
   }
   if(!any){
@@ -348,7 +387,9 @@ function mailWorkspace(ui){
  });
  function click(e){
   const b=e.target.closest('button');if(!b)return;
-  const d=b.dataset,m=active(),a=account();
+  const d=b.dataset,m=d.letter?data.messages.find(x=>x.id===d.letter):active(),a=account();
+  if(d.letter&&!m)return;
+  b.closest('.letterMenu')?.hidePopover();
   if(d.format)return;
   if(d.preview!==undefined)return openAttachment(m.parts[+d.preview]);
   if(d.act==='contact')return run(()=>desk.contact(null,{name:m.sender||m.from,routes:{email:m.from}}))();
@@ -393,8 +434,8 @@ function mailWorkspace(ui){
     case 'reply':return create(m.remote?m.from:m.to,m);
     case 'task':return modal('Создать задачу',`<p>${esc(subject(m))}</p><select name="cat">${catOptions()}</select>`,async v=>{await makeTask(m,v.cat);render()},'Создать');
     case 'unread':m.read=false;selectedId='';await commit();return render();
-    case 'draft':case 'trash':case 'restore':case 'archive':case 'inbox':
-     if(d.act==='trash')m.previous=m.folder;
+    case 'archive':case 'trash':return move(m,d.act);
+    case 'draft':case 'restore':case 'inbox':
      m.folder=d.act==='restore'?m.previous:d.act;await commit();return switchFolder(m.folder,m.id);
    }
   });
@@ -454,9 +495,40 @@ function mailWorkspace(ui){
    // Проверяем перенос реальным обработчиком drop и сохранение UID после очистки.
    const target=data.folders[0],source={...m,id:uuid(),folder:'inbox',remote:uuid(),read:false};
    data.messages.push(source);switchFolder('inbox');
+   // Команда меню не должна открывать письмо или сбрасывать признак непрочитанного.
+   const mailRow=()=>body.querySelector('[data-msg="'+source.id+'"]');
+   const count=()=>left.querySelector('[data-box="'+source.box+'"]').textContent;
+   if(!count().endsWith('(1)')||left.querySelector('[data-folder=contacts]'))throw Error('mail sidebar');
+   mailRow().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+   if(body.querySelectorAll('.letterMenu button').length!==7)throw Error('letter menu');
+   body.querySelector('.letterMenu [data-act=archive]').click();
+   async function settled(){
+    await Promise.resolve();
+    for(let i=0;i<150&&busy;i++)await new Promise(ok=>setTimeout(ok,20));
+   }
+   await settled();
+   if(source.read||source.folder!=='archive'||!count().endsWith('(0)'))throw Error('menu archive');
+   box='';switchFolder('archive');
+   async function dropInto(key){
+    const dataTransfer=new DataTransfer();
+    body.ondragstart({target:mailRow(),dataTransfer});
+    left.ondrop({target:left.querySelector('[data-drop="'+key+'"]'),dataTransfer,preventDefault(){}});
+    await settled();
+   }
+   await dropInto('trash');
+   if(source.folder!=='trash'||source.previous!=='archive')throw Error('drop trash');
+   switchFolder('trash',source.id);right.querySelector('[data-act=restore]').click();await settled();
+   if(source.folder!=='archive')throw Error('restore archive');
+   source.folder='inbox';switchFolder('inbox');
+   await dropInto('archive');
+   if(source.folder!=='archive'||source.box!==data.accounts[0].id)throw Error('drop archive');
+   box=source.box;source.folder='inbox';switchFolder('inbox',source.id);
+   top.querySelector('[data-act=archive]').click();await settled();
+   if(source.folder!=='archive')throw Error('toolbar archive');
+   source.folder='inbox';switchFolder('inbox');
    const dragData=new DataTransfer();
    body.ondragstart({target:body.querySelector('[data-msg="'+source.id+'"]'),dataTransfer:dragData});
-   left.ondrop({target:left.querySelector('[data-drop]'),dataTransfer:dragData,preventDefault(){}});
+   left.ondrop({target:left.querySelector('.customFolder[data-drop]'),dataTransfer:dragData,preventDefault(){}});
    for(let i=0;i<100&&(busy||source.folder==='inbox');i++)await new Promise(ok=>setTimeout(ok,20));
    if(source.folder!==target.id)throw Error('mail drop');
    source.folder='inbox';source.read=false;switchFolder('inbox');
@@ -493,6 +565,13 @@ function mailWorkspace(ui){
    fieldsRule.from.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,cancelable:true,bubbles:true}));
    for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
    if($('agendaDialog').open||source.folder!==target.id||data.rules.at(-1).useSubject||m.folder!=='draft')throw Error('apply inbox rule');
+   source.folder='inbox';source.read=false;switchFolder('inbox');
+   rule(data.rules.at(-1));
+   const revised=$('agendaDialog').firstChild;
+   revised.elements.markRead.checked=true;revised.elements.destination.value='archive';
+   revised.elements.existing.checked=true;revised.requestSubmit();
+   for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
+   if(!source.read||source.folder!=='archive')throw Error('archive read rule');
    source.folder='trash';switchFolder('trash');clearTrash();
    $('agendaDialog').querySelector('form').requestSubmit();
    for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));

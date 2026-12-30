@@ -369,7 +369,7 @@ mod tests {
             ),
             (
                 "mail.json",
-                json!({"accounts":[],"messages":[],"rules":[{"useFrom":true,"useSubject":false}]}),
+                json!({"accounts":[],"messages":[],"rules":[{"useFrom":true,"useSubject":false},{"markRead":true,"destination":"archive","task":false}]}),
             ),
             (
                 "layout.json",

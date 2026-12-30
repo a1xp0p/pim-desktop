@@ -102,3 +102,7 @@
 #weekPointer{right:0;border:5px solid transparent;border-left-color:#c87a31;transform:translate(5px,-50%)}
 @container(max-width:470px){.weekGrid{grid-template-columns:37px repeat(7,minmax(0,1fr))}#agenda .weekDates button{flex-direction:column;gap:0;font-size:11px}#agenda .weekScale small{padding-right:3px;font-size:10px}}
 #weekPointer:not([style]){display:none}
+#agenda .letterMenu{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--line);border-radius:9px;background:white;color:inherit;box-shadow:0 6px 24px #172b4030;max-height:calc(100vh - 12px);overflow:auto}
+#agenda .letterMenu button{display:block;width:100%;text-align:left;min-width:170px}
+#agenda .letterMenu button:enabled:hover,#agendaLeft [data-drop].over{background:var(--soft);color:#164e49}
+#agendaLeft [data-drop].over{outline:2px solid var(--gold)}
