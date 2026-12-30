@@ -172,7 +172,7 @@ function recordWorkspace(){
    if(!$('noteList').innerText.includes('Пример записи'))throw Error('record search')
   }finally{localFilter='';notes.filterKind('all');await save(before);await notes.switchTo(false)}
  }
- return {manager,card,test,typeOf,display,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
+ return {schemas:()=>db.types,manager,card,test,typeOf,display,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
   list:()=>db.items.map(n=>{
    const t=typeOf(n.type);
    return {...n,custom:t.name,body:[t.name,...t.fields.map(f=>f.label+' '+display(n,f))]}

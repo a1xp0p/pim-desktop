@@ -11,10 +11,12 @@ type Response = (Uuid, oneshot::Sender<Value>);
 
 fn property(name: &str) -> Value {
     match name {
-        "ids" | "notify" | "participants" | "weekdays" | "items" | "minutesList" | "names"
+        "tags" | "columns" | "ids" | "notify" | "participants" | "weekdays" | "items" | "minutesList" | "names"
         | "available" => {
             json!({"type":"array","maxItems":100,"items":{"type":if matches!(name,"weekdays"|"minutesList"){"integer"}else{"string"}}})
         }
+        "values"|"filter"|"options"|"mapping"|"schema"=>json!({"type":"object"}),
+        "unique"|"required"|"recursive"=>json!({"type":"boolean"}),
         "methods" => json!({"type":"object","description":"Канал по UUID участника"}),
         "actions" | "records" => json!({"type":"array","maxItems":40,"items":{"type":"object"}}),
         "star" | "trash" | "done" | "allDay" | "split" | "share" | "workdays" | "enabled" => {
@@ -68,7 +70,7 @@ pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {
                     | "task_create"
                     | "calendar_search"
                     | "calendar_create"
-                    | "planner_plan_day"
+                    | "data_search" | "record_get_schema" | "planner_plan_day"
                     | "pim_plan"
                     | "task_list_assignees"
                     | "task_list_categories"
@@ -91,6 +93,7 @@ pub(super) fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
     for (k, v) in a.as_object().ok_or(invalid)? {
         let prop = &p["properties"][k];
         let ok = match field(prop, "type") {
+            "object" if k!="methods"=> v.is_object(),
             "object" => v
                 .as_object()
                 .is_some_and(|o| o.values().all(Value::is_string)),

@@ -10,6 +10,7 @@ const ROOT: &[&str] = &[
     "people.json",
     "storage.json",
     "layout.json",
+    "library.json",
     "records.json",
     "calendar.json",
     "services.json",
@@ -237,6 +238,7 @@ fn import(p: &Profile, src: &Path, work: &Path) -> Result<Uuid> {
         ("mail", &["accounts", "messages", "rules"][..]),
         ("talk", &["messages"]),
         ("records", &["types", "items"]),
+        ("library", &[]),
         ("preferences", &[]),
         ("ai", &[]),
     ] {

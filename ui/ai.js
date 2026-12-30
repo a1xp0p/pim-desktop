@@ -154,8 +154,8 @@ function aiWorkspace(){
   const groups={'Общие':{},'Задачи':{},'Календарь':{},'Почта':{},'Коммуникации':{},'Данные':{}};
   for(const t of tools){
    const n=t.name,mail=n.startsWith('mail_')||n==='draft_reply';
-   const group=groups[/^(calendar_|reminder_|planner_|meeting_)/.test(n)?'Календарь':/^(control_|task_)/.test(n)?'Задачи':mail?'Почта':n==='calendar_read'?'Календарь':n==='contact_read'?'Коммуникации':n.includes('task')?'Задачи':n.includes('note')?'Данные':'Общие'];
-   const section=t.section||(mail?'Письма и правила':'');
+   const group=groups[dataAI.owns(n)?'Данные':/^(calendar_|reminder_|planner_|meeting_)/.test(n)?'Календарь':/^(control_|task_)/.test(n)?'Задачи':mail?'Почта':n==='calendar_read'?'Календарь':n==='contact_read'?'Коммуникации':n.includes('task')?'Задачи':n.includes('note')?'Данные':'Общие'];
+   const section=t.section?.replace(/^Данные · /,'')||(mail?'Письма и правила':'');
    const reading=t.reading||['read','search','calendar_read','contact_read','mail_search','mail_read'].includes(n);
    (group[section]??=[]).push(`<label class="aiCheck"><input type="checkbox" name="${n}" ${db.allowed.includes(n)?'checked':''}><span>${esc(t.description)}<small>${reading?'Чтение':'Предложение'} · ${n}</small></span></label>`)
   }
@@ -267,7 +267,7 @@ function aiWorkspace(){
  // Разделяем историю по ящику и подключению, даже если пользователь открыл старый диалог.
  let mailSession=uid();
  const mailBox=$('aiMailbox');
- $('aiWork').onchange=()=>{isolation();if($('aiWork').checked&&!db.allowed.some(n=>/^(task|calendar|control|planner|meeting|reminder)_/.test(n)))permissions()};
+ $('aiWork').onchange=()=>{isolation();if($('aiWork').checked&&!db.allowed.some(n=>dataAI.owns(n)||/^(task|calendar|control|planner|meeting|reminder)_/.test(n)))permissions()};
  const sourceKey=mcp=>($('aiWork').checked?'work:':'')+(mailBox.value?'mail:'+mailBox.value+':':'')+(mcp?.id||'pim');
  function resetMail(){$('aiWork').checked=false;mailBox.value='';$('aiMailHint').hidden=true}
  mailBox.onchange=()=>{
@@ -538,7 +538,7 @@ function aiWorkspace(){
   const template=extras.selected(availableTemplates());
   const prompt=aiQuery($('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':r.files.length?'Проанализируй вложения':''),r.scope,r.mcp);
   const plan=await invoke('ai_preview',{request:{...r,history:[...r.history,{role:'user',content:prompt}]}});
-  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.work_access?'<p>Задачи и календарь всего профиля · разрешённые инструменты</p>':''}${r.mailbox?'<p>Почта · '+esc(mailBox.selectedOptions[0].textContent)+' · '+esc(r.allowed.filter(k=>k.startsWith('mail_')).join(', '))+'</p>':''}${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
+  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.work_access?'<p>Задачи, календарь и данные профиля · разрешённые инструменты</p>':''}${r.mailbox?'<p>Почта · '+esc(mailBox.selectedOptions[0].textContent)+' · '+esc(r.allowed.filter(k=>k.startsWith('mail_')).join(', '))+'</p>':''}${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
    <div class="aiPlain">${esc([r.rules,...r.history.slice(plan.removed*2).map(t=>t.content),prompt].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${r.direct?esc(d.text):'Только карточка. Текст доступен через разрешённые команды.'}</div>`).join('')}`);

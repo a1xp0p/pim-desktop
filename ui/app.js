@@ -400,7 +400,7 @@ async function start(){
   testingMode=profile.self_test;
   tasks=profile.tasks;people=profile.people;cats=profile.categories;tree=ordered();redrawFilters();
   await agenda.init(profile.self_test);
-  await objects.init();
+  await objects.init();await dataAI.init();
   await desk.migrate(agenda.mail.previousContacts());
   await agenda.mail.migrated();
   agenda.mail.schedule();

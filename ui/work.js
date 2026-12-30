@@ -47,6 +47,7 @@ const work=(()=>{
   check(match,'Команда не найдена');return page(rows.filter(match).map(summary),a)
  }
  async function read(n,a,ctx){
+  if(dataAI.owns(n))return dataAI.read(n,a,ctx);
   if(['task_list_subtasks','task_get_dependencies','task_find_blocked','task_find_critical_path','task_checklist_progress'].includes(n))return graph(n,a);
   if(n.startsWith('meeting_'))return meetingRead(n,a);
   if(n.startsWith('planner_'))return risks(n,a);
@@ -177,12 +178,12 @@ const work=(()=>{
  }
  function working(d){const p=config();return p.on.includes(d)||(!p.off.includes(d)&&p.week.includes(new Date(d).getUTCDay()))}
  function viewStep(s,i,title){
-  const rows=Object.entries(s.a).filter(([k])=>!['id','ids'].includes(k)).map(([k,v])=>{
+  const rows=Object.entries(s.a).filter(([k])=>!['id','ids'].includes(k)||s.data&&k==='ids').map(([k,v])=>{
    const label=fieldNames[k]||k;
    const editable=['name','title','description','text','result','due','time','day','duration','location','minutes','comment'].includes(k)&&!s.fixed;
    return editable?'<label>'+label+'<textarea rows="'+(String(v).length>70?3:1)+'" data-param="'+esc(k)+'">'+esc(v)+'</textarea></label>':'<div>'+esc(label)+' · '+esc(readable(v))+'</div>'
   }).join('');
-  return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+(s.ref?" · "+esc(s.ref):"")+(s.needs?.length?" · после "+esc(s.needs.join(", ")):"")+'</p>'+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
+  return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+(s.ref?" · "+esc(s.ref):"")+(s.needs?.length?" · после "+esc(s.needs.join(", ")):"")+'</p>'+(s.data?dataAI.review(s):'')+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
  }
  async function execute(steps,selected,all,edits){
   check(await flush(),'Сначала сохраните изменения карточки');
@@ -196,7 +197,7 @@ const work=(()=>{
     for(const [k,v] of Object.entries(edits[i]||{}))if(Object.hasOwn(a,k)&&!s.fixed)a[k]=typeof a[k]==='number'?Number(v):v;
     for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
     if(s.meeting)check(stampOf(eventBy(s.meeting))===s.snapshot,'Встреча изменена');
-    const saved=s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(saved?.revision)versions.set(saved.id,saved.revision);
+    const saved=s.data?await dataAI.apply(s,versions):s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(!s.data&&saved?.revision)versions.set(saved.id,saved.revision);
     if(s.ref)outputs.set(s.ref,saved?.id||saved?.item?.id);
     if(s.meeting&&saved?.id)await objects.change(s.meeting,saved.id,false);
     report.push((i+1)+' · '+s.tool+' · выполнено'+(saved?.id?' · '+saved.id:''))
@@ -504,6 +505,7 @@ const work=(()=>{
   for(const e of after)versions.set(e.id,stampOf(e));return after.at(-1)
  }
  function stepsFor(n,a,ctx){
+  if(dataAI.owns(n))return dataAI.steps(n,a,ctx);
   if(n==='pim_note')return [{tool:n,a,category:ctx.category,note:true,label:a.title}];
   if(n==='pim_link')return [{tool:n,a,link:true,label:[a.id,a.target].map(id=>id.startsWith('$')?id:objects.catalog().find(x=>x.id===id)?.title||fail('Проверьте связь')).join(' ↔ ')}];
   if(n.startsWith('meeting_'))return meetingSteps(n,a,ctx);

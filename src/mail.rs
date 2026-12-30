@@ -65,7 +65,7 @@ pub(super) fn check_category(p: &mut Profile, key: Uuid) -> Result<()> {
 fn area_path(p: &Profile, area: &str) -> Result<PathBuf> {
     if !matches!(
         area,
-        "calendar" | "mail" | "services" | "talk" | "preferences" | "records" | "links"
+        "calendar" | "mail" | "services" | "talk" | "preferences" | "library" | "records" | "links"
     ) {
         return Err("Неизвестный раздел".into());
     }
