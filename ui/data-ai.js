@@ -73,6 +73,59 @@ const dataAI=(()=>{
   try{await store({log:[{tool:n,at:now(),id,title:s.label},...db.log].slice(0,1000)})}catch(err){throw Error('Шаг выполнен, не записан журнал · '+err)}
   return saved
  }
+ const block=(tag,...children)=>({tag,children}),paragraphs=text=>String(text??'').split('\n').map(l=>block('p',l));
+ const requireKind=(x,k)=>{check(x&&kind(x)===k,'Ожидается '+k);return x};
+ const note=id=>requireKind(find(id),'note');
+ const diff=(a,b)=>{const left=a.split('\n'),right=b.split('\n');return {removed:left.filter((v,i)=>right[i]!==v),added:right.filter((v,i)=>left[i]!==v)}};
+ const imageIds=p=>p.flatMap(x=>x.image?[x.image]:x.children?imageIds(x.children):[]);
+ function register(map,names,f){for(const name of names.split(' '))map[name]=f}
+ register(handlers,'note_read note_translate note_compare note_extract_tasks note_extract_facts note_summarize', (a,ctx,n)=>{
+  const x=note(a.id),text=plain(x.body);
+  if(n==='note_compare')return diff(text,plain(note(a.target).body));
+  if(n==='note_read')return {...safe(x),blocks:x.body};
+  if(n.includes('extract'))return text.split('\n').filter(l=>(n.endsWith('tasks')?/задач|нужно|подготов|поруч|сделать|срок|☐/i:/[:\d@]/).test(l));
+  return {title:x.title,text,language:a.language}
+ });
+ const writeNote=async x=>{const saved=await invoke('write_note',{edit:x});notes.accept(saved);return saved};
+ const fresh=(title,cat,text)=>({title,cat,revision:0,body:paragraphs(text),trash:false});
+ function noteEdit(a,x,c,n){
+  if(n==='note_create')return fresh(a.title,cat(a.cat||c),a.text);
+  if(n==='note_merge')return {...fresh(a.title,cat(a.cat||c),''),body:a.ids.flatMap(id=>[block('h2',note(id).title),...note(id).body])};
+  const item=clone(requireKind(x,'note')),p=item.body,i=a.index-1;
+  if(a.cat)item.cat=cat(a.cat);
+  if(a.title&&n!=='note_split')item.title=a.title;
+  if(n==='note_copy'){delete item.id;item.revision=0;item.trash=false}
+  if(n==='note_update')item.body=[...paragraphs(a.text),...imageIds(p).map(image=>({image}))];
+  if(n==='note_append')p.push(...paragraphs(a.text));
+  if(a.index!=null)check(i>=0&&i<p.length+(n==='note_insert'?1:0),'Проверьте номер блока');
+  if(n==='note_insert')p.splice(i,0,...paragraphs(a.text));
+  if(n==='note_replace'){
+   const replace=parts=>parts.map(v=>typeof v==='string'?v.replaceAll(a.query,()=>a.text||''):v.children?{...v,children:replace(v.children)}:v);
+   item.body=replace(p);check(json(item.body)!==json(p),'Фрагмент не найден')
+  }
+  if(n==='note_format'){
+   check(['h2','h3','p','pre','blockquote','ul','ol'].includes(a.format));
+   const parts=p[i].children||[p[i]];p[i]=['ul','ol'].includes(a.format)?block(a.format,block('li',...parts)):block(a.format,...parts)
+  }
+  if(['note_trash','note_restore'].includes(n))item.trash=n==='note_trash';
+  return item
+ }
+ expanders.note_create_many=(a,c)=>a.records.flatMap(v=>{check(typeof v.title==='string'&&typeof v.text==='string');return steps('note_create',pick(v,['title','text','cat']),c)});
+ register(writers,'note_create note_update note_append note_insert note_replace note_rename note_format note_move note_copy note_merge note_split note_add_image note_trash note_restore',async(a,x,c,n)=>{
+  const item=noteEdit(a,x,c,n);
+  if(n==='note_split'){
+   check(a.index>1);const body=item.body.splice(a.index-1);
+   const child=await writeNote({...fresh(a.title,x.cat,''),body});
+   try{await writeNote(item)}catch(e){throw Error('Копия сохранена · '+child.id+' · '+e)}return child
+  }
+  if(n==='note_add_image'){
+   const bytes=await invoke('preview_file',{id:requireKind(find(a.target),'file').id});
+   const img=await createImageBitmap(new Blob([bytes])),canvas=document.createElement('canvas');
+   canvas.width=img.width;canvas.height=img.height;canvas.getContext('2d').drawImage(img,0,0);img.close();
+   const png=await new Promise(ok=>canvas.toBlob(ok));item.body.push({image:await invoke('store_image',new Uint8Array(await png.arrayBuffer()))})
+  }
+  return writeNote(item)
+ });
  // Расширения каталога
  return {owns,init,steps,review,read,apply}
 })();
