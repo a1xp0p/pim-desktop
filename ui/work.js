@@ -182,18 +182,21 @@ const work=(()=>{
    const editable=['name','title','description','text','result','due','time','day','duration','location','minutes','comment'].includes(k)&&!s.fixed;
    return editable?'<label>'+label+'<textarea rows="'+(String(v).length>70?3:1)+'" data-param="'+esc(k)+'">'+esc(v)+'</textarea></label>':'<div>'+esc(label)+' · '+esc(readable(v))+'</div>'
   }).join('');
-  return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+'</p>'+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
+  return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+(s.ref?" · "+esc(s.ref):"")+(s.needs?.length?" · после "+esc(s.needs.join(", ")):"")+'</p>'+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
  }
  async function execute(steps,selected,all,edits){
-  const report=[],versions=new Map();
+  const report=[],versions=new Map(),outputs=new Map();
   for(const [i,s] of steps.entries()){
    if(!all&&!selected.has(i)){report.push((i+1)+' · пропущено');continue}
    try{
+    if(s.needs?.some(k=>!outputs.has(k))){report.push((i+1)+' · пропущено из-за зависимости');continue}
     const a=s.a;
+    if(!s.mail)for(const k of ['id','target','parent'])if(a[k]?.startsWith?.('$'))a[k]=outputs.get(a[k].slice(1))||fail('Нет результата связанного шага');
     for(const [k,v] of Object.entries(edits[i]||{}))if(Object.hasOwn(a,k)&&!s.fixed)a[k]=typeof a[k]==='number'?Number(v):v;
     for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
     if(s.meeting)check(stampOf(eventBy(s.meeting))===s.snapshot,'Встреча изменена');
-    const saved=s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(saved?.revision)versions.set(saved.id,saved.revision);
+    const saved=s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(saved?.revision)versions.set(saved.id,saved.revision);
+    if(s.ref)outputs.set(s.ref,saved?.id||saved?.item?.id);
     if(s.meeting&&saved?.id)await objects.change(s.meeting,saved.id,false);
     report.push((i+1)+' · '+s.tool+' · выполнено'+(saved?.id?' · '+saved.id:''))
    }catch(e){report.push((i+1)+' · '+String(e))}
@@ -498,6 +501,8 @@ const work=(()=>{
   for(const e of after)versions.set(e.id,stampOf(e));return after.at(-1)
  }
  function stepsFor(n,a,ctx){
+  if(n==='pim_note')return [{tool:n,a,category:ctx.category,note:true,label:a.title}];
+  if(n==='pim_link')return [{tool:n,a,link:true,label:[a.id,a.target].map(id=>id.startsWith('$')?id:objects.catalog().find(x=>x.id===id)?.title||fail('Проверьте связь')).join(' ↔ ')}];
   if(n.startsWith('meeting_'))return meetingSteps(n,a,ctx);
   if(n==='calendar_create_many')return a.records.map(v=>{check(Object.keys(v).every(k=>eventFields.includes(k)));return eventStep('calendar_create',v,ctx)});
   if(n==='calendar_update_many'){const {ids,...patch}=a;return [...new Set(ids)].map(id=>eventStep('calendar_update',{...patch,id},ctx))}
@@ -655,7 +660,23 @@ const work=(()=>{
   const item=await invoke('write_note',{edit:{id:null,revision:0,cat:s.category,title:s.a.title,body:s.a.text.split('\n').map(line=>({tag:'p',children:[line]})),trash:false}});
   notes.accept(item);return item
  }
- async function prepare(n,a,ctx){if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
+ // Имена результатов действуют только внутри одного подтверждения. Ссылки назад исключают циклы.
+ function composite(a,ctx){
+  const steps=[],warnings=[],known=new Set();
+  for(const item of a.actions){
+   const {tool,args,ref}=item,depends=item.depends||[];
+   check(Array.isArray(depends));
+   const refs=['id','target','parent'].map(k=>args[k]).filter(x=>typeof x==='string'&&x.startsWith('$')).map(x=>x.slice(1));
+   const needs=[...new Set([...depends,...refs])];check(needs.every(x=>known.has(x)),'Укажите предыдущий шаг');
+   const group=item.mail?{steps:[{tool,a:args,category:ctx.category,mail:true,fixed:true,label:args.subject||args.account}]}:tool.startsWith('planner_')?plan(tool,args,ctx):{steps:stepsFor(tool,args,ctx)};
+   if(ref){check(typeof ref==='string'&&/^[\p{L}\d_-]{1,48}$/u.test(ref)&&!known.has(ref)&&group.steps.length===1,'Нужен уникальный ref одиночного действия');known.add(ref)}
+   warnings.push(...(group.warnings||[]));
+   for(const s of group.steps)steps.push({...s,permission:tool,ref,needs});
+   check(steps.length<=100,'Разделите план на части до 100 шагов')
+  }
+  return {steps,warnings}
+ }
+ async function prepare(n,a,ctx){if(n==="pim_plan")return composite(a,ctx);if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
   try{result=await (p.reading?read:prepare)(p.name,p.args,p)}

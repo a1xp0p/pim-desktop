@@ -428,7 +428,7 @@ function aiWorkspace(){
    }
    let result=await invoke('ai_decide',{token:p.token,approve});
    if(result?.kind==='work'){
-    if(!db.allowed.includes(result.tool))throw Error('Разрешение отозвано');
+    if(!db.allowed.includes(result.tool)||result.args.steps.some(s=>s.permission&&!db.allowed.includes(s.permission)))throw Error('Разрешение отозвано');
     const edits=[...$('aiDecision').querySelectorAll('.aiStep')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-param]')].map(el=>[el.dataset.param,el.value])));
     answer.outcome=await work.execute(result.args.steps,selected,all,edits);
     collect();record(answer.outcome);info('Обработка завершена');return
@@ -537,7 +537,7 @@ function aiWorkspace(){
   const template=extras.selected(availableTemplates());
   const prompt=aiQuery($('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':r.files.length?'Проанализируй вложения':''),r.scope,r.mcp);
   const plan=await invoke('ai_preview',{request:{...r,history:[...r.history,{role:'user',content:prompt}]}});
-  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mailbox?'<p>Почта · '+esc(mailBox.selectedOptions[0].textContent)+' · '+esc(r.allowed.filter(k=>k.startsWith('mail_')).join(', '))+'</p>':''}${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
+  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.work_access?'<p>Задачи и календарь всего профиля · разрешённые инструменты</p>':''}${r.mailbox?'<p>Почта · '+esc(mailBox.selectedOptions[0].textContent)+' · '+esc(r.allowed.filter(k=>k.startsWith('mail_')).join(', '))+'</p>':''}${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
    <div class="aiPlain">${esc([r.rules,...r.history.slice(plan.removed*2).map(t=>t.content),prompt].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${r.direct?esc(d.text):'Только карточка. Текст доступен через разрешённые команды.'}</div>`).join('')}`);

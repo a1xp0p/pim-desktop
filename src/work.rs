@@ -6,7 +6,8 @@ use tauri::Emitter;
 use tokio::sync::oneshot;
 
 #[derive(Default)]
-pub(super) struct Pending(Mutex<Option<(Uuid, oneshot::Sender<Value>)>>);
+pub(super) struct Pending(Mutex<Option<Response>>);
+type Response = (Uuid, oneshot::Sender<Value>);
 
 fn property(name: &str) -> Value {
     match name {
@@ -138,6 +139,23 @@ pub(super) async fn call(
     args: Value,
 ) -> Result<Action> {
     let reading = validate(req, name, &args)?;
+    let mut args=args;
+    // Даже при разрешённом плане проверяем права и схему каждого вложенного вызова.
+    if name=="pim_plan" {
+        let mut steps=vec![];
+        for item in args["actions"].as_array().ok_or("Нет шагов")? {
+            let tool=field(item,"tool");
+            let mut params=item["args"].clone();
+            let mail=tool.starts_with("mail_");
+            if mail {
+                if matches!(tool,"mail_plan"|"mail_schedule_send"|"mail_search"|"mail_read") || !catalog().iter().any(|t|t["name"]==tool&&t["reading"]!=true){return Err("Недопустимый почтовый шаг".into())}
+                let Action::Write(write)=dispatch_with_mail(req,tool,params,Some(app),session,&[])? else{return Err("Ожидалось изменение".into())};
+                params=write.args;
+            }else if tool=="pim_plan" || validate(req,tool,&params)? {return Err("План принимает только изменения без вложенных планов".into())}
+            steps.push(json!({"tool":tool,"args":params,"mail":mail,"ref":item["ref"],"depends":item["depends"]}));
+        }
+        args=json!({"actions":steps});
+    }
     if name == "task_read_attachment" {
         // Файлы задач и почты находятся в едином хранилище. Доступ даёт только связь с задачей.
         return using(app.state(), |p| {
