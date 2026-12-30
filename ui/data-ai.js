@@ -333,6 +333,40 @@ const dataAI=(()=>{
  });
  many('record_update_many','record_update');
  expanders.record_create_many=(a,c)=>a.records.flatMap(v=>steps('record_create',{type:a.type,...pick(v,['title','cat','values'])},c));
+ function validateSchema(t){
+  check(t.name?.trim()&&t.name.length<=80&&!records.schemas().some(x=>x.id!==t.id&&norm(x.name)===norm(t.name)),'Проверьте название типа');
+  const labels=new Set(['название','категория']);
+  for(const f of t.fields){
+   check(typeof f.label==='string'&&f.label.trim()&&f.label.length<=80&&!labels.has(norm(f.label))&&Object.hasOwn(records.kinds,f.kind),'Проверьте поле '+f.label);
+   labels.add(norm(f.label));
+   if(f.kind==='choice')check(typeof f.choices==='string'&&f.choices.split(';').every(s=>s.trim()),'Укажите варианты');
+   const old=records.typeOf(t.id)?.fields.find(x=>x.id===f.id);
+   for(const r of records.list().filter(x=>x.type===t.id)){
+    const v=r.values[f.id];
+    if(v==null||v==='')continue;
+    check(!old||old.kind===f.kind,'Заполненное поле защищено');
+    if(f.kind==='choice')check(f.choices.split(';').map(s=>s.trim()).includes(v),'Используемый вариант нельзя убрать')
+   }
+  }
+  return t
+ }
+ function changeType(a,n){
+  const t=a.type?clone(schema(a.type)):{id:uid(),fields:[],name:a.name};
+  if(a.name)t.name=a.name;
+  const props=['label','kind','required','choices','unique','formula','target','unit'];
+  if(n==='record_update_field')Object.assign(field(t,a.field),pick(a.schema,props));
+  else if(n==='record_add_option'){const f=field(t,a.field);check(f.kind==='choice');f.choices+=';'+a.value}
+  else for(const v of a.records||(a.schema?[a.schema]:[]))t.fields.push({id:uid(),...pick(v,props)});
+  return validateSchema(t)
+ }
+ handlers.record_validate_schema=handlers.record_preview_schema_change=a=>{
+  const t=changeType(a,a.field?'record_update_field':'record_add_field');
+  return {schema:t,affected:records.list().filter(x=>x.type===t.id).length}
+ };
+ register(writers,'record_create_type record_update_type record_add_field record_update_field record_add_option',async(a,x,c,n)=>{
+  const t=changeType(a,n);await records.putType(t);return t
+ });
+ handlers.record_field_types=()=>records.kinds;
  // Расширения каталога
- return {validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

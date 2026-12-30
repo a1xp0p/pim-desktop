@@ -281,3 +281,11 @@
 Данные · Записи · карточки|record_compare|r|id target|Различия по полям.
 Данные · Записи · карточки|record_trash|w|id|Убрать запись в корзину.
 Данные · Записи · карточки|record_restore|w|id|Вернуть запись.
+Данные · Записи · схема|record_create_type|w|name records?|Новый тип. Поля {label,kind,required?,unique?,choices?,formula?,target?}. Варианты через ;. Получи виды из record_field_types.
+Данные · Записи · схема|record_field_types|r||Допустимые форматы реквизитов.
+Данные · Записи · схема|record_update_type|w|type name|Переименовать тип.
+Данные · Записи · схема|record_add_field|w|type schema|Добавить поле schema={label,kind,...}.
+Данные · Записи · схема|record_update_field|w|type field schema|Изменить параметры поля без потери значений.
+Данные · Записи · схема|record_add_option|w|type field value|Добавить вариант списка.
+Данные · Записи · схема|record_validate_schema|r|type? name? records?|Проверить структуру.
+Данные · Записи · схема|record_preview_schema_change|r|type field? schema|Оценить изменение или добавление поля.

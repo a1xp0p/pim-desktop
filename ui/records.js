@@ -47,6 +47,7 @@ function recordWorkspace(){
      if(db.items.some(n=>n.type===t.id&&n.values[f.id]&&!options.includes(n.values[f.id])))throw Error('Вариант списка уже используется')
     }
    }
+   dataAI.validateSchema(t);
    await save({...db,types:type?db.types.map(x=>x.id===t.id?t:x):[...db.types,t]});
    notes.filterKind(t.id)
   });
@@ -174,7 +175,8 @@ function recordWorkspace(){
   }finally{localFilter='';notes.filterKind('all');await save(before);await notes.switchTo(false)}
  }
  const put=item=>save({...db,items:[item,...db.items.filter(x=>x.id!==item.id)]});
- return {put,schemas:()=>db.types,manager,card,test,typeOf,display,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
+ const putType=t=>save({...db,types:[...db.types.filter(x=>x.id!==t.id),t]});
+ return {kinds,putType,put,schemas:()=>db.types,manager,card,test,typeOf,display,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
   list:()=>db.items.map(n=>{
    const t=typeOf(n.type);
    return {...n,custom:t.name,body:[t.name,...t.fields.map(f=>f.label+' '+display(n,f))]}
