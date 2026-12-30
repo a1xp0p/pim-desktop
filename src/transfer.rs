@@ -325,6 +325,30 @@ mod tests {
     fn profile_roundtrip_and_integrity() {
         let base = std::env::temp_dir().join(format!("pim-transfer-{}", Uuid::new_v4()));
         let mut p = Profile::open(active(&base).unwrap()).unwrap();
+        let note = p
+            .save_note(notes::Edit {
+                id: None,
+                revision: 0,
+                title: "Таблица".into(),
+                cat: Uuid::nil(),
+                body: vec![notes::Part::Block {
+                    tag: "table".into(),
+                    children: vec![],
+                }],
+                trash: false,
+            })
+            .unwrap();
+        p.save_note(notes::Edit {
+            id: Some(note.id),
+            revision: 1,
+            title: "Изменено".into(),
+            cat: Uuid::nil(),
+            body: vec![],
+            trash: false,
+        })
+        .unwrap();
+        let versions = format!("versions/{}.json", note.id);
+        save(&p.path.join("library.json"),&json!({"templates":[{"name":"Форма","body":note.body}],"tags":{note.id.to_string():["Шаг"]},"reports":[{"schedule":"weekly"}],"operations":[{"kind":"backup"}]})).unwrap();
         let sentinel = p.storage.root.join("не копировать.txt");
         fs::write(&sentinel, b"private").unwrap();
         assert_eq!(p.index_disk().unwrap().0, 1);
@@ -391,7 +415,11 @@ mod tests {
             Some(Uuid::nil()),
         )
         .unwrap();
-        save(&p.path.join("links.json"), &json!([{"a":task.id,"b":file}])).unwrap();
+        save(
+            &p.path.join("links.json"),
+            &json!([{"a":task.id,"b":file,"relation":"Основание"}]),
+        )
+        .unwrap();
         save(
             &p.path.join("ai.json"),
             &json!({"jobs":[{"id":"demo","mode":"daily","prompt":"Сводка","time":"09:00"}],"scenarios":["mail-onec-1"],"allowed":["mail_plan","mail_search_advanced"],"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[{"messages":[{"role":"user","content":"Старый вопрос"},{"role":"assistant","content":"Ответ"},{"role":"user","content":"Изменить","source":"demo"},{"role":"assistant","content":"Проверить","source":"demo","skills":["mcp-1c-data"],"outcome":"Отклонено","meter":{"spend":0.012,"steps":[{"input":120,"output":35,"parts":{"history":10}}]}}]}],"models":[{"steps":64,"context":32768,"economy":{"mode":"deep","tokens":50000,"input":1.5,"cached":0.2,"output":4,"money":0.5}}]}),
@@ -464,6 +492,14 @@ mod tests {
         assert_eq!(fs::read(restored.join(&img)).unwrap(), b"png");
         assert!(!restored.join("Файлы/не копировать.txt").exists());
         assert!(restored.join("records.json").exists());
+        assert_eq!(
+            parse::<Value>(&restored.join(versions)).unwrap()[0]["title"],
+            "Таблица"
+        );
+        assert_eq!(
+            fs::read(p.path.join("library.json")).unwrap(),
+            fs::read(restored.join("library.json")).unwrap()
+        );
         assert_eq!(fs::read(restored.join(&key)).unwrap(), b"abc");
         let copy: Task = parse(&restored.join(format!("tasks/{}.json", task.id))).unwrap();
         assert_eq!(copy.fields.attachments[0].id, part);

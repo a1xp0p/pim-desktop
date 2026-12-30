@@ -9,10 +9,10 @@ use std::{
 use tauri::{Manager, State};
 use uuid::Uuid;
 mod ai;
-mod library;
 mod connectors;
 mod data;
 mod files;
+mod library;
 mod mail;
 mod mcp;
 mod messenger;

@@ -121,9 +121,15 @@ function recordWorkspace(){
   r.innerHTML=`<div class="cap">${esc(t.name)} · ${esc(catName(n.cat))}</div><h2>${esc(n.title)}</h2>
    <button id="recordEdit" class="primary">${n.trash?'Восстановить':'Изменить'}</button>
    ${t.fields.map(f=>{
-    const v=display(n,f);
+    const v=display(n,f),raw=n.values[f.id];
+    if(f.kind==='table'&&Array.isArray(raw)&&raw.length){
+     const rows=documentsAI.matrix(raw);
+     return '<small>'+esc(f.label)+'</small><div class="rich" style="overflow:auto"><table>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</table></div>'
+    }
+    if(Object.hasOwn(dataAI.refs,f.kind)&&raw)return '<small>'+esc(f.label)+'</small>'+[raw].flat().map(id=>'<button data-record-link="'+esc(id)+'">'+esc(dataAI.showValue(f,id))+'</button>').join('');
     return `<small>${esc(f.label)}</small><p class="letterText mailHTML">${f.kind==='url'&&webAddress(v)?`<a href="${esc(webAddress(v))}">${esc(v)}</a>`:esc(v===''?'—':v)}</p>`
    }).join('')}<button id="recordRemove">${n.trash?'Удалить навсегда':'В удалённые'}</button>`;
+  for(const b of r.querySelectorAll('[data-record-link]'))b.onclick=()=>objects.jump(b.dataset.recordLink).catch(e=>status(String(e),true));
   const toggle=async()=>{try{await save({...db,items:db.items.map(x=>x.id===n.id?{...x,trash:!x.trash}:x)})}catch(err){status(String(err),true)}};
   $('recordEdit').onclick=()=>n.trash?toggle():edit(t,n);
   $('recordRemove').onclick=()=>n.trash?agenda.modal('Удалить без восстановления?',esc(n.title),()=>save({...db,items:db.items.filter(x=>x.id!==n.id)}),'Удалить'):toggle()

@@ -59,7 +59,9 @@ const dataAI=(()=>{
   if(expanders[n])return expanders[n](a,ctx,n);
   const x=a.id&&lookup(a.id);
   if(n.startsWith('link_'))return [{tool:n,a,data:true,category:ctx.category,label:[a.id,a.target].filter(Boolean).map(id=>id.startsWith('$')?id:obj(id).title).join(' → ')}];
-  return [{tool:n,a,data:true,category:ctx.category,label:x?.title||a.title||a.name||n,before:x?snapshot(x):null}]
+  const affected=a.ids?.map(lookup).filter(Boolean).map(v=>({id:v.id,title:v.title,before:snapshot(v)}));
+  const structure=a.type&&!a.type.startsWith('$')?json(schema(a.type)):null;
+  return [{tool:n,a,data:true,affected,structure,category:ctx.category,label:x?.title||a.title||a.name||n,before:x?snapshot(x):null}]
  }
  function review(s){
   if(s.before&&s.tool.startsWith('note_')&&['note_update','note_append','note_replace','note_insert'].includes(s.tool)){
@@ -69,10 +71,13 @@ const dataAI=(()=>{
     return '<details open><summary>Предлагаемые изменения</summary><del class="letterText">'+esc(delta.removed.join('\n'))+'</del><ins class="letterText">'+esc(delta.added.join('\n'))+'</ins></details>'
    }catch(e){return '<p>'+esc(String(e))+'</p>'}
   }
+  if(s.affected?.length)return '<p>'+esc(s.affected.map(v=>v.title).join(', '))+'</p>';
   if(s.importRow)return mappingView(s);if(s.tool.startsWith('category_')&&s.a.id)return '<p>Общая категория · '+esc(catName(s.a.id))+' · '+esc(json(stats(s.a.id)))+' · меняется и папка на диске</p>';return s.before?'<details><summary>До изменения</summary><pre class="letterText">'+esc(s.before.slice(0,4000))+'</pre></details>':''}
  async function apply(s,versions){
   check(await notes.finish(),'Сохраните открытую карточку');
   const {a,tool:n}=s,x=lookup(a.id);
+  if(s.structure)check(json(schema(a.type))===(versions.get('schema:'+schema(a.type).id)??s.structure),'Изменилась схема записи');
+  for(const prev of s.affected||[])check(snapshot(find(prev.id))===(versions.get('data:'+prev.id)??prev.before),'Изменился исходный объект '+prev.title);
   if(s.before)check(x&&snapshot(x)===(versions.get('data:'+x.id)??s.before),'Объект изменился');
   if(s.importRow&&s.mapping&&json(s.mapping)!==json(s.importRow.mapping))Object.assign(a,mapped(schema(a.type),s.importRow.row,s.mapping));
   if(n==='data_open'){await objects.jump(a.id);return}
@@ -80,6 +85,7 @@ const dataAI=(()=>{
   const before=x&&!x.service?clone(x):x?pick(x,['id','cat']):null;
   const saved=await writers[n](a,x,s.category,n);
   const id=saved?.id||a.id;
+  if(id&&records.typeOf(id))versions.set('schema:'+id,json(records.typeOf(id)));
   if(id&&lookup(id))versions.set('data:'+id,snapshot(lookup(id)));
   const key=uid();keepUndo(key,n,id,before);
   try{await store({log:[{key,tool:n,at:now(),id,title:s.label},...db.log].slice(0,1000)})}catch(err){throw Error('Шаг выполнен, не записан журнал · '+err)}
@@ -277,7 +283,7 @@ const dataAI=(()=>{
   const rows=a.id?[service(a.id)]:select({},'service'),end=a.until||date(a.days??30);
   if(n==='service_get_history')return ops(a.id);
   if(n==='service_find_unchecked')return rows.filter(x=>(lastOp(x,'check')?.day||x.checked?.slice(0,10)||'')<date(-(a.days||30))).map(title);
-  if(n==='service_get_costs')return rows.map(x=>({...title(x),cost:x.cost,period:x.period,payments:ops(x.id).filter(o=>o.kind==='payment')}));
+  if(n==='service_get_costs')return serviceCosts(rows);
   if(n==='service_get_payment_schedule'||n==='service_find_expiring')return rows.flatMap(x=>[{service:x.id,title:x.title,day:x.renew,cost:x.cost},...ops(x.id).filter(o=>['license','payment'].includes(o.kind))]).filter(v=>v.day&&v.day<=end&&(!a.since||v.day>=a.since)).sort((x,y)=>x.day.localeCompare(y.day));
   const result=rows.map(x=>({...safe(x),lastBackup:lastOp(x,'backup'),lastTest:lastOp(x,'restore'),issues:risks(x)}));
   return n==='service_find_backup_risks'?result.filter(x=>x.issues.some(v=>/резерв|восстанов/.test(v))):n==='service_get_risks'?result.filter(x=>x.issues.length):result
@@ -433,7 +439,7 @@ const dataAI=(()=>{
    if(f.unique||f.kind==='auto')check(!same.some(o=>o.id!==item.id&&norm(o.values[f.id])===norm(v)),'Неуникальное поле · '+f.label)
   }
  }
- handlers.record_table_read=a=>record(a.id).values[field(schema(record(a.id).type),a.field).id];
+ handlers.record_table_read=a=>{const f=field(schema(record(a.id).type),a.field);check(f.kind==='table','Ожидается табличная часть');return record(a.id).values[f.id]||[]};
  writers.record_table_append=async(a,x,c)=>{
   const f=field(schema(record(a.id).type),a.field);check(f.kind==='table');
   return writers.record_update({id:a.id,values:{[f.id]:[...(x.values[f.id]||[]),...a.records]}},x,c,'record_update')
@@ -637,6 +643,11 @@ const dataAI=(()=>{
   d.querySelector('[data-close]').onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d
  }
  function chart(rows){
+  if(rows.some(v=>v.column)){
+   const cols=[...new Set(rows.map(v=>v.column))];
+   const groups=group(rows,v=>v.group);
+   return '<table><thead><tr><th>Группа</th>'+cols.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+Object.entries(groups).map(([k,items])=>'<tr><th>'+esc(k)+'</th>'+cols.map(c=>'<td>'+esc(items.find(v=>v.column===c)?.sum??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table><h3>Детализация</h3>'+chart(rows.map(v=>({...v,group:v.group+' · '+v.column,column:''})))
+  }
   const max=Math.max(1,...rows.map(v=>Math.abs(+v.sum)));
   return '<table><thead><tr><th>Группа</th><th>Колонка</th><th>Строк</th><th>Сумма</th><th>Среднее</th><th>Доля от максимума</th></tr></thead><tbody>'+rows.map(v=>'<tr>'+[v.group,v.column,v.count,v.sum,v.average].map(x=>'<td>'+esc(x)+'</td>').join('')+'<td><meter min="0" max="'+max+'" value="'+Math.abs(+v.sum)+'"></meter></td></tr>').join('')+'</tbody></table>'
  }
@@ -832,7 +843,9 @@ const dataAI=(()=>{
  async function failed(s,e){
   if(!s.data)return;
   const key=uid();
-  if(!s.ref&&!s.needs?.length&&!s.origin&&!s.tool.startsWith('journal_')&&!String(e).includes('Шаг выполнен'))failures.set(key,clone(s));
+  if(!s.ref&&!s.needs?.length&&!s.origin&&!s.tool.startsWith('journal_')&&!String(e).includes('Шаг выполнен')&&!['note_split','record_merge'].includes(s.tool)){
+   failures.set(key,clone(s));if(failures.size>100)failures.delete(failures.keys().next().value)
+  }
   await store({log:[{key,status:'Ошибка',id:s.a.id,title:s.label,tool:s.tool,at:now()},...db.log].slice(0,1000)})
  }
  function journalUI(){
@@ -855,6 +868,101 @@ const dataAI=(()=>{
   };
   el.querySelector('[data-undo]').onclick=()=>run(false);el.querySelector('[data-retry]').onclick=()=>run(true)
  }
+ // Изолированный профиль --self-test. Проверяем результат повторным чтением созданных документов.
+ async function test(){
+  const ctx={category:cats[0].id,scope:[]},name='Данные '+uid().slice(0,8),specs=(await invoke('ai_tools')).filter(t=>t.section?.startsWith('Данные ·'));
+  for(const t of specs){
+   const code=t.name;
+   check(owns(code)&&((t.reading?handlers:writers)[code]||expanders[code]||code.startsWith('data_')),'Нет обработчика '+code)
+  }
+  check(specs.length>=206,'Каталог данных');
+  check(!json(safe({id:'s',service:true,title:'Тест',accounts:[{login:'HIDDEN'}]})).includes('HIDDEN'),'Утечка учётной записи');
+  const definition={name,records:[{label:'Номер',kind:'auto'},{label:'Код',kind:'text',unique:true},{label:'Цена',kind:'number'},{label:'Кол',kind:'number'},{label:'Итого',kind:'formula',formula:'[Цена] * [Кол]'}]};
+  const plan=await work.prepare('pim_plan',{actions:[{tool:'record_create_type',ref:'schema',args:definition},{tool:'record_create',args:{type:'$schema',title:name,values:{'Код':'A','Цена':12.5,'Кол':2}}}]},ctx);
+  const report=await work.execute(plan.steps,new Set(),true,[]);
+  const item=all().find(x=>x.title===name&&x.custom);
+  check(item&&safe(item).values['Итого']===25,'Тип записи · '+report);
+  let duplicate=false;
+  try{recordEdit({title:'Дубль',type:item.type,values:{'Код':'A'}},null,ctx.category,'record_create')}catch{duplicate=true}
+  check(duplicate,'Уникальность');
+  const totals=await calculateReport({type:item.type,field:'Итого'});check(+totals[0].sum===25,'Итоги');
+  const run=async(n,a)=>apply(steps(n,a,ctx)[0],new Map());
+  const doc=await run('file_create_docx',{name,text:'Договор № 123'});
+  check((await textOf(doc.id)).includes('Договор № 123'),'DOCX');
+  const rows=[{'Код':'Б-1','Цена':12.5,'Название':'Перенос'}];
+  const book=await run('file_create_xlsx',{name,records:rows}),grid=await sourceRows(book.id);
+  check(grid[0]['Код']==='Б-1'&&+grid[0]['Цена']===12.5,'Excel');
+  const imp=await work.prepare('import_from_excel',{id:book.id,type:item.type},ctx);
+  check(imp.steps[0].a.title==='Перенос'&&review(imp.steps[0]).includes('data-map'),'Импорт');
+  const csv=parseCsv(documentsAI.render('csv','',[{a:'один;два',b:'три\nчетыре'}]));check(csv[1][1]==='три\nчетыре','CSV');
+  const pdf=await run('file_create_pdf',{name,text:'TEST 12345'});
+  check(pdf.size>5000,'PDF');
+  const recognized=await disk(pdf.id,'ocr:1');check(recognized.includes('12345'),'OCR · '+recognized);
+  const n=await run('note_create',{title:name,text:'Контракт'});
+  await run('note_append',{id:n.id,text:'Оплата'});
+  check((await versions(n.id)).length===1,'Редакция заметки');
+  const stale=steps('note_append',{id:n.id,text:'Лишний пункт'},ctx)[0];
+  await undoEntry(db.log[0].key);
+  let stopped=false;try{await apply(stale,new Map())}catch{stopped=true}check(stopped,'Устаревший план');
+  check(!plain(note(n.id).body).includes('Оплата'),'Отмена');
+  const answers=await searchIndex({query:'договор',ids:[n.id]},'semantic');check(answers.total===1,'Поиск по смыслу');
+  await writers.link_create({id:n.id,target:item.id,relation:'Основание'});
+  check(handlers.link_find_path({id:n.id,target:item.id}).length===2,'Граф связей')
+ }
+ // Действия в карточке не требуют подключения модели.
+ function toolsFor(x,host){
+  const bar=document.createElement('div');bar.className='buttons';host.prepend(bar);
+  const add=(name,open)=>{const b=document.createElement('button');b.type='button';b.textContent=name;bar.append(b);b.onclick=open};
+  const tags=db?.tags[x.id]||[];
+  add(tags.length?'Метки · '+tags.join(', '):'＋ Метки',()=>agenda.modal('Метки','<label>Через запятую<input name="tags" value="'+esc(tags.join(', '))+'"></label><p>'+esc(labels().join(' · '))+'</p>',async v=>{
+   const values=[...new Set(v.tags.split(',').map(t=>t.trim()).filter(Boolean))];
+   await store({tags:{...db.tags,[x.id]:values}});notes.render()
+  }));
+  if(x.file&&/\.(csv|json|xls|xlsx|ods)$/i.test(x.filename))add('Импорт',async()=>{
+   try{
+    check(records.schemas().length,'Создайте тип записи в настройках данных');
+    const data=await sourceRows(x.id),keys=Object.keys(data[0]);
+    const form=agenda.modal('Импорт · '+x.filename,'<select name="type">'+records.schemas().map(t=>'<option value="'+t.id+'">'+esc(t.name)+'</option>').join('')+'</select><section></section><p>Первые 40 строк. Создаются только новые записи.</p><div class="importRows"></div>',async v=>{
+     const mapping=Object.fromEntries(keys.map((k,i)=>[k,v['f'+i]]));
+     const plan=await imports({steps:steps('import_create_records',{type:v.type,mapping,id:x.id,cat:x.cat},{category:x.cat})});
+     const ids=new Set(new FormData(form).getAll('index').map(Number));check(ids.size,'Выберите строки');
+     const report=await work.execute(plan.steps,ids,false,[]);
+     setTimeout(()=>dialog('Итог импорта','<pre>'+esc(report)+'</pre>'),0)
+    },'Создать выбранные записи');
+    form.elements.type.onchange=()=>{
+     const t=schema(form.elements.type.value),mapping=mapFields(t,keys);
+     form.querySelector('section').innerHTML=keys.map((k,i)=>'<label>'+esc(k)+'<select name="f'+i+'">'+['','title',...t.fields.map(f=>f.label)].map(v=>'<option value="'+esc(v)+'" '+(mapping[k]===v?'selected':'')+'>'+esc(v==='title'?'Название':v||'Пропустить')+'</option>').join('')+'</select></label>').join('')
+    };
+    form.elements.type.onchange();
+    form.querySelector('.importRows').innerHTML=data.slice(0,40).map((v,i)=>'<label class="personCheck"><input type="checkbox" name="index" checked value="'+i+'">'+esc(Object.values(v).join(' · '))+'</label>').join('')
+   }catch(e){status(String(e),true)}
+  });
+  if(x.service&&x.links?.length)add('Карта зависимостей',()=>{
+   const visited=new Set(),walk=(node,depth)=>{
+    if(visited.has(node.id)||depth>32)return '';visited.add(node.id);
+    return '<li>'+esc(node.title)+'<ul>'+(node.links||[]).map(lookup).filter(Boolean).map(y=>walk(y,depth+1)).join('')+'</ul></li>'
+   };
+   dialog('Зависимости','<ul>'+walk(x,0)+'</ul>')
+  });
+  if(kind(x)!=='note')return;
+  add('Чек-лист',()=>agenda.modal('Добавить пункты','<label>По одному на строку<textarea name="items" required></textarea></label>',v=>writers.note_add_checklist({id:x.id,items:v.items.split('\n').filter(Boolean)})));
+  add('Таблица',()=>agenda.modal('Вставить таблицу','<label>Первая строка — заголовки. Разделитель — точка с запятой или табуляция<textarea name="table" required></textarea></label>',v=>{
+   const [keys,...rows]=parseCsv(v.table);check(rows.length&&new Set(keys).size===keys.length,'Укажите заголовки и строки');
+   return writers.note_add_table({id:x.id,records:rows.map(r=>Object.fromEntries(keys.map((k,i)=>[k,r[i]||''])))})
+  }));
+  add('Сохранить шаблон',()=>agenda.modal('Новый шаблон','<label>Название<input name="name" required value="'+esc(x.title)+'"></label>',v=>writers.note_save_template({id:x.id,name:v.name})));
+  if(db?.templates.length)add('Из шаблона',()=>agenda.modal('Новая заметка','<label>Шаблон<select name="name">'+db.templates.map(t=>'<option>'+esc(t.name)+'</option>').join('')+'</select></label><label>Заголовок<input name="title" required></label><label>Подстановки, по строке «поле=значение»<textarea name="values"></textarea></label>',v=>writers.note_from_template({...v,values:Object.fromEntries(v.values.split('\n').filter(s=>s.includes('=')).map(s=>[s.slice(0,s.indexOf('=')).trim(),s.slice(s.indexOf('=')+1)]))},null,x.cat)))
+ }
+ // Не объединяем суммы в разных валютах и с разными периодами оплаты.
+ async function serviceCosts(rows){
+  const values=[],unparsed=[];
+  for(const x of rows){
+   const parts=/^(-?\d+(?:[.,]\d+)?)\s*([a-zа-я]{3}|₽|\$|€)$/iu.exec(String(x.cost||'').trim());
+   if(!parts){unparsed.push(x.id);continue}
+   values.push({value:parts[1],group:parts[2].toUpperCase(),column:x.period||'Без периода'})
+  }
+  return {totals:await invoke('library_totals',{rows:values}),unparsed,items:rows.map(x=>({...title(x),cost:x.cost,period:x.period,payments:ops(x.id).filter(o=>o.kind==='payment')}))}
+ }
  // Расширения каталога
- return {failed,watch,triggers,citations,imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {tags:id=>db?.tags[id]||[],toolsFor,test,failed,watch,triggers,citations,imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

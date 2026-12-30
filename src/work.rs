@@ -11,12 +11,12 @@ type Response = (Uuid, oneshot::Sender<Value>);
 
 fn property(name: &str) -> Value {
     match name {
-        "tags" | "columns" | "ids" | "notify" | "participants" | "weekdays" | "items" | "minutesList" | "names"
-        | "available" => {
+        "tags" | "columns" | "ids" | "notify" | "participants" | "weekdays" | "items"
+        | "minutesList" | "names" | "available" => {
             json!({"type":"array","maxItems":100,"items":{"type":if matches!(name,"weekdays"|"minutesList"){"integer"}else{"string"}}})
         }
-        "values"|"filter"|"options"|"mapping"|"schema"=>json!({"type":"object"}),
-        "unique"|"required"|"recursive"=>json!({"type":"boolean"}),
+        "values" | "filter" | "options" | "mapping" | "schema" => json!({"type":"object"}),
+        "unique" | "required" | "recursive" => json!({"type":"boolean"}),
         "methods" => json!({"type":"object","description":"Канал по UUID участника"}),
         "actions" | "records" => json!({"type":"array","maxItems":40,"items":{"type":"object"}}),
         "star" | "trash" | "done" | "allDay" | "split" | "share" | "workdays" | "enabled" => {
@@ -70,7 +70,9 @@ pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {
                     | "task_create"
                     | "calendar_search"
                     | "calendar_create"
-                    | "data_search" | "record_get_schema" | "planner_plan_day"
+                    | "data_search"
+                    | "record_get_schema"
+                    | "planner_plan_day"
                     | "pim_plan"
                     | "task_list_assignees"
                     | "task_list_categories"
@@ -93,7 +95,7 @@ pub(super) fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
     for (k, v) in a.as_object().ok_or(invalid)? {
         let prop = &p["properties"][k];
         let ok = match field(prop, "type") {
-            "object" if k!="methods"=> v.is_object(),
+            "object" if k != "methods" => v.is_object(),
             "object" => v
                 .as_object()
                 .is_some_and(|o| o.values().all(Value::is_string)),
@@ -235,6 +237,7 @@ pub(super) async fn call(
 // Проверяем, что карточка появляется лишь после успешного чтения активного профиля.
 pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
     let (name, args) = match step {
+        0 if body["model"] == "data-test" => ("data_search", json!({})),
         0 => ("task_search", json!({})),
         1 => {
             let last = body["messages"]
@@ -246,10 +249,17 @@ pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
             if result["items"].as_array().is_none_or(Vec::is_empty) {
                 return Err("Пустой ответ task_search".into());
             }
-            (
-                "pim_plan",
-                json!({"actions":[{"tool":"task_create","args":{"name":"Тест плана"},"ref":"parent"},{"tool":"task_create_subtask","args":{"id":"$parent","name":"Шаг"}}]}),
-            )
+            if body["model"] == "data-test" {
+                (
+                    "pim_plan",
+                    json!({"actions":[{"tool":"note_create","args":{"title":"Проверка данных","text":"Контракт"},"ref":"note"},{"tool":"note_append","args":{"id":"$note","text":"Срок оплаты"}}]}),
+                )
+            } else {
+                (
+                    "pim_plan",
+                    json!({"actions":[{"tool":"task_create","args":{"name":"Тест плана"},"ref":"parent"},{"tool":"task_create_subtask","args":{"id":"$parent","name":"Шаг"}}]}),
+                )
+            }
         }
         _ => return Err("Не получено предложение по составному плану".into()),
     };

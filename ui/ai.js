@@ -684,6 +684,10 @@ function aiWorkspace(){
   if(document.querySelectorAll('#aiDecision .aiStep').length!==2||!$('aiApprove')||!$('aiReject')||tasks.length!==before)throw Error('Work confirmation');
   await invoke('ai_decide',{token:pending.token,approve:false});
   pending=null;lockDecision(false);conversation();
+  const dataPlan=await invoke('ai_ask',{request:{...req,work_access:true,allowed:['pim_plan','data_search','note_create','note_append'],model:{id:uid(),model:'data-test',url:'https://work-test.invalid/chat/completions'},history:[{role:'user',content:'Тест заметок'}]}});
+  proposal(dataPlan.proposal);
+  if(document.querySelectorAll('#aiDecision .aiStep').length!==2)throw Error('Data proposal');
+  await invoke('ai_decide',{token:pending.token,approve:false});pending=null;lockDecision(false);conversation();
   if(f.elements.url.value!==presets.OpenAI||!f.elements.url.checkValidity())throw Error('OpenAI address');
   $('aiPreset').value='Ollama';$('aiPreset').onchange({target:$('aiPreset')});
   if(!f.elements.label.value||!f.elements.url.value.includes('11434'))throw Error('ai preset');

@@ -146,7 +146,7 @@ function noteWorkspace(){
  };
  const plain=parts=>parts.map(p=>typeof p==='string'?p:p.image?'':plain(p.children)+(p.tag==='br'||['p','div','li'].includes(p.tag)?' ':'')).join('');
  // Для сервиса разрешены только обычные реквизиты. Ссылки на пароли не раскрываем.
- function matches(n,q){return [n.title,n.filename,plain(n.body),path(n.cat),...(n.service?Object.keys(services.fields).map(k=>n[k]):[])].join(' ').toLowerCase().includes(q)}
+ function matches(n,q){return [n.title,n.filename,plain(n.body),path(n.cat),...(dataAI.tags(n.id)),...(n.service?Object.keys(services.fields).map(k=>n[k]):[])].join(' ').toLowerCase().includes(q)}
  function searchLinks(q){
   for(const n of data.filter(n=>!n.trash&&matches(n,q))){
    const b=document.createElement('button');b.dataset.note=n.id;b.textContent=(n.custom?n.custom+' · ':n.service?'ИТ-сервис · ':n.file?'Файл · ':'Заметка · ')+n.title;$('matches').append(b);
@@ -244,7 +244,7 @@ function noteWorkspace(){
   }
   return result;
  }
- function read(){showRecord();if(current&&!current.trash)objects.panel($('reader'),current.id)}
+ function read(){showRecord();if(current&&!current.trash){dataAI.toolsFor(current,$('reader'));objects.panel($('reader'),current.id)}}
  function showRecord(){
   releaseImages();const n=current,r=$('reader');
   $('composer').hidden=true;r.hidden=false;$('noteRight').scrollTop=0;
