@@ -88,3 +88,14 @@
 Время и прогресс|task_set_progress|w|id progress remaining?|Процент готовности 0–100 и оценка остатка в минутах.
 Время и прогресс|task_time_report|r|id? since? until? assignee?|План, факт, остаток времени по задачам. Фильтр периода применяется к записям времени.
 Время и прогресс|task_estimate_remaining|r|id|Остаток по явной оценке, проценту или расходу времени.
+Расписание и аналитика|calendar_get_day|r|day?|События с повторами и сроками задач на выбранный день.
+Расписание и аналитика|calendar_get_week|r|day? offset?|Расписание недели даты day с понедельника.
+Расписание и аналитика|calendar_get_month|r|day? offset?|Расписание календарного месяца.
+Расписание и аналитика|calendar_get_range|r|since until offset?|Расписание за период до 367 дней включительно.
+Расписание и аналитика|calendar_search|r|query? since? until? cat? participant? offset? trash?|Найти события по названию, месту, тексту, категории и участнику. trash=true для отменённых.
+Расписание и аналитика|calendar_read_many|r|ids|Подробные карточки событий по UUID, до 30, включая один UUID.
+Расписание и аналитика|calendar_get_participants|r|id|Участники события.
+Расписание и аналитика|calendar_get_recurring|r|offset?|Повторяющиеся события с исключениями.
+Расписание и аналитика|calendar_get_reminders|r|since? until? offset?|Напоминания по датам событий.
+Расписание и аналитика|calendar_get_missed|r|since? until? offset?|Прошедшие события без подтверждения напоминания. Посещение не определяется.
+Расписание и аналитика|calendar_statistics|r|since? until?|Статистика событий по категории, дню и длительности.

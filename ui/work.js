@@ -49,6 +49,7 @@ const work=(()=>{
  async function read(n,a,ctx){
   if(['task_list_subtasks','task_get_dependencies','task_find_blocked','task_find_critical_path','task_checklist_progress'].includes(n))return graph(n,a);
   if(n.startsWith('control_'))return control(n,a);
+  if(n.startsWith('calendar_')||n==='reminder_list')return calendarRead(n,a);
   return readTasks(n,a)
  }
  const workFields=['name','description','due','priority','state','cat','assignee','requester','result','wait','star','notify','methods'];
@@ -397,6 +398,34 @@ const work=(()=>{
    w[k]=a[k]
   }
   return write(t,x,n)
+ }
+ // Источник повторов и преобразования часовых поясов общий с календарём PIM.
+ const cal=()=>agenda.calendar,eventBy=(id,any=false)=>cal().raw().find(e=>e.id===id&&(any||!e.cancelled))||fail('Событие недоступно');
+ const weekStart=d=>shift(d,-((new Date(d).getUTCDay()+6)%7));
+ function bounds(n,a){
+  const d=a.day||a.since||date();check(validDay(d),'Проверьте дату');
+  let first=d,last=d;
+  if(n.endsWith('_week')){first=weekStart(d);last=shift(first,6)}
+  else if(n.endsWith('_month')){first=d.slice(0,8)+'01';last=new Date(Date.UTC(+d.slice(0,4),+d.slice(5,7),0)).toISOString().slice(0,10)}
+  else if(!n.endsWith('_day')){first=a.since||(n==='calendar_get_missed'?date(-30):d);last=a.until||(n==='calendar_get_missed'?date():shift(first,29))}
+  return days(first,last)
+ }
+ const eventSummary=e=>({id:e.id,title:e.title,day:e.day,time:e.time,duration:+e.duration,allDay:e.allDay,source:e.source,zone:e.zone,cat:catName(e.cat),repeat:e.repeat,location:e.location,alarm:e.alarm,task:e.taskId});
+ function calendarRead(n,a){
+  if(n==='calendar_read_many'){check(a.ids.length<=30);return a.ids.map(id=>eventBy(id))}
+  if(n==='calendar_get_participants')return (eventBy(a.id).participants||[]).map(id=>({id,name:personName(id)}));
+  if(n==='calendar_get_recurring')return page(cal().entries().filter(e=>e.repeat!=='none'),a);
+  const cat=a.cat&&resolve(cats,a.cat).id,who=a.participant&&resolve(people,a.participant).id;
+  const match=e=>(!a.query||clean([e.title,e.text,e.location,e.url].join(' ')).includes(clean(a.query)))&&(!cat||cat===e.cat)&&(!who||e.participants?.includes(who));
+  if(n==='calendar_search'&&(a.trash||!a.since&&!a.until))return page(cal().raw().filter(e=>!!e.cancelled===!!a.trash&&match(e)).map(eventSummary),a);
+  const dates=bounds(n,a);
+  let rows=dates.flatMap(d=>cal().expand(d)).filter(match);
+  if(n==='calendar_statistics')return {count:rows.length,minutes:rows.reduce((s,e)=>s+Number(e.duration||0),0),byDay:count(rows,e=>e.day),byCategory:count(rows,e=>catName(e.cat))};
+  if(n==='calendar_get_missed')rows=rows.filter(e=>{const ms=new Date(e.day+'T'+(e.time||'00:00')).getTime();return e.alarm>=0&&ms<Date.now()&&ms>e.seen});
+  if(n==='calendar_get_reminders'||n==='reminder_list')rows=rows.filter(e=>e.alarm>=0);
+  const result=page(rows.map(eventSummary),a);
+  if(['calendar_get_day','calendar_get_week','calendar_get_month','calendar_get_range'].includes(n))result.deadlines=live().filter(t=>t.state<5&&dates.includes(t.due)).map(summary);
+  return result
  }
  async function prepare(n,a,ctx){return {steps:taskSteps(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{

@@ -303,6 +303,7 @@ fn task_graph_rejects_cycles() {
         changed.work = w;
         assert!(p.upsert(Some(a.id), a.revision, changed).is_err());
     }
+    drop(p);
     assert_eq!(
         dir.open()
             .tasks

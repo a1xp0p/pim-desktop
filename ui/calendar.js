@@ -18,6 +18,7 @@ function calendarWorkspace(ui){
   return shift(iso(first),Math.min(+d.slice(8),end.getUTCDate())-1);
  }
  function occurs(e,d){
+  if(e.cancelled)return false;
   if(d<e.day||e.until&&d>e.until||e.skip.includes(d))return false;
   // День начала ограничивает серию снизу, но сам может не входить в выбранные дни.
   if(e.repeat==='week')return (e.weekdays?.length?e.weekdays:[new Date(e.day).getUTCDay()]).includes(new Date(d).getUTCDay());
@@ -37,10 +38,11 @@ function calendarWorkspace(ui){
   for(let i=0;i<3;i++){const delta=target-Date.parse(wall(ms,tz)+'Z');if(!delta)break;ms+=delta}
   return ms;
  }
- function rows(d){
+ function rows(d,all=false){
   const out=[];
-  if(showTasks)for(const t of tasks)if(!t.trash&&t.state<5&&t.due===d)out.push({id:t.id,title:t.name,task:true,time:'',day:d});
-  if(showEvents)for(const e of events){
+  if(!all&&showTasks)for(const t of tasks)if(!t.trash&&t.state<5&&t.due===d)out.push({id:t.id,title:t.name,task:true,time:'',day:d});
+  if(all||showEvents)for(const e of events){
+   if(e.cancelled)continue;
    if(e.allDay){if(occurs(e,d))out.push({...e,source:d,time:'',day:d});continue}
    for(const source of e.zone===zone?[d]:[shift(d,-2),shift(d,-1),d,shift(d,1),shift(d,2)]){
     if(!occurs(e,source))continue;
@@ -354,7 +356,7 @@ function calendarWorkspace(ui){
  }
  // Проверяем последний наступивший повтор каждой серии. После сна не показываем сотни старых окон.
  function due(e,now){
-  if(+e.alarm<0)return false;
+  if(e.cancelled||+e.alarm<0)return false;
   if(e.snooze)return e.snooze<=now?e.waiting:false;
   let d=wall(now+e.alarm*60000,e.zone).slice(0,10);
   if(e.repeat==='none'){if(e.skip.includes(e.day))return false;d=e.day}
@@ -395,7 +397,7 @@ function calendarWorkspace(ui){
   const event={id:crypto.randomUUID(),title:a.title,day:a.day,time:a.time,duration,zone,cat,allDay:false,alarm:a.reminder?0:15,repeat:'none',until:'',skip:[],created:Date.now(),seen:0,participants:[],methods:{},personal:'local',text:[source.from,source.subject,a.text||''].join('\n'),mail:source.id};
   const next=[...events,event];await save('calendar',next);events=next;checkAlarms()
  }
- return {addFromMail,entries:()=>events,currentId:()=>selectedId,replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
+ return {zone,wall,instant,occurs,expand:d=>rows(d,true),addFromMail,entries:()=>events.filter(e=>!e.cancelled),raw:()=>events,currentId:()=>selectedId,replaceEvents:items=>{events=items},init(data){events=data||[];if(!ui.testing()){checkAlarms();setInterval(()=>{updateClock();checkAlarms();if(lastDay!==date()){lastDay=date();if($('calendarNav').classList.contains('active'))render()}},15000)}},
   matches,render,search:()=>render(),create:()=>edit(),commit,finish:()=>true,
   async test(){
    if(!body.querySelector('.calGrid'))throw Error('month');
