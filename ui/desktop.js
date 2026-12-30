@@ -615,8 +615,12 @@ function desktopWorkspace(){
    const bind=$('agendaDialog').firstChild;bind.elements.task.value=candidate.id;bind.requestSubmit();
    for(let i=0;i<100&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
    if(!talk.links?.some(l=>l.task===candidate.id&&l.anchor))throw Error('discussion link');
-   const tmp=document.createElement('div');discussion.panel(tmp,candidate);
-   if(!tmp.querySelector('[data-link]'))throw Error('discussion list');
+   // Узкая панель не должна сжимать название обсуждения до одной буквы.
+   const tmp=document.createElement('aside');tmp.style.cssText='position:absolute;width:284px;visibility:hidden';
+   document.body.append(tmp);discussion.panel(tmp,candidate);
+   const item=tmp.querySelector('[data-link]');
+   if(!item||item.offsetWidth<180||item.scrollWidth>item.clientWidth)throw Error('discussion width');
+   tmp.remove();
    await tmp.onclick({target:tmp.querySelector('[data-link]')});
    if(!$('messages').querySelector('.highlight'))throw Error('discussion jump')
   }

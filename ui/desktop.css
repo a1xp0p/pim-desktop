@@ -42,8 +42,13 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 #agendaDialog .contactField .buttons{margin-bottom:5px}
 #agendaDialog details{margin:12px 0}
 #agendaDialog .aiPreview{max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-.discussionItem{display:flex;gap:6px;margin-top:8px}
-.discussionItem button:first-child{flex:1;text-align:left;overflow-wrap:anywhere;white-space:normal}
+/* Общие кнопки боковой панели занимают 100%. Крестик получает свою колонку,
+   а заголовок и фрагмент сообщения делят оставшуюся ширину по вертикали. */
+.discussionItem{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:6px;align-items:start;margin-top:8px;border-top:1px solid var(--line)}
+.discussionItem button:first-child{display:block;min-width:0;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.discussionItem button[data-remove]{width:34px;padding:8px 0}
+#hubLeft .peerRow span{margin-left:0;color:inherit;font-size:14px}
+#hubRight .talkAI .buttons button{width:auto}
 .discussionItem small{display:block;font-weight:400}
 .talkAI{display:flex;flex-direction:column;gap:9px;height:100%;min-height:420px}
 .talkAI .aiReplies{flex:1;min-height:105px;overflow:auto}
