@@ -124,7 +124,7 @@ function aiWorkspace(){
   }
  }
  function permissions(){
-  const form=popup('Инструменты ИИ',`<h3>Мои инструменты</h3><div id="aiTemplates"></div><button type="button" class="outline" id="newAiTool">＋ Инструмент</button><h3>Встроенные инструменты</h3><p>Для команд mail_ дополнительно выберите ящик справа в чате. Поиск передаёт модели карточки писем, чтение — их текст. Для каждой записи требуется ваше подтверждение.</p>
+  const form=popup('Инструменты ИИ',`<h3>Мои инструменты</h3><div id="aiTemplates"></div><button type="button" class="outline" id="newAiTool">＋ Инструмент</button><h3>Встроенные инструменты</h3><p>Для команд mail_ дополнительно выберите ящик справа в чате. Поиск передаёт модели карточки писем, чтение — их текст. Для каждой записи требуется ваше подтверждение. Групповые команды обрабатывают все страницы последнего поиска. Включите также mail_search.</p>
     ${tools.map((t,i)=>`<label class="aiCheck"><input type="checkbox" name="${t.name}" ${db.allowed.includes(t.name)?'checked':''}><span>${t.description}<small>${i<2||['mail_search','mail_read'].includes(t.name)?'Чтение':'Предложение'} · ${t.name}</small></span></label>`).join('')}
     <label>Правила для всех диалогов<textarea name="rules" maxlength="4000" rows="4" placeholder="Например, указывай источник каждого вывода">${esc(db.rules)}</textarea></label>
     <small>Если модель не поддерживает вызов функций, отключите все инструменты.</small>`,async form=>{
@@ -179,6 +179,14 @@ function aiWorkspace(){
   }
   return docs;
  }
+ // Текстовое уточнение даёт только быстрый ответ в чат. Решение о записи
+ // всегда привязано к отдельному одноразовому предложению Rust.
+ function asksConfirmation(message){
+  if(message?.role!=='assistant'||message.outcome)return false;
+  const last=message.content.trim().split(/\n+/).at(-1).replace(/[*_]/g,'');
+  return /(?:^|[.!?]\s+)(?:пожалуйста,?\s+)?(?:подтвердите|подтверждаете|нужно ваше подтверждение|жду (?:вашего )?подтверждения|прошу подтвердить|do you confirm|please confirm)(?:[\s?.,!:]|$)/iu.test(last)||
+   /(?:^|[.!?]\s+)(?:продолжить|применить|выполнить|переместить|пометить|отправить|создать|подтверждаем|согласны)(?:\s+[^?]*)?\?$/iu.test(last)
+ }
  function conversation(){
   const area=$('aiConversation');
   area.innerHTML=chat.messages.map((m,i)=>{
@@ -191,6 +199,19 @@ function aiWorkspace(){
   }).join('')||
    `<div class="aiWelcome"><div>✧</div><h1>Помощник PIM</h1><p>${active()?'Выберите материалы справа или начните с вопроса.':'Добавьте подключение к модели, чтобы начать диалог.'}</p>
    ${active()?['Составь план по выбранным задачам','Сделай краткую выжимку из заметок','Подготовь черновик ответа на письмо'].map(t=>`<button data-prompt="${t}">${t}</button>`).join(''):'<button class="primary" data-setup>＋ Подключить модель</button>'}</div>`;
+  const last=chat.messages.at(-1);
+  if(asksConfirmation(last)&&last.source!=='mixed'){
+   const answers=document.createElement('div');answers.className='aiButtons';
+   answers.innerHTML='<small>Ответить ИИ</small><button type="button" class="outline">Отклонить</button><button type="button" class="primary">Подтвердить</button>';
+   for(const [i,b] of [...answers.querySelectorAll('button')].entries())b.onclick=run(async()=>{
+    if(busy||pending||last!==chat.messages.at(-1))return;
+    if(last.source!==sourceKey(mcpSelection())||$('aiCross').checked)return info('Верните исходный контекст вопроса.',true);
+    if($('aiInput').value.trim()||extras.names().length||extras.selected(db.templates||[]))return info('Завершите ввод или очистите сообщение и вложения.',true);
+    $('aiInput').value=i?'Да, подтверждаю.':'Нет, отклоняю. Не выполняй действие.';
+    await send()
+   });
+   area.append(answers)
+  }
   area.scrollTop=area.scrollHeight;
  }
  function render(){
@@ -204,10 +225,12 @@ function aiWorkspace(){
  }
  dictation.attach($('aiInput'),$('aiSend'));
  // Разделяем историю по ящику и подключению, даже если пользователь открыл старый диалог.
+ let mailSession=uid();
  const mailBox=$('aiMailbox');
  const sourceKey=mcp=>(mailBox.value?'mail:'+mailBox.value+':':'')+(mcp?.id||'pim');
  function resetMail(){mailBox.value='';$('aiMailHint').hidden=true}
  mailBox.onchange=()=>{
+  mailSession=uid();
   $('aiCross').checked=false;
   $('aiMailHint').hidden=!mailBox.value;
   isolation();
@@ -258,6 +281,8 @@ function aiWorkspace(){
  // При подтверждении отображаем именно те поля, которые проверил Rust.
  function proposal(p){
   pending=p;
+  let title='Проверить предложение',body='',button='Подтвердить',canSend=false;
+  // Карточку строим из проверенной команды. Текст ответа модели не создаёт кнопок записи.
   if(p.tool.startsWith('mail_')){
    const a=p.args,letter=['mail_compose','mail_reply'].includes(p.tool);
    const fields={'Ящик':a.account,'Письмо':a.original?.subject,'Автор':a.original?.from,'Из папки':a.original?.folder,
@@ -266,36 +291,54 @@ function aiWorkspace(){
     'Категория':a.task||p.tool==='mail_task'?catName(p.category):null,'Название':a.title,'Срок':a.due|| (a.title?date(5):null),
     'Текст':a.text||(a.title?'Текст исходного письма':null)};
    const html=Object.entries(fields).filter(([,v])=>v).map(([k,v])=>'<b>'+k+'</b><div class="aiPlain">'+esc(v)+'</div>').join('');
-   const form=popup('Проверить предложение','<p>'+esc(toolName(p.tool))+'</p>'+html,()=>decide(true),letter?'Сохранить черновик':'Применить');
-   // Отправить можно лишь отдельной кнопкой. Ctrl+Enter сохраняет черновик.
-   if(letter){
-    const send=document.createElement('button');send.type='button';send.textContent='Отправить сейчас';
-    send.onclick=run(async()=>{form.inert=true;try{await decide(true,true);modal.close()}finally{form.inert=false}});
-    form.querySelector('.aiButtons').append(send)
+   body='<p>'+esc(toolName(p.tool))+'</p>'+html;
+   if(letter){button='Сохранить черновик';canSend=true}
+   if(a.batch){
+    title=p.tool==='mail_move_found'?'Переместить письма в «'+a.folder+'»':'Пометить письма прочитанными';
+    const f=a.filters,conditions=[['Поиск',f.query],['Отправитель',f.from],['Тема',f.subject],['Папка',f.folder],['Статус',f.unread==null?'':f.unread?'Непрочитанные':'Прочитанные']];
+    const summary=conditions.filter(([,v])=>v?.trim()).map(([k,v])=>k+' · '+v).join(' / ')||'Все доступные письма ящика';
+    body='<p>'+esc(a.account)+'</p><p>'+esc(summary)+'</p><strong>Найдено '+a.total+' · Изменится '+a.batch.length+'</strong><details><summary>Посмотреть письма</summary><ol></ol></details>';
    }
   }else if(p.preview){
    const remove=p.tool==='onec_delete_record';
    const action=remove?'Пометить на удаление':p.tool==='onec_create_record'?'Создать запись':'Изменить запись';
    const warning=remove?'Запись останется в базе с пометкой на удаление.':p.args.sections?'Переданные табличные части заменяются целиком.':'Проверьте объект и данные перед записью.';
-   popup('Изменение данных 1С',`<strong>${esc(p.base)} · ${action}</strong><p class="late">${warning}</p><pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.preview)}</pre>`,()=>decide(true),action);
+   title='Изменение данных 1С';button=action;body=`<strong>${esc(p.base)} · ${action}</strong><p class="late">${warning}</p><pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.preview)}</pre>`;
   }else{
   const args=p.args,d=entry(args.id),t=tasks.find(x=>x.id===args.id);
   const old={title:d?.title,state:t?.state,due:t?.due};
   const names={title:'Название',text:'Текст',state:'Статус',due:'Срок'};
   const show=(k,v)=>esc(k==='state'?states[v]:v||'—');
   const changes=Object.keys(names).filter(k=>k in args).map(k=>`<div class="aiChange"><b>${names[k]}</b>${old[k]!=null?`<del>${show(k,old[k])}</del>`:''}<div>${show(k,args[k])}</div></div>`).join('');
-  popup('Проверить предложение',`<p>${esc(toolName(p.tool))}</p><strong>${esc(d?.title||catName(p.category))}</strong>${p.tool==='draft_reply'?`<p>${esc(d.text.split('\n')[0])} · Только черновик</p>`:''}${changes}`,()=>decide(true),'Применить');
+  body=`<p>${esc(toolName(p.tool))}</p><strong>${esc(d?.title||catName(p.category))}</strong>${p.tool==='draft_reply'?`<p>${esc(d.text.split('\n')[0])} · Только черновик</p>`:''}${changes}`;
   }
-  $('aiBack').textContent='Отклонить';
-  $('aiBack').onclick=run(async()=>{await decide(false);modal.close()});
-  modal.oncancel=e=>{e.preventDefault();if(!modal.firstChild.inert)$('aiBack').click()};
+  const card=document.createElement('div');card.id='aiDecision';
+  card.innerHTML='<strong>'+esc(title)+'</strong><div class="aiReview">'+body+'</div><div class="aiButtons"><button type="button" class="outline" id="aiReject">Отклонить</button><button type="button" class="primary" id="aiApprove">'+button+'</button>'+(canSend?'<button type="button" class="outline" id="aiSendLetter">Отправить сейчас</button>':'')+'</div>';
+  if(p.args?.batch){
+   // Не создаём тысячи строк до раскрытия списка.
+   const details=card.querySelector('details');
+   details.ontoggle=()=>{
+    if(details.open&&!details.querySelector('li'))details.querySelector('ol').innerHTML=p.args.batch.map(m=>'<li>'+esc(m.subject||'Без темы')+' · '+esc(m.from||'')+' · '+esc(m.folder)+'</li>').join('')
+   }
+  }
+  lockDecision(true);
+  $('aiConversation').append(card);
+  $('aiConversation').scrollTop=$('aiConversation').scrollHeight;
+  $('aiApprove').onclick=run(()=>decide(true));
+  $('aiReject').onclick=run(()=>decide(false));
+  if(canSend)$('aiSendLetter').onclick=run(()=>decide(true,true))
+ }
+ // Пока ожидается решение, нельзя сменить диалог, ящик или профиль.
+ function lockDecision(lock){
+  for(const node of document.querySelectorAll('#aiWorkspace>aside,#aiWorkspace>section>.head,#aiComposer'))node.inert=lock;
+  $('aiComposer').hidden=lock
  }
  function record(label,item){
   chat.events.push({label,index:chat.messages.length-1,kind:item?.kind,id:item?.item.id});
  }
  async function decide(approve,send=false){
   if(!pending)return;
-  const p=pending;pending=null;
+  const p=pending;pending=null;busy=true;$('aiDecision').inert=true;
   // Передаём итог только в следующем сообщении той же истории, без скрытого обращения к модели.
   const answer=chat.messages.at(-1);
   answer.outcome=approve?'Результат не подтверждён. Не повторять без проверки · '+p.tool:'Отклонено пользователем · '+p.tool;
@@ -304,6 +347,10 @@ function aiWorkspace(){
    if(result?.kind==='mail_action'){
     result=await agenda.mail.approvedMail(result,send);
     collect();if(agenda.mailActive())agenda.mail.render();
+    if(result?.count){
+     const label=(p.tool==='mail_move_found'?'Перемещено в «'+p.args.folder+'»':'Помечено прочитанными')+' · '+result.count;
+     answer.outcome=label;record(label);info(label);return
+    }
     if(result?.kind==='task')list();
     const label=send?'Письмо принято сервером SMTP':result?.item?.folder==='draft'?'Черновик сохранён, письмо не отправлено':'Выполнено';
     answer.outcome=label+' · '+p.tool+(result?' · '+result.item.id:'');
@@ -332,13 +379,13 @@ function aiWorkspace(){
    if(send)answer.outcome='Отправка не подтверждена. Проверьте «Исходящие» и доставку перед повтором.';
    record(answer.outcome);info(String(e),true)
   }
-  finally{render();await save().catch(fail)}
+  finally{busy=false;lockDecision(false);render();await save().catch(fail);$('aiInput').focus()}
  }
  async function request(sending=false){
   const compare=$('aiCross').checked,mcp=mcpSelection(sending),source=sourceKey(mcp);
   const {history,previous_skills}=aiTurns(chat.messages,source,compare);
   if(sending)$('aiCross').checked=false;
-  return {mailbox:mailBox.value||null,model:active(),history,previous_skills,source:compare?'mixed':source,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:'auto',mcp};
+  return {mail_session:mailBox.value?mailSession:null,mailbox:mailBox.value||null,model:active(),history,previous_skills,source:compare?'mixed':source,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:'auto',mcp};
  }
  async function send(){
   if(dictation.busy($('aiInput')))return;
@@ -466,14 +513,19 @@ function aiWorkspace(){
   async find(q){await init();return db.chats.filter(c=>[c.title,...c.messages.map(m=>m.content)].join(' ').toLowerCase().includes(q))},
   async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
   active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
-  await open();await dictation.test($('aiInput'));if(panel.hidden||tools.length!==16)throw Error('ai tools');
-  // Проверка окна без вызова модели, подтверждения и отправки SMTP.
+  await open();await dictation.test($('aiInput'));if(panel.hidden||tools.length!==18)throw Error('ai tools');
+  if(!asksConfirmation({role:'assistant',content:'Найдено 25 писем. Подтверждаете перенос?'})||
+     asksConfirmation({role:'assistant',content:'Подтверждаете?',outcome:'Отклонено'})||
+     asksConfirmation({role:'assistant',content:'Готово.'}))throw Error('AI quick reply');
+  // Проверка карточки без вызова модели, подтверждения и отправки SMTP.
   if(mailBox.value)throw Error('AI mailbox default');
   proposal({tool:'mail_compose',args:{account:'a@example.invalid',to:'b@example.invalid',subject:'Тема',text:'<img>Текст'}});
-  if(modal.querySelector('img')||!modal.innerText.includes('b@example.invalid')||
-    modal.querySelector('button.primary').textContent!=='Сохранить черновик'||
-    modal.querySelector('.aiButtons button:last-child').type!=='button')throw Error('AI mail preview');
-  pending=null;modal.close();
+  if($('aiDecision').querySelector('img')||!$('aiDecision').innerText.includes('b@example.invalid')||
+    $('aiApprove').textContent!=='Сохранить черновик'||$('aiSendLetter').type!=='button')throw Error('AI mail preview');
+  pending=null;lockDecision(false);conversation();
+  proposal({tool:'mail_mark_found_read',args:{account:'a@example.invalid',total:3,filters:{},batch:[{},{}]}});
+  if(!$('aiConversation').contains($('aiApprove'))||!$('aiReject')||!$('aiDecision').innerText.includes('Изменится 2')||!$('aiLeft').inert)throw Error('AI group proposal');
+  pending=null;lockDecision(false);conversation();
   const pairs=[undefined,'a','b','pim','mixed'].flatMap(source=>[{role:'user',content:'Вопрос',source},{role:'assistant',content:'Ответ',source,outcome:'Отклонено',skills:[source]}]);
   const filtered=aiTurns(pairs,'a',false);
   if(filtered.history.length!==2||filtered.previous_skills[0]!=='a'||!filtered.history[1].content.includes('Отклонено')||aiTurns(pairs,'b',true).history.length!==10||aiTurns(pairs,'pim',false).excluded!==4)throw Error('AI context isolation');

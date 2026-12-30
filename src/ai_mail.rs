@@ -11,8 +11,20 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         spec(
             "mail_search",
-            "Поиск по локальной почте выбранного ящика без черновиков, исходящих и удалённых. query ищет подстроку в теме, адресах и тексте. Фильтры действуют вместе. До 20 карточек, next передай в after. Без фильтров вернёт первые письма и список папок.",
+            "Поиск по локальной почте выбранного ящика без черновиков, исходящих и удалённых. query ищет подстроку в теме, адресах и тексте. Фильтры действуют вместе. total — число всех совпадений, до 20 карточек за страницу. Для следующей страницы того же поиска передай только after из next. Для групповой операции все страницы уже учтены. Без фильтров вернёт первые письма и список папок.",
             json!({"query":s,"from":s,"subject":s,"folder":folder,"unread":flag,"after":id}),
+            vec![],
+        ),
+        spec(
+            "mail_move_found",
+            "Переместить все письма последнего mail_search в Архив или существующую папку. Все страницы сразу, одно подтверждение. Требует mail_search.",
+            json!({"folder":folder}),
+            vec!["folder"],
+        ),
+        spec(
+            "mail_mark_found_read",
+            "Пометить прочитанными все непрочитанные письма последнего mail_search на всех страницах. Одно подтверждение. Требует mail_search.",
+            json!({}),
             vec![],
         ),
         spec(
@@ -63,6 +75,17 @@ fn rows<'a>(v: &'a Value, k: &str) -> &'a [Value] {
     v[k].as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
+// Снимок хранится только в памяти. Смена диалога или ящика меняет ключ сессии.
+// На следующих страницах новые поступления не сдвигают состав группы.
+pub(super) struct Found {
+    pub session: Uuid,
+    pub account: Uuid,
+    pub items: Vec<Value>,
+    filters: Value,
+}
+pub(super) fn group(tool: &str) -> bool {
+    matches!(tool, "mail_move_found" | "mail_mark_found_read")
+}
 // В ответ модели не копируем структуру аккаунта, HTML, пути файлов и служебные поля.
 pub(super) fn run(
     mail: &Value,
@@ -70,6 +93,8 @@ pub(super) fn run(
     category: Uuid,
     tool: &str,
     mut a: Value,
+    session: Option<Uuid>,
+    found: &mut Option<Found>,
 ) -> Result<Action> {
     let key = json!(account);
     let acc = rows(mail, "accounts")
@@ -100,51 +125,64 @@ pub(super) fn run(
     let card = |m: &Value| json!({"id":m["id"],"subject":m["subject"],"from":m["from"],"to":m["to"],"folder":label(m),"read":m["read"]==true,"unix":m["at"],"linkedTask":m["task"]});
     if tool == "mail_search" {
         let query = field(&a, "query").trim().to_lowercase();
-        let mut after = a["after"].is_string();
-        let mut items = Vec::new();
-        for m in messages {
-            if after {
-                after = m["id"] != a["after"];
-                continue;
+        let after = a.get("after").cloned();
+        if after.is_none() {
+            let mut items = Vec::new();
+            for m in messages {
+                if a["unread"]
+                    .as_bool()
+                    .is_some_and(|u| u == (m["read"] == true))
+                    || !field(&a, "folder").is_empty()
+                        && field(&a, "folder").to_lowercase() != label(m).to_lowercase()
+                    || ["from", "subject"].iter().any(|k| {
+                        !field(m, k)
+                            .to_lowercase()
+                            .contains(&field(&a, k).trim().to_lowercase())
+                    })
+                    || !query.is_empty()
+                        && !["from", "sender", "to", "subject", "body"]
+                            .iter()
+                            .any(|k| field(m, k).to_lowercase().contains(&query))
+                {
+                    continue;
+                }
+                items.push(card(m));
             }
-            if a["unread"]
-                .as_bool()
-                .is_some_and(|u| u == (m["read"] == true))
-                || !field(&a, "folder").is_empty()
-                    && field(&a, "folder").to_lowercase() != label(m).to_lowercase()
-                || ["from", "subject"].iter().any(|k| {
-                    !field(m, k)
-                        .to_lowercase()
-                        .contains(&field(&a, k).trim().to_lowercase())
-                })
-                || !query.is_empty()
-                    && !["from", "sender", "to", "subject", "body"]
-                        .iter()
-                        .any(|k| field(m, k).to_lowercase().contains(&query))
-            {
-                continue;
-            }
-            items.push(card(m));
-            if items.len() > 20 {
-                break;
-            }
+            *found = Some(Found {
+                session: session.unwrap_or_default(),
+                account,
+                items,
+                filters: a,
+            });
         }
-        if after {
-            return Err("Позиция поиска недоступна".into());
-        }
-        let next = if items.len() > 20 {
-            items.pop();
+        let snapshot = found
+            .as_ref()
+            .filter(|f| f.account == account && f.session == session.unwrap_or_default())
+            .ok_or("Повторите поиск")?;
+        let start = if let Some(cursor) = after {
+            snapshot
+                .items
+                .iter()
+                .position(|v| v["id"] == cursor)
+                .ok_or("Позиция поиска недоступна")?
+                + 1
+        } else {
+            0
+        };
+        let total = snapshot.items.len();
+        let items = &snapshot.items[start..total.min(start + 20)];
+        let next = if start + items.len() < total {
             items[19]["id"].clone()
         } else {
             Value::Null
         };
         return Ok(Action::Data(
-            json!({"items":items,"next":next,"folders":folders.iter().map(|p|p.0).collect::<Vec<_>>()}),
+            json!({"total":total,"items":items,"next":next,"folders":folders.iter().map(|p|p.0).collect::<Vec<_>>()}),
         ));
     }
-    if !matches!(tool, "mail_compose" | "mail_rule") {
+    if !group(tool) && !matches!(tool, "mail_compose" | "mail_rule") {
         let m = messages
-            .into_iter()
+            .clone()
             .find(|m| m["id"] == a["id"])
             .ok_or("Письмо недоступно в выбранном ящике")?;
         if tool == "mail_read" {
@@ -187,6 +225,45 @@ pub(super) fn run(
     {
         return Err("Для правила нужны условие и действие".into());
     }
+    if group(tool) {
+        let Some(f) = found
+            .as_ref()
+            .filter(|f| Some(f.session) == session && f.account == account)
+        else {
+            return Ok(Action::Data(
+                json!({"error":"Сначала вызови mail_search с условиями пользователя"}),
+            ));
+        };
+        // Не предлагаем менять письма, уже находящиеся в нужном состоянии.
+        // После первого действия можно обработать ту же группу повторно.
+        // Состав фиксирован, но статус и папку для просмотра берём из текущей почты.
+        let ids: std::collections::HashSet<_> = f.items.iter().map(|m| field(m, "id")).collect();
+        let current: Vec<_> = messages
+            .filter(|m| ids.contains(field(m, "id")))
+            .map(card)
+            .collect();
+        if current.len() != f.items.len() {
+            return Err("Состав почты изменился. Повторите поиск".into());
+        }
+        let batch: Vec<_> = current
+            .into_iter()
+            .filter(|v| {
+                if tool == "mail_move_found" {
+                    v["folder"] != a["folder"]
+                } else {
+                    v["read"] != true
+                }
+            })
+            .collect();
+        if batch.is_empty() {
+            return Ok(Action::Data(
+                json!({"total":f.items.len(),"changed":0,"message":"Нет писем для изменения"}),
+            ));
+        }
+        a["batch"] = json!(batch);
+        a["total"] = json!(f.items.len());
+        a["filters"] = f.filters.clone();
+    }
     a["box"] = key;
     a["account"] = acc["email"].clone();
     Ok(Action::Write(Proposal {
@@ -203,13 +280,95 @@ pub(super) fn run(
 mod tests {
     use super::*;
     #[test]
+    fn all_pages_share_a_fixed_group() {
+        let id = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        let messages:Vec<_>=(0..45).map(|i|json!({"box":id,"id":Uuid::new_v4(),"folder":"inbox","read":i==1,"subject":if i==0{"другое"}else{"План"}})).collect();
+        let mut mail = json!({"accounts":[{"id":id}],"messages":messages});
+        let mut snapshot = None;
+        let Action::Data(first) = run(
+            &mail,
+            id,
+            id,
+            "mail_search",
+            json!({"subject":"план"}),
+            Some(session),
+            &mut snapshot,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(first["total"], 44);
+        assert_eq!(rows(&first, "items").len(), 20);
+        mail["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"box":id,"id":Uuid::new_v4(),"folder":"inbox","subject":"План"}));
+        let Action::Data(next) = run(
+            &mail,
+            id,
+            id,
+            "mail_search",
+            json!({"after":first["next"]}),
+            Some(session),
+            &mut snapshot,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(next["total"], 44);
+        for (name, args, count) in [
+            ("mail_move_found", json!({"folder":"Архив"}), 44),
+            ("mail_mark_found_read", json!({}), 43),
+        ] {
+            let Action::Write(op) = run(
+                &mail,
+                id,
+                id,
+                name,
+                args.clone(),
+                Some(session),
+                &mut snapshot,
+            )
+            .unwrap() else {
+                panic!()
+            };
+            assert_eq!(rows(&op.args, "batch").len(), count);
+            assert!(matches!(
+                run(
+                    &mail,
+                    id,
+                    id,
+                    name,
+                    args,
+                    Some(Uuid::new_v4()),
+                    &mut snapshot
+                ),
+                Ok(Action::Data(_))
+            ));
+        }
+        mail["messages"][2]["folder"] = json!("trash");
+        assert!(
+            run(
+                &mail,
+                id,
+                id,
+                "mail_mark_found_read",
+                json!({}),
+                Some(session),
+                &mut snapshot
+            )
+            .is_err()
+        );
+    }
+    #[test]
     fn mailbox_scope_and_actions() {
         let id = Uuid::new_v4();
         let account = Uuid::new_v4();
         let mail = json!({"accounts":[{"id":account,"email":"test@example.invalid","login":"hidden"}],"folders":[{"id":"other","box":"another","name":"Чужая"}],"messages":[
  {"id":id,"box":account,"from":"test@example.invalid","subject":"Встреча","body":"План","remote":"uid","folder":"inbox"},
  {"id":"secret","box":"another","folder":"inbox"},{"id":"deleted","box":account,"folder":"trash"}]});
-        let call = |name, args| run(&mail, account, account, name, args);
+        let call = |name, args| run(&mail, account, account, name, args, None, &mut None);
         let Action::Data(data) =
             call("mail_search", json!({"query":"пЛАН","unread":true})).unwrap()
         else {

@@ -553,6 +553,25 @@ function mailWorkspace(ui){
   if((a.task||tool==='mail_task')&&!cats.some(c=>c.id===category))stale();
   busy=true;
   try{
+   if(tool==='mail_move_found'||tool==='mail_mark_found_read'){
+    // Сначала проверяем всю группу. При расхождении ни одно письмо не меняем.
+    const byId=new Map(data.messages.map(x=>[x.id,x]));
+    const group=a.batch.map(row=>{
+     const x=byId.get(row.id);
+     if(!x||x.box!==a.box||x.from!==row.from||x.subject!==row.subject||!!x.read!==row.read||
+       (folders[x.folder]||data.folders.find(f=>f.box===a.box&&f.id===x.folder)?.name)!==row.folder)stale();
+     return x
+    });
+    if(!group.length||new Set(group).size!==group.length)stale();
+    for(const x of group){
+     if(tool==='mail_mark_found_read')x.read=true;
+     else{
+      if(a.destination!=='archive'&&folders[x.folder])x.origin=x.folder;
+      x.folder=a.destination;if(selectedId===x.id)selectedId=''
+     }
+    }
+    clearSelection();await commit();return {count:group.length}
+   }
    if(tool==='mail_task'){
     if(m.task)stale();
     return {kind:'task',item:await makeTask(m,category,a)}
@@ -775,6 +794,21 @@ function mailWorkspace(ui){
    const approveTest=(tool,args)=>approvedMail({tool,args,category:cats[0].id});
    source.read=false;
    await approveTest('mail_mark_read',aiArgs);
+   // Проверяем всю группу, включая письмо за пределами первой страницы поиска.
+   const bulk=Array.from({length:24},()=>({...source,id:uuid(),read:false,folder:'inbox'}));
+   data.messages.push(...bulk);
+   const groupArgs={box:source.box,account:aiArgs.account,batch:bulk.map(x=>({id:x.id,from:x.from,subject:x.subject,folder:'Входящие',read:false}))};
+   bulk.at(-1).read=true;
+   let refused=false;
+   try{await approveTest('mail_mark_found_read',groupArgs)}catch{refused=true}
+   if(!refused||bulk[0].read)throw Error('AI stale batch');
+   bulk.at(-1).read=false;
+   await approveTest('mail_mark_found_read',groupArgs);
+   groupArgs.batch.forEach(x=>x.read=true);
+   await approveTest('mail_move_found',{...groupArgs,destination:target.id,folder:target.name});
+   const savedBatch=await invoke('agenda_load',{area:'mail'});
+   if(source.folder!=='archive'||!bulk.every(x=>savedBatch.messages.some(y=>y.id===x.id&&y.read&&y.folder===target.id)))throw Error('AI batch save');
+   data.messages=data.messages.filter(x=>!bulk.includes(x));
    const linked=await approveTest('mail_task',{...aiArgs,title:'Задача из письма',text:'Проверить ответ'});
    if(!source.read||source.task!==linked.item.id)throw Error('AI mail task');
    const reply=await approveTest('mail_reply',{...aiArgs,to:source.from,subject:'Re: Тема',text:'Ответ'});
