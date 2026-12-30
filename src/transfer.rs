@@ -369,7 +369,7 @@ mod tests {
             ),
             (
                 "mail.json",
-                json!({"accounts":[],"messages":[],"rules":[{"useFrom":true,"useSubject":false},{"markRead":true,"destination":"archive","task":false}]}),
+                json!({"accounts":[],"messages":[{"flag":true,"category":Uuid::nil(),"recipients":["a@example.invalid"],"trackUntil":"2027-01-02","parts":[{"id":part,"name":"Пример.txt"}]}],"templates":[{"name":"Ответ","subject":"Тема","text":"Да"}],"rules":[{"enabled":false,"useFrom":true,"useSubject":false},{"markRead":true,"destination":"archive","task":false}]}),
             ),
             (
                 "layout.json",
@@ -390,7 +390,7 @@ mod tests {
         save(&p.path.join("links.json"), &json!([{"a":task.id,"b":file}])).unwrap();
         save(
             &p.path.join("ai.json"),
-            &json!({"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[{"messages":[{"role":"user","content":"Старый вопрос"},{"role":"assistant","content":"Ответ"},{"role":"user","content":"Изменить","source":"demo"},{"role":"assistant","content":"Проверить","source":"demo","skills":["mcp-1c-data"],"outcome":"Отклонено","meter":{"spend":0.012,"steps":[{"input":120,"output":35,"parts":{"history":10}}]}}]}],"models":[{"steps":64,"context":32768,"economy":{"mode":"deep","tokens":50000,"input":1.5,"cached":0.2,"output":4,"money":0.5}}]}),
+            &json!({"jobs":[{"id":"demo","mode":"daily","prompt":"Сводка","time":"09:00"}],"scenarios":["mail-onec-1"],"allowed":["mail_plan","mail_search_advanced"],"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[{"messages":[{"role":"user","content":"Старый вопрос"},{"role":"assistant","content":"Ответ"},{"role":"user","content":"Изменить","source":"demo"},{"role":"assistant","content":"Проверить","source":"demo","skills":["mcp-1c-data"],"outcome":"Отклонено","meter":{"spend":0.012,"steps":[{"input":120,"output":35,"parts":{"history":10}}]}}]}],"models":[{"steps":64,"context":32768,"economy":{"mode":"deep","tokens":50000,"input":1.5,"cached":0.2,"output":4,"money":0.5}}]}),
         )
         .unwrap();
         // Настройки MCP лежат рядом с профилем. Импорт не должен выдавать доступ к этим базам.

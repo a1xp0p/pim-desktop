@@ -266,7 +266,7 @@ function mailWorkspace(ui){
       const r=matchRule(m);
       if(r)applyRule(r,m);
      }
-     data.messages.unshift(...fresh);if(fresh.length)await commit();
+     data.messages.unshift(...fresh);if(fresh.length){await commit();assistant.arrival(a.id,fresh.map(x=>x.id))}
      for(const m of fresh){const r=matchRule(m);if(r&&r.task!==false)await makeTask(m,cats.some(c=>c.id===r.cat)?r.cat:cats[0].id)}
     }catch(e){errors.push(a.email+' · '+String(e))}
    }
@@ -677,7 +677,7 @@ function mailWorkspace(ui){
    const name=a.name.trim(),folder=own.find(x=>x.name===a.folder);
    if([...Object.values(folders),...own.map(x=>x.name)].some(x=>x.toLowerCase()===name.toLowerCase()))throw Error('Название папки уже используется');
    if(tool==='mail_create_folder'){
-    const f={id:uuid(),box:a.box,name};data.folders.push(f);
+    const f={id:a.newFolder||uuid(),box:a.box,name};data.folders.push(f);
     undoMail.set(a.box,()=>{if(!data.folders.includes(f)||f.name!==name||data.messages.some(x=>x.folder===f.id)||data.rules.some(x=>x.destination===f.id))stale();data.folders=data.folders.filter(x=>x!==f)})
    }else{
     if(!folder)stale();folder.name=name;undoMail.set(a.box,()=>{if(!data.folders.includes(folder)||folder.name!==name)stale();folder.name=a.folder})
@@ -707,9 +707,9 @@ function mailWorkspace(ui){
   const stale=()=>{throw Error('Почта изменилась. Повторите запрос.')};
   if(!acc||busy||polling)stale();
   if(a.original&&(!m||m.folder==='trash'||m.subject!==a.original.subject||m.from!==a.original.from||
-    (folders[m.folder]||data.folders.find(f=>f.box===a.box&&f.id===m.folder)?.name)!==a.original.folder))stale();
+    (tool==='mail_move'&&(folders[m.folder]||data.folders.find(f=>f.box===a.box&&f.id===m.folder)?.name)!==a.original.folder)))stale();
   if(a.destination&&a.destination!=='archive'&&!data.folders.some(f=>f.box===a.box&&f.id===a.destination&&f.name===a.folder))stale();
-  if((a.task||tool==='mail_task')&&!cats.some(c=>c.id===category))stale();
+  if((a.task||['mail_task','mail_create_tasks','mail_create_event','mail_create_reminder','mail_create_note','mail_save_attachment'].includes(tool))&&!cats.some(c=>c.id===category))stale();
   busy=true;
   try{
    if(a.targets)return await extraMail(tool,a,category,stale);
@@ -718,8 +718,8 @@ function mailWorkspace(ui){
     const byId=new Map(data.messages.map(x=>[x.id,x]));
     const group=a.batch.map(row=>{
      const x=byId.get(row.id);
-     if(!x||x.box!==a.box||x.from!==row.from||x.subject!==row.subject||!!x.read!==row.read||
-       (folders[x.folder]||data.folders.find(f=>f.box===a.box&&f.id===x.folder)?.name)!==row.folder)stale();
+     if(!x||x.box!==a.box||x.from!==row.from||x.subject!==row.subject||['draft','outbox','trash'].includes(x.folder)||
+       (tool==='mail_mark_found_read'?!!x.read!==row.read:(folders[x.folder]||data.folders.find(f=>f.box===a.box&&f.id===x.folder)?.name)!==row.folder))stale();
      return x
     });
     if(!group.length||new Set(group).size!==group.length)stale();
@@ -758,7 +758,7 @@ function mailWorkspace(ui){
   }finally{busy=false}
  }
  // Адаптер переписки работает с единым почтовым хранилищем без второй копии сообщения.
- return {key,approvedMail,polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
+ return {key,accountExists:(id,email)=>data.accounts.some(a=>a.id===id&&a.email===email),approvedMail,polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
   previousContacts:()=>data.contacts||[],
   async migrated(){if(data.contacts?.length){data.contacts=[];await commit()}},
   correspondence(addresses){
@@ -971,11 +971,23 @@ function mailWorkspace(ui){
    const savedBatch=await invoke('agenda_load',{area:'mail'});
    if(source.folder!=='archive'||!bulk.every(x=>savedBatch.messages.some(y=>y.id===x.id&&y.read&&y.folder===target.id)))throw Error('AI batch save');
    data.messages=data.messages.filter(x=>!bulk.includes(x));
+   const extraArgs={box:source.box,account:aiArgs.account,targets:[{...aiArgs.original,id:source.id,folder:'archive'}]};
+   await approveTest('mail_set_flag',{...extraArgs,flag:true});
+   if(!source.flag)throw Error('AI flag');
+   await approveTest('mail_undo',{...extraArgs,targets:[]});
+   if(source.flag)throw Error('AI undo');
+   await approveTest('mail_create_template',{box:source.box,account:aiArgs.account,targets:[],name:uuid(),subject:'Тема',text:'Текст'});
+   const activeRule={id:uuid(),box:source.box,from:source.from,subject:'',markRead:true,task:false};
+   data.rules.push(activeRule);
+   await approveTest('mail_disable_rule',{box:source.box,account:aiArgs.account,targets:[],prior:{...activeRule},ruleId:activeRule.id});
+   if(activeRule.enabled!==false)throw Error('AI rule disabled');
    const linked=await approveTest('mail_task',{...aiArgs,title:'Задача из письма',text:'Проверить ответ'});
    if(!source.read||source.task!==linked.item.id)throw Error('AI mail task');
    const reply=await approveTest('mail_reply',{...aiArgs,to:source.from,subject:'Re: Тема',text:'Ответ'});
    const fresh=await approveTest('mail_compose',{box:source.box,account:aiArgs.account,to:source.from,subject:'Тема',text:'Новое'});
    if(reply.item.parent!==source.mid||fresh.item.parent||fresh.item.folder!=='draft'||reply.item.folder!=='draft')throw Error('AI drafts');
+   await approveTest('mail_edit_draft',{box:source.box,account:aiArgs.account,targets:[{...fresh.item}],text:'Правка'});
+   if(fresh.item.body!=='Правка')throw Error('AI draft update');
    await approveTest('mail_rule',{box:source.box,account:aiArgs.account,from:source.from,markRead:true});
    await approveTest('mail_move',{...aiArgs,destination:target.id,folder:target.name});
    const savedMail=await invoke('agenda_load',{area:'mail'});

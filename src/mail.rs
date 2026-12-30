@@ -37,6 +37,13 @@ pub(super) fn check_category(p: &mut Profile, key: Uuid) -> Result<()> {
             continue;
         }
         let data: Value = read(&path, &mut p.recovered)?;
+        if area == "mail"
+            && data["messages"]
+                .as_array()
+                .is_some_and(|ms| ms.iter().any(|m| m["category"] == key.to_string()))
+        {
+            return Err("Категория назначена письму. Сначала снимите метку.".into());
+        }
         let rows = if area == "records" {
             &data["items"]
         } else if area != "mail" {

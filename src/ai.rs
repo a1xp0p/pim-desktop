@@ -165,6 +165,18 @@ fn catalog() -> Vec<Value> {
             vec!["id", "text"],
         ),
     ];
+    list.push(make(
+        "calendar_read",
+        "Прочитать выбранное событие календаря",
+        json!({"id":id}),
+        vec!["id"],
+    ));
+    list.push(make(
+        "contact_read",
+        "Прочитать выбранную карточку контакта без секретов",
+        json!({"id":id}),
+        vec!["id"],
+    ));
     list.extend(mailbox::tools());
     list.push(json!({"name":"mail_plan","description":"Предложить до 30 независимых почтовых действий для общего или выборочного подтверждения. actions — массив {tool,args}. Только разрешённые mail_ команды записи по их схемам, без вложенных планов и отправки. Используй для нескольких действий вместо отдельных вызовов.","section":"Планы","parameters":{"type":"object","properties":{"actions":{"type":"array","minItems":1,"maxItems":30,"items":{"type":"object","properties":{"tool":{"type":"string"},"args":{"type":"object"}},"required":["tool","args"],"additionalProperties":false}}},"required":["actions"],"additionalProperties":false}}));
     list
@@ -202,6 +214,8 @@ pub struct Ask {
     #[serde(default)]
     mail_onec: bool,
     #[serde(default)]
+    background: bool,
+    #[serde(default)]
     control_reference: bool,
     #[serde(default)]
     mcp: Option<mcp::Selection>,
@@ -235,6 +249,7 @@ pub struct Session(
     Mutex<Option<Proposal>>,
     Mutex<Option<futures_util::future::AbortHandle>>,
     Mutex<Option<mailbox::Found>>,
+    Mutex<std::collections::HashMap<Uuid, Proposal>>,
 );
 fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or_default()
@@ -251,7 +266,7 @@ enum Action {
     Write(Proposal),
 }
 fn dispatch(req: &Ask, tool: &str, args: Value) -> Result<Action> {
-    dispatch_with_mail(req, tool, args, None, &Session::default())
+    dispatch_with_mail(req, tool, args, None, &Session::default(), &[])
 }
 fn dispatch_with_mail(
     req: &Ask,
@@ -259,6 +274,7 @@ fn dispatch_with_mail(
     args: Value,
     app: Option<&tauri::AppHandle>,
     session: &Session,
+    planned: &[Value],
 ) -> Result<Action> {
     if !req.allowed.iter().any(|s| s == tool) {
         return Err("Инструмент отключён".into());
@@ -275,6 +291,7 @@ fn dispatch_with_mail(
             .filter(|v| (1..=30).contains(&v.len()))
             .ok_or("Нужно от 1 до 30 операций")?;
         let mut items = Vec::new();
+        let mut folders = Vec::new();
         for action in actions {
             let name = field(action, "tool");
             if !name.starts_with("mail_")
@@ -287,11 +304,17 @@ fn dispatch_with_mail(
             {
                 return Err("План принимает только почтовые изменения".into());
             }
-            let Action::Write(item) =
-                dispatch_with_mail(req, name, action["args"].clone(), app, session)?
+            let Action::Write(mut item) =
+                dispatch_with_mail(req, name, action["args"].clone(), app, session, &folders)?
             else {
                 return Err("Проверьте состав плана".into());
             };
+            // Папка существует только в предварительном плане. Если её не выбрали,
+            // зависимый перенос остановится на проверке UUID в интерфейсе.
+            if name == "mail_create_folder" {
+                item.args["newFolder"] = json!(Uuid::new_v4());
+                folders.push(json!({"id":item.args["newFolder"],"name":field(&item.args,"name").trim(),"box":item.args["box"]}))
+            }
             items.push(json!({"tool":name,"args":item.args,"category":item.category}));
         }
         return Ok(Action::Write(Proposal {
@@ -312,16 +335,10 @@ fn dispatch_with_mail(
                 if v.as_array().is_some_and(|l| {
                     (1..=100).contains(&l.len())
                         && l.iter().all(|i| i.as_str().is_some_and(|s| s.len() <= 128))
-                }) =>
-            {
-                ()
-            }
+                }) => {}
             "integer"
                 if v.as_u64()
-                    .is_some_and(|s| tool.starts_with("mail_") || s <= 6) =>
-            {
-                ()
-            }
+                    .is_some_and(|s| tool.starts_with("mail_") || s <= 6) => {}
             "string" if v.as_str().is_some_and(|s| s.len() <= 64000) => (),
             _ => return Err(invalid()),
         }
@@ -338,7 +355,16 @@ fn dispatch_with_mail(
             return Err("Разрешите поиск и групповую команду для ящика".into());
         }
         return using(app.ok_or("Нет профиля")?.state(), |p| {
-            let mail: Value = read(&p.path.join("mail.json"), &mut p.recovered)?;
+            let mut mail: Value = read(&p.path.join("mail.json"), &mut p.recovered)?;
+            if !planned.is_empty() {
+                if mail["folders"].is_null() {
+                    mail["folders"] = json!([])
+                }
+                mail["folders"]
+                    .as_array_mut()
+                    .ok_or("Проверьте папки")?
+                    .extend_from_slice(planned);
+            }
             if spec["section"] == "Вложения" && spec["reading"] == true {
                 return mailbox::attachments::call(&p.path, &mail, id, tool, &args)
                     .map(Action::Data);
@@ -382,6 +408,19 @@ fn dispatch_with_mail(
                 .map(|d| json!({"id":d.id,"title":d.title,"kind":d.kind}))
                 .collect(),
         )));
+    }
+    if matches!(tool, "calendar_read" | "contact_read") {
+        let doc = allowed_doc(&req.scope, &args)?;
+        if doc.kind
+            != if tool == "calendar_read" {
+                "event"
+            } else {
+                "person"
+            }
+        {
+            return Err(invalid());
+        }
+        return Ok(Action::Data(json!(doc)));
     }
     if tool == "read" {
         return Ok(Action::Data(json!(allowed_doc(&req.scope, &args)?)));
@@ -598,6 +637,15 @@ pub async fn ai_decide(
     using(store, |p| apply(p, op))
 }
 fn consume(session: &Session, token: Uuid) -> Result<Proposal> {
+    // Фоновые предложения не замещают друг друга и не переносятся между профилями.
+    if let Some(op) = session
+        .3
+        .lock()
+        .map_err(|_| "Ошибка очереди")?
+        .remove(&token)
+    {
+        return Ok(op);
+    }
     session
         .0
         .lock()
@@ -662,6 +710,8 @@ fn relevant(req: &Ask, name: &str) -> bool {
     let has = |kind| req.scope.iter().any(|d| d.kind == kind);
     match name {
         "read" | "search" => !req.scope.is_empty(),
+        "calendar_read" => has("event"),
+        "contact_read" => has("person"),
         "update_task" | "comment_task" => has("task"),
         "append_note" => has("note"),
         "draft_reply" => has("mail"),
@@ -839,6 +889,16 @@ async fn ask(
     preview: bool,
     progress: Option<&tauri::AppHandle>,
 ) -> Result<Value> {
+    if req.background
+        && (req.mcp.is_some()
+            || req.mailbox.is_none()
+            || req
+                .allowed
+                .iter()
+                .any(|n| !n.starts_with("mail_") || n == "mail_schedule_send"))
+    {
+        return Err("Для фонового задания доступна только почта без отправки".into());
+    }
     let mut bridge = bridge;
     // Сценарии сверки ограничиваем чтением, даже если у подключения больше прав.
     if req.mail_onec {
@@ -1289,7 +1349,7 @@ async fn ask(
                 };
                 Action::Data(data)
             } else {
-                match dispatch_with_mail(&req, name, args, progress, session) {
+                match dispatch_with_mail(&req, name, args, progress, session, &[]) {
                     Ok(a) => a,
                     Err(e)
                         if matches!(name, "read" | "search")
@@ -1347,7 +1407,15 @@ async fn ask(
                 }
                 Action::Write(op) => {
                     let result = json!({"usage":usage,"text":answer.content,"log":log,"proposal":{"token":op.token,"tool":op.tool,"args":op.args,"category":op.category}});
-                    *session.0.lock().map_err(|_| "Ошибка сессии")? = Some(op);
+                    if req.background {
+                        let mut q = session.3.lock().map_err(|_| "Ошибка очереди")?;
+                        if q.len() >= 30 {
+                            return Err("Разберите очередь из 30 предложений".into());
+                        }
+                        q.insert(op.token, op);
+                    } else {
+                        *session.0.lock().map_err(|_| "Ошибка сессии")? = Some(op);
+                    }
                     return Ok(result);
                 }
             }
@@ -1437,6 +1505,7 @@ mod tests {
             mailbox: None,
             mail_session: None,
             mail_onec: false,
+            background: false,
             control_reference: false,
             mcp: None,
             skill: None,
@@ -1477,6 +1546,37 @@ mod tests {
             panic!()
         };
         op
+    }
+    #[test]
+    fn plans_check_each_permission_and_queue_is_single_use() {
+        let mut r = sample();
+        r.allowed = vec![
+            "mail_plan".into(),
+            "mail_schedule_send".into(),
+            "mail_read".into(),
+        ];
+        for name in [
+            "mail_plan",
+            "mail_schedule_send",
+            "mail_read",
+            "mail_trash",
+            "onec_create_record",
+        ] {
+            assert!(
+                dispatch(
+                    &r,
+                    "mail_plan",
+                    json!({"actions":[{"tool":name,"args":{}}]})
+                )
+                .is_err()
+            )
+        }
+        let s = Session::default();
+        let op = propose(&sample(), "create_task", json!({"title":"Тест"}));
+        let id = op.token;
+        s.3.lock().unwrap().insert(id, op);
+        assert!(consume(&s, id).is_ok());
+        assert!(consume(&s, id).is_err());
     }
     #[test]
     fn mail_access_requires_box_and_permission() {
