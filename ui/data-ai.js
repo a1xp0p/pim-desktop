@@ -168,6 +168,34 @@ const dataAI=(()=>{
    }))
   }
  }
+ const file=id=>requireKind(find(id),'file');
+ const disk=(id,mode)=>invoke('library_read',{id:file(id).id,mode});
+ const decode64=v=>Uint8Array.from(atob(v),c=>c.charCodeAt(0));
+ async function upload(name,c,data){
+  const bytes=typeof data==='string'?new TextEncoder().encode(data):data;
+  const token=await invoke('begin_upload',{name,cat:cat(c),size:bytes.length});
+  try{
+   for(let i=0;i<bytes.length;i+=2097152)await invoke('append_chunk',bytes.subarray(i,i+2097152),{headers:{'x-upload':token}});
+   const id=await invoke('finish_upload',{token});await notes.refresh();return file(id)
+  }catch(e){await invoke('abort_upload',{token}).catch(()=>{});throw e}
+ }
+ handlers.file_search=a=>page(select(a,'file').map(safe),a);
+ handlers.file_get_info=a=>safe(file(a.id));
+ handlers.file_find_missing=a=>page(select(a,'file').filter(x=>x.missing).map(title),a);
+ handlers.file_find_duplicates=a=>page(duplicates(select(a,'file').filter(x=>x.hash)),a);
+ handlers.file_find_versions=a=>{
+  const base=x=>norm(x.filename).replace(/\.[^.]+$/,'').replace(/(?:[\s_.()-]*(?:v|версия|копия)?\s*\d+[\s_.()-]*)+$/,'');
+  return select({},'file').filter(x=>base(x)===base(file(a.id))).map(safe)
+ };
+ handlers.file_check_integrity=async a=>{const hash=await disk(a.id,'hash');return {hash,match:hash===file(a.id).hash}};
+ register(writers,'file_rename file_move file_trash file_restore',async(a,x,c,n)=>{
+  const f=file(a.id);await invoke('change_file',{id:f.id,name:a.name||f.filename,cat:cat(a.cat||f.cat),trash:n==='file_trash'||n!=='file_restore'&&!!f.trash,label:f.label||''});
+  await notes.refresh();return file(a.id)
+ });
+ writers.file_copy=writers.file_export=async(a,x)=>upload(a.name,a.cat||x.cat,decode64(await disk(a.id,'copy')));
+ const many=(n,one)=>expanders[n]=(a,c)=>{const {ids,...patch}=a;return [...new Set(ids)].flatMap(id=>steps(one,{...patch,id},c))};
+ many('file_move_many','file_move');
+ expanders.file_rename_many=(a,c)=>a.records.flatMap(v=>{check(v.id&&v.name);return steps('file_rename',pick(v,['id','name']),c)});
  // Расширения каталога
  return {pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

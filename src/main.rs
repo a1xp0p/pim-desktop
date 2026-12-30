@@ -9,6 +9,7 @@ use std::{
 use tauri::{Manager, State};
 use uuid::Uuid;
 mod ai;
+mod library;
 mod connectors;
 mod data;
 mod files;
@@ -832,6 +833,7 @@ fn main() {
             files::preview_file,
             files::file_to_mail,
             files::set_storage,
+            library::library_read,
             notes::note_versions,
             notes::write_note,
             open_web_link,

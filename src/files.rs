@@ -473,6 +473,13 @@ impl Profile {
             _ => Err("Категория не найдена".into()),
         }
     }
+    // Для ИИ путь всегда выводится из UUID хранилища. Не принимаем путь от модели.
+    pub(super) fn library_bytes(&self,id:Uuid)->Result<(String,Vec<u8>)>{
+        let f=self.storage.files.iter().find(|f|f.id==id&&!f.trash).ok_or("Нет файла")?;
+        let path=self.locate(f)?;
+        if regular(&path)?.len()>25*1024*1024{return Err("Файл больше 25 МиБ".into())}
+        Ok((f.title.clone(),fs::read(path).map_err(io)?))
+    }
     fn list_files(&mut self) -> Storage {
         if !self.storage.error.is_empty() {
             self.init_storage()
