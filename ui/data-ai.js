@@ -24,7 +24,7 @@ const dataAI=(()=>{
  const similarity=(a,b)=>2*[...a].filter(v=>b.has(v)).length/(a.size+b.size||1);
  const score=(rows,q)=>rows.map(x=>({...title(x),score:similarity(words(q),words(body(x)))})).filter(x=>x.score).sort((a,b)=>b.score-a.score);
  let db;
- async function init(){$('librarySearch').onclick=searchUI;$('libraryReports').onclick=reportUI;db={log:[],tags:{},labels:[],templates:[],reports:[],operations:[],...(await invoke('agenda_load',{area:'library'}))}}
+ async function init(){$('libraryQuality').onclick=qualityUI;$('librarySearch').onclick=searchUI;$('libraryReports').onclick=reportUI;db={log:[],tags:{},labels:[],templates:[],reports:[],operations:[],...(await invoke('agenda_load',{area:'library'}))}}
  async function store(patch){const next={...db,...patch};await invoke('agenda_save',{area:'library',data:next});db=next}
  const missing=x=>x.file?x.missing:x.custom?records.typeOf(x.type).fields.some(f=>x.values[f.id]==null||x.values[f.id]===''):x.service?!x.owner||!x.purpose:!x.body.length;
  const duplicates=rows=>Object.values(group(rows,x=>x.file&&x.hash?'hash:'+x.hash:kind(x)+(x.type||'')+norm(x.title))).filter(g=>g.length>1).map(g=>g.map(title));
@@ -744,6 +744,36 @@ const dataAI=(()=>{
    b.onclick=()=>objects.jump(id).catch(e=>status(String(e),true));el.append(b)
   }
  }
+ function quality(a={}){
+  const rows=select(a),issues=[],keys=new Set(rows.map(x=>x.id));
+  const add=(x,reason)=>issues.push({...title(x),reason});
+  for(const x of rows){
+   if(missing(x))add(x,x.file?'Файл недоступен':'Неполная карточка');
+   if(x.file&&x.changed)add(x,'Изменён на диске');
+   if(!cats.some(c=>c.id===x.cat)||x.cat===cats[0]?.id)add(x,'Нет отдельной категории');
+   if(x.service&&x.renew&&x.renew<=date(30))add(x,'Продление · '+x.renew);
+   if(x.custom)for(const [k,v] of Object.entries(safe(x).values))if(validDate(v)&&v<=date(30)&&/срок|гарант|лиценз|окончан|продлен/i.test(k))add(x,k+' · '+v);
+   if(dayOf(x.modified)<date(-(a.days||365)))add(x,'Давно не обновлялось');
+   if(!objects.related(x.id).size)add(x,'Нет связей')
+  }
+  for(const g of duplicates(rows))for(const x of g.slice(1))add(find(x.id),'Возможный дубль · '+g[0].title);
+  for(const e of handlers.link_check_integrity())for(const k of [e.a,e.b])if(keys.has(k))add(find(k),'Недоступная связь');
+  for(const v of handlers.record_validate({}))if(keys.has(v.id))add(find(v.id),v.error);
+  return issues
+ }
+ handlers.quality_check=a=>page(quality(a),a);
+ function qualityUI(){
+  const issues=quality(),d=dialog('Качество данных','<p>Замечаний · '+issues.length+'</p><label>Переместить отмеченные материалы<select>'+catOptions()+'</select></label><button data-move>Переместить выбранные</button><button data-refresh>Проверить заново</button><p data-result></p>'+issues.map((v,i)=>'<div class="row"><input type="checkbox" value="'+i+'"><button data-open="'+i+'">'+esc(v.title)+'</button><span>'+esc(v.reason)+'</span></div>').join(''));
+  d.querySelector('[data-refresh]').onclick=async()=>{await notes.refresh();d.close();qualityUI()};
+  d.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{d.close();notes.open(issues[+b.dataset.open].id)});
+  d.querySelector('[data-move]').onclick=async()=>{
+   const ids=[...d.querySelectorAll('input:checked')].map(v=>issues[+v.value].id);
+   if(!ids.length)return;
+   try{const items=steps('data_move_many',{ids,cat:d.querySelector('select').value},{});d.querySelector('[data-result]').textContent=await work.execute(items,new Set(),true,[])}
+   catch(e){d.querySelector('[data-result]').textContent=String(e)}
+  }
+ }
+ writers.quality_show=()=>qualityUI();
  // Расширения каталога
  return {citations,imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
