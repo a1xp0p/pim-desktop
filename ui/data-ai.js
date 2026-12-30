@@ -720,6 +720,30 @@ const dataAI=(()=>{
  }
  handlers.data_semantic_search=a=>searchIndex(a,'semantic');
  handlers.knowledge_search=a=>searchIndex(a,a.mode||'hybrid');
+ // Ответы формирует выбранная модель. Для каждого фрагмента передаём источники,
+ // а в диалоге превращаем UUID в локальный переход только для существующих карточек.
+ register(handlers,'knowledge_answer knowledge_get_sources knowledge_extract_facts knowledge_find_conflicts knowledge_find_outdated knowledge_build_summary knowledge_build_article knowledge_build_faq knowledge_build_timeline knowledge_find_gaps',async(a,c,n)=>{
+  const result=a.query?await searchIndex(a,'hybrid'):null;
+  const rows=result?result.items.map(x=>find(x.id)):select(a);
+  const items=rows.slice(0,20).map(x=>({...title(x),date:dayOf(x.modified),excerpt:result?excerpt(x,a.query).excerpt:body(x).slice(0,1500)}));
+  if(n==='knowledge_find_outdated')return page(rows.filter(x=>dayOf(x.modified)<date(-(a.days||365))).map(title),a);
+  if(n==='knowledge_get_sources')return rows.map(title);
+  if(n==='knowledge_build_timeline')items.sort((a,b)=>a.date.localeCompare(b.date));
+  const facts=items.flatMap(x=>x.excerpt.split(/[\n.;]/).map(s=>/^([^:=]{2,70})[:=]\s*(.+)$/.exec(s.trim())).filter(Boolean).map(m=>({source:x.id,key:norm(m[1]),value:m[2].trim()})));
+  if(n==='knowledge_find_conflicts')return {candidates:Object.values(group(facts,x=>x.key)).filter(g=>new Set(g.map(v=>norm(v.value))).size>1),items};
+  if(n==='knowledge_extract_facts')return {facts,items};
+  if(n==='knowledge_find_gaps')return {incomplete:rows.filter(missing).map(title),items};
+  if(a.options?.tasks)for(const t of tasks.filter(x=>!x.trash&&norm(x.name+' '+x.description).includes(norm(a.query))).slice(0,5))items.push({id:t.id,title:t.name,excerpt:t.description.slice(0,600),date:t.due});
+  if(a.options?.mail&&c.box)for(const m of agenda.mail.entries().filter(x=>x.box===c.box&&x.folder!=='trash'&&norm(x.subject+' '+x.body).includes(norm(a.query))).slice(0,5))items.push({id:m.id,title:m.subject,excerpt:String(m.body||'').slice(0,600)});
+  return {instruction:'Используй только подтверждённые фрагменты. Для каждого вывода указывай [[UUID]] источника. Уточни, каких сведений нет.',items,failed:result?.failed}
+ });
+ function citations(el,text){
+  for(const id of new Set(Array.from(text.matchAll(/\[\[([0-9a-f-]{36})\]\]/gi),m=>m[1]))){
+   const o=objects.catalog().find(x=>x.id===id);if(!o)continue;
+   const b=document.createElement('button');b.textContent='↗ '+o.title;b.type='button';
+   b.onclick=()=>objects.jump(id).catch(e=>status(String(e),true));el.append(b)
+  }
+ }
  // Расширения каталога
- return {imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {citations,imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

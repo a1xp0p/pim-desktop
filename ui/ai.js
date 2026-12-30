@@ -239,6 +239,7 @@ function aiWorkspace(){
   }).join('')||
    `<div class="aiWelcome"><div>✧</div><h1>Помощник PIM</h1><p>${active()?'Выберите материалы справа или начните с вопроса.':'Добавьте подключение к модели, чтобы начать диалог.'}</p>
    ${active()?['Составь план по выбранным задачам','Сделай краткую выжимку из заметок','Подготовь черновик ответа на письмо'].map(t=>`<button data-prompt="${t}">${t}</button>`).join(''):'<button class="primary" data-setup>＋ Подключить модель</button>'}</div>`;
+  area.querySelectorAll('article').forEach((el,i)=>{if(chat.messages[i]?.role==='assistant')dataAI.citations(el,chat.messages[i].content)});
   const last=chat.messages.at(-1);
   if(asksConfirmation(last)&&last.source!=='mixed'){
    const answers=document.createElement('div');answers.className='aiButtons';

@@ -349,3 +349,13 @@
 Данные · Индекс и поиск|data_fulltext_search|r|query kind? cat? tags? offset?|Поиск по словам с фрагментами и UUID источников.
 Данные · Смысловой поиск|data_semantic_search|r|query kind? cat? offset?|Локальный поиск по контекстам слов и синонимам.
 Данные · Смысловой поиск|knowledge_search|r|query mode? kind? cat? tags? offset?|Поиск с источниками. mode text, semantic или hybrid.
+Данные · База знаний|knowledge_answer|r|query options?|Материалы для ответа со ссылками [[UUID]]. options.tasks и options.mail для задач и выбранного ящика.
+Данные · База знаний|knowledge_get_sources|r|query|Источники по теме.
+Данные · База знаний|knowledge_extract_facts|r|ids|Выдели факты из записей и приведи источники.
+Данные · База знаний|knowledge_find_conflicts|r|query|Найди противоречия и проверь кандидатов в контексте.
+Данные · База знаний|knowledge_find_outdated|r|days? cat?|Объекты без обновлений указанное число дней.
+Данные · База знаний|knowledge_build_summary|r|query|Составь тематическую сводку из фрагментов.
+Данные · База знаний|knowledge_build_article|r|query|Напиши статью по материалам с указанием источников.
+Данные · База знаний|knowledge_build_faq|r|query|Сформируй вопросы и ответы по найденным материалам.
+Данные · База знаний|knowledge_build_timeline|r|query options?|Построй хронологию, отличай дату изменения от даты события.
+Данные · База знаний|knowledge_find_gaps|r|query|Проверь недостаток информации и незаполненные карточки.
