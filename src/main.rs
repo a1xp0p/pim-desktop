@@ -781,6 +781,7 @@ fn main() {
             ai::ai_profile,
             ai::ai_tools,
             ai::ai_ask,
+            ai::ai_preview,
             ai::ai_cancel,
             ai::ai_decide,
             mail::alarm_attention,

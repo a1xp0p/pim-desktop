@@ -1,4 +1,6 @@
 use super::*;
+#[path = "ai_window.rs"]
+mod window;
 use notes::Part;
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
@@ -13,6 +15,10 @@ pub struct Model {
     model: String,
     #[serde(default, rename = "hasKey")]
     has_key: bool,
+    #[serde(default)]
+    steps: Option<usize>,
+    #[serde(default)]
+    context: Option<usize>,
 }
 impl Model {
     fn endpoint(&self) -> Result<Url> {
@@ -174,6 +180,8 @@ pub struct Ask {
     mcp: Option<mcp::Selection>,
     #[serde(default)]
     skill: Option<String>,
+    #[serde(default)]
+    previous_skills: Vec<String>,
     #[serde(default)]
     files: Vec<Upload>,
     model: Model,
@@ -624,6 +632,11 @@ async fn post(client: &Client, url: &Url, key: Option<&str>, body: Value) -> Res
 #[derive(Default, Serialize)]
 struct Usage {
     requests: u64,
+    peak: usize,
+    removed: usize,
+    dropped: usize,
+    corrections: usize,
+    stop: String,
     input: u64,
     output: u64,
     total: u64,
@@ -671,10 +684,16 @@ fn attach(files: &[Upload], message: &mut Value, responses: bool) -> Result<()> 
     message["content"] = Value::Array(parts);
     Ok(())
 }
-async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result<Value> {
+async fn ask(
+    req: Ask,
+    session: &Session,
+    bridge: Option<mcp::Bridge>,
+    preview: bool,
+    progress: Option<&tauri::AppHandle>,
+) -> Result<Value> {
     let url = req.model.endpoint()?;
     // Без ключа (например, Ollama) не обращаемся к хранилищу ОС.
-    let key = if req.model.has_key {
+    let key = if req.model.has_key && !preview {
         Some(
             req.model
                 .key()?
@@ -684,9 +703,24 @@ async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result
         None
     };
     let responses = url.path().ends_with("/responses");
-    if req.scope.len() > 20 || req.history.is_empty() || req.history.len() > 32 {
-        return Err("До 20 материалов и 32 сообщений".into());
+    if req.scope.len() > 20 || req.history.is_empty() || req.history.len() > 401 {
+        return Err("До 20 материалов и 200 предыдущих пар сообщений".into());
     }
+    let limit = req.model.steps.unwrap_or(32);
+    if !matches!(limit, 8 | 16 | 32 | 64) {
+        return Err("Проверьте лимит шагов".into());
+    }
+    if req
+        .history
+        .iter()
+        .enumerate()
+        .any(|(i, t)| t.role != if i % 2 == 0 { "user" } else { "assistant" })
+        || req.history.len() % 2 == 0
+    {
+        return Err("Нужны пары вопрос–ответ и текущий вопрос".into());
+    }
+    let mut window =
+        window::Window::new(req.model.context.unwrap_or(32768), req.history.len() - 1)?;
     let context: Vec<_> = req
         .scope
         .iter()
@@ -706,7 +740,7 @@ async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result
 Для изменения 1С нужно прямое поручение пользователя. Для update_record или delete_record сначала вызови onec_read_record и передай его version как expected_version. При явном поручении передай confirm=true для показа предложения. delete_record только ставит пометку на удаление. Физическое удаление недоступно. Решение принимает пользователь.
 Используй только доступные команды. Если текст уже передан, не запрашивай повторно. Для поиска по подборке используй search, для деталей read. Не выдумывай результаты. Изменения требуют решения пользователя. За раз предлагай одно изменение. Не утверждай, что изменил запись. Не отправляй писем.
 Используй Markdown без HTML. Для сравнений делай таблицу с разделителем | и строкой | --- | --- |. Ссылайся на выбранные объекты и файлы как [название](pim:UUID), подставляя точный id. Для известных HTTPS-адресов используй [файл](URL) или ![описание](URL). Не придумывай адреса, не включай данные профиля в URL.
-Правила пользователя: {}",req.day,req.rules)}),
+Учитывай отметку PIM об исходе операции в истории. Отклонённые или неподтверждённые операции не считай выполненными. Не повторяй запись автоматически. Если инструмент вернул ошибку чтения, исправь параметры или запроси уточнение. При неполных результатах явно укажи ограничения.\nПравила пользователя: {}",req.day,req.rules)}),
     ];
     let mut skills = Vec::new();
     let catalog = bridge.as_ref().map(mcp::Bridge::tools).unwrap_or_default();
@@ -721,6 +755,7 @@ async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result
                 .instructions(
                     req.skill.as_deref().unwrap_or("auto"),
                     &req.history.last().unwrap().content,
+                    &req.previous_skills,
                 )
                 .await?;
             skills = names;
@@ -757,12 +792,72 @@ async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result
         .into_iter()
         .map(|n| format!("skill/{n}"))
         .collect::<Vec<_>>();
-    // Оставляем последний ход для ответа по уже собранным данным.
-    for step in 0..9 {
-        let mut body = request_body(&req, responses, &input, &page);
-        if step == 8 {
+    // Последнее обращение всегда без инструментов. Лимит шагов относится ко всему вопросу.
+    let mut previous = Vec::new();
+    let mut repeats = 0;
+    let mut calls = 0;
+    for step in 0..=limit {
+        if step == limit && usage.stop.is_empty() {
+            usage.stop = "Лимит шагов".into()
+        }
+        let finish = !usage.stop.is_empty();
+        let mut body = request_body(&req, responses, &[], &page);
+        if finish {
             body.as_object_mut().unwrap().remove("tools");
             body.as_object_mut().unwrap().remove("parallel_tool_calls");
+            input[0]["content"] = json!(format!(
+                "{}\n{}: заверши ответ по собранным данным. Отметь, что не удалось проверить.",
+                field(&input[0], "content"),
+                usage.stop
+            ));
+        }
+        let cost = window::estimate(&body);
+        // Если последняя порция чтения не влезла даже без истории, сохраняем идентификаторы
+        // вызовов и сообщаем модели о необходимости запросить меньшую страницу.
+        let used = match window.fit(&mut input, cost) {
+            Ok(n) => n,
+            Err(e) if !window.rounds.is_empty() && !finish => {
+                let mut changed = false;
+                for item in input.iter_mut().skip(2) {
+                    let key = if item["type"] == "function_call_output" {
+                        "output"
+                    } else if item["role"] == "tool" {
+                        "content"
+                    } else {
+                        continue;
+                    };
+                    if window::estimate(&item[key]) > 256 {
+                        item[key]=json!(json!({"success":false,"error":"page_too_large","hint":"Сузь отбор или уменьши размер страницы"}).to_string());
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    return Err(e);
+                }
+                usage.corrections += 1;
+                if usage.corrections >= 3 {
+                    usage.stop = "Лимит исправлений".into();
+                    continue;
+                }
+                window.fit(&mut input, cost)?
+            }
+            Err(e) => return Err(e),
+        };
+        usage.peak = window.peak;
+        usage.removed = window.removed;
+        usage.dropped = window.dropped;
+        if preview {
+            return Ok(
+                json!({"estimate":used,"budget":window.budget,"removed":window.removed,"schemas":cost,"skills":log,"steps":limit}),
+            );
+        }
+        body[if responses { "input" } else { "messages" }] = json!(input);
+        if let Some(app) = progress {
+            use tauri::Emitter;
+            let _ = app.emit(
+                "ai-progress",
+                json!({"step":step+1,"limit":limit,"finish":finish,"estimate":used,"calls":calls}),
+            );
         }
         let result = post(&client, &url, key.as_deref(), body).await?;
         usage.add(&result["usage"]);
@@ -770,9 +865,33 @@ async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result
         if answer.calls.is_empty() {
             return Ok(json!({"usage":usage,"text":answer.content,"log":log}));
         }
-        if step == 8 {
+        if finish {
             break;
         }
+        // Идентификаторы вызовов меняются при каждом ответе, сравниваем сами команды и аргументы.
+        let batch = answer
+            .calls
+            .iter()
+            .map(|c| {
+                json!([
+                    c["name"],
+                    serde_json::from_str::<Value>(field(c, "arguments")).unwrap_or(Value::Null)
+                ])
+            })
+            .collect::<Vec<_>>();
+        repeats = if previous == batch { repeats + 1 } else { 0 };
+        previous = batch;
+        if repeats >= 2 || calls + answer.calls.len() > limit * 2 {
+            usage.stop = if repeats >= 2 {
+                "Повтор одинаковых команд"
+            } else {
+                "Лимит вызовов"
+            }
+            .into();
+            continue;
+        }
+        calls += answer.calls.len();
+        let start = input.len();
         input.extend(answer.continuation);
         if answer.calls.len() > 12 {
             return Err("Слишком много вызовов за один шаг".into());
@@ -814,14 +933,54 @@ async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result
                     *session.0.lock().map_err(|_| "Ошибка сессии")? = Some(op);
                     return Ok(result);
                 }
-                Action::Data(b.call(tool, args).await?)
+                // Только разрешённое чтение может вернуть исправимую ошибку. Запись уходит в предложение выше.
+                let data = match b.call(tool, args).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let Some(hint) = window::correction(&e) else {
+                            return Err(e);
+                        };
+                        usage.corrections += 1;
+                        if usage.corrections >= 3 {
+                            usage.stop = "Лимит исправлений".into()
+                        }
+                        hint
+                    }
+                };
+                Action::Data(data)
             } else {
-                dispatch(&req, name, args)?
+                match dispatch(&req, name, args) {
+                    Ok(a) => a,
+                    Err(e)
+                        if matches!(name, "read" | "search")
+                            && req.allowed.iter().any(|k| k == name) =>
+                    {
+                        let Some(hint) = window::correction(&e) else {
+                            return Err(e);
+                        };
+                        usage.corrections += 1;
+                        if usage.corrections >= 3 {
+                            usage.stop = "Лимит исправлений".into()
+                        }
+                        Action::Data(hint)
+                    }
+                    Err(e) => return Err(e),
+                }
             };
             match action {
                 Action::Data(data) => {
                     log.push(name.to_owned());
-                    let output = data.to_string();
+                    let output = if name.starts_with("onec_")
+                        && window::estimate(&data) > window.budget / 2
+                    {
+                        usage.corrections += 1;
+                        if usage.corrections >= 3 {
+                            usage.stop = "Лимит исправлений".into()
+                        }
+                        json!({"success":false,"error":"page_too_large","hint":"Уменьши страницу или сузь отбор"}).to_string()
+                    } else {
+                        data.to_string()
+                    };
                     input.push(if responses{json!({"type":"function_call_output","call_id":call["call_id"],"output":output})}else{json!({"role":"tool","tool_call_id":call["call_id"],"content":output})});
                 }
                 Action::Write(op) => {
@@ -831,8 +990,19 @@ async fn ask(req: Ask, session: &Session, bridge: Option<mcp::Bridge>) -> Result
                 }
             }
         }
+        window.rounds.push_back(input.len() - start);
     }
     Err("Достигнут предел шагов. Уточните запрос.".into())
+}
+#[tauri::command]
+pub async fn ai_preview(app: tauri::AppHandle, request: Ask) -> Result<Value> {
+    // Собираем те же схемы и инструкции без обращения к поставщику ИИ и чтения данных базы.
+    let bridge = if let Some(id) = request.mcp {
+        Some(mcp::connect(app.state(), id).await?)
+    } else {
+        None
+    };
+    ask(request, &Session::default(), bridge, true, None).await
 }
 #[tauri::command]
 pub async fn ai_ask(app: tauri::AppHandle, request: Ask) -> Result<Value> {
@@ -842,7 +1012,8 @@ pub async fn ai_ask(app: tauri::AppHandle, request: Ask) -> Result<Value> {
     } else {
         None
     };
-    let (work, abort) = futures_util::future::abortable(ask(request, &session, bridge));
+    let (work, abort) =
+        futures_util::future::abortable(ask(request, &session, bridge, false, Some(&app)));
     {
         let mut running = session.1.lock().map_err(|_| "Ошибка сессии")?;
         if running.is_some() {
@@ -898,8 +1069,11 @@ mod tests {
         Ask {
             mcp: None,
             skill: None,
+            previous_skills: vec![],
             model: Model {
                 has_key: false,
+                steps: None,
+                context: None,
                 id: Uuid::new_v4(),
                 url: "http://127.0.0.1:8080/v1/responses".into(),
                 model: "test".into(),
@@ -1112,7 +1286,8 @@ mod tests {
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         });
         let session = Session::default();
-        let reply = tauri::async_runtime::block_on(ask(r, &session, Some(bridge))).unwrap();
+        let reply =
+            tauri::async_runtime::block_on(ask(r, &session, Some(bridge), false, None)).unwrap();
         peer.join().unwrap();
         let proposal = &reply["proposal"];
         assert_eq!(proposal["base"], "Демо");
@@ -1141,6 +1316,69 @@ mod tests {
         assert_eq!(page.len(), 25);
         assert_eq!(page[0]["name"], "onec_test_98");
         assert!(!json!(page).to_string().contains("test_100"));
+    }
+    // Локальная модель выполняет длинный поиск. В финальном запросе больше нет инструментов.
+    #[test]
+    fn long_dialog_and_loop_guard() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        for (limit, repeat) in [(32, false), (64, false), (64, true)] {
+            let mut r = sample();
+            r.model.steps = Some(limit);
+            r.model.context = Some(8192);
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            r.model.url = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+            let last = if repeat { 3 } else { limit };
+            let peer = std::thread::spawn(move || {
+                for i in 0..=last {
+                    let (mut socket, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(&mut socket);
+                    let mut len = 0;
+                    loop {
+                        let mut line = String::new();
+                        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                            len = n.trim().parse().unwrap()
+                        }
+                    }
+                    let mut bytes = vec![0; len];
+                    reader.read_exact(&mut bytes).unwrap();
+                    let body: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(body.get("tools").is_none(), i == last);
+                    if i == 1 && !repeat {
+                        assert!(body.to_string().contains("check_arguments"))
+                    }
+                    let reply=if i==last{json!({"output":[{"type":"message","content":[{"text":"OK"}]}]})}
+                else{
+                  let args=if repeat{json!({"query":"одно и то же"})}else if i==0{json!({})}else{json!({"query":format!("{i}{}","а".repeat(220))})};
+                  json!({"output":[{"type":"function_call","call_id":format!("c{i}"),"name":"search","arguments":args.to_string()}]})
+                }.to_string();
+                    write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",reply.len(),reply).unwrap();
+                }
+            });
+            let result =
+                tauri::async_runtime::block_on(ask(r, &Session::default(), None, false, None))
+                    .unwrap();
+            peer.join().unwrap();
+            assert_eq!(result["usage"]["requests"], last + 1);
+            if repeat {
+                assert_eq!(result["usage"]["stop"], "Повтор одинаковых команд")
+            } else {
+                assert!(result["usage"]["dropped"].as_u64().unwrap() > 0);
+                assert_eq!(result["usage"]["corrections"], 1)
+            }
+        }
+    }
+    #[test]
+    fn preview_without_network() {
+        let mut r = sample();
+        r.model.has_key = true;
+        let v =
+            tauri::async_runtime::block_on(ask(r, &Session::default(), None, true, None)).unwrap();
+        assert_eq!(v["steps"], 32);
+        assert!(v["estimate"].as_u64().unwrap() > 0);
     }
     fn roundtrip(external: bool) {
         for (responses, onec) in [(true, false), (false, false), (true, true), (false, true)] {
@@ -1207,7 +1445,9 @@ mod tests {
                     write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",reply.len(),reply).unwrap();
                 }
             });
-            let res = tauri::async_runtime::block_on(ask(r, &Session::default(), bridge)).unwrap();
+            let res =
+                tauri::async_runtime::block_on(ask(r, &Session::default(), bridge, false, None))
+                    .unwrap();
             server.join().unwrap();
             assert_eq!(res["text"], "OK");
             assert_eq!(res["log"].as_array().unwrap().last().unwrap(), tool);

@@ -44,6 +44,7 @@ function mcpCatalog(data,mode,full=false){
 
 // Разрешение живёт только в открытом диалоге. В историю и профиль оно не попадает.
 function resetMcpAccess(){
+ $('aiCross').checked=false;
  $('aiMcp').value='';
  $('aiMcpNotice').hidden=true;
 }
@@ -64,7 +65,7 @@ async function mcpContext(){
  $('aiMcpBox').hidden=!s.bases.length;
  $('aiMcpSettings').textContent=s.bases.length?'MCP · Настроить 1С':'MCP · Подключить 1С';
  pick.innerHTML=mcpOptions(s.bases);if(s.bases.some(b=>b.id===s.active))pick.value=s.active;
- access.onchange=()=>{$('aiMcpNotice').hidden=access.value!=='chat'};
+ access.onchange=()=>{$('aiCross').checked=false;$('aiMcpNotice').hidden=access.value!=='chat'};
  pick.onchange=async()=>{
   resetMcpAccess();
   const base=s.bases.find(b=>b.id===pick.value);

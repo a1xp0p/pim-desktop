@@ -390,7 +390,7 @@ mod tests {
         save(&p.path.join("links.json"), &json!([{"a":task.id,"b":file}])).unwrap();
         save(
             &p.path.join("ai.json"),
-            &json!({"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[],"models":[]}),
+            &json!({"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[{"messages":[{"role":"user","content":"Старый вопрос"},{"role":"assistant","content":"Ответ"},{"role":"user","content":"Изменить","source":"demo"},{"role":"assistant","content":"Проверить","source":"demo","skills":["mcp-1c-data"],"outcome":"Отклонено"}]}],"models":[{"steps":64,"context":32768}]}),
         )
         .unwrap();
         // Настройки MCP лежат рядом с профилем. Импорт не должен выдавать доступ к этим базам.

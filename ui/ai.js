@@ -1,4 +1,18 @@
 'use strict';
+// Старые пары без меток отправляем только по явному выбору. Сравнение не попадает обратно в историю одной базы.
+function aiTurns(messages,source,compare){
+ const history=[];let previous_skills=[],excluded=0;
+ for(let i=0;i+1<messages.length;i+=2){
+  const q=messages[i],a=messages[i+1];
+  if(q.role!=='user'||a.role!=='assistant')continue;
+  const same=q.source===source&&a.source===source;
+  if(same)previous_skills=a.skills||[];
+  if(!same&&!compare){excluded++;continue}
+  history.push({role:'user',content:(same?'':'[Другой источник или старая история. Только для сравнения.]\n')+q.content},
+   {role:'assistant',content:a.content+(a.outcome?'\n[Итог PIM] '+a.outcome:'')});
+ }
+ return {history:history.slice(-400),previous_skills,excluded}
+}
 function aiWorkspace(){
  const panel=$('aiPanel'),modal=$('aiModal'),layout=panelLayout($('aiWorkspace'),$('aiLeft'),$('aiFold'));
  const extras=aiExtras();
@@ -57,12 +71,16 @@ function aiWorkspace(){
    <label>Сервер<select id="aiPreset"><option value="">Свой адрес</option>${Object.keys(presets).map(n=>`<option ${presets[n]===(m?.url||presets.OpenAI)?'selected':''}>${n}</option>`).join('')}</select></label>
    <label>Полный адрес API<input required type="url" name="url" value="${esc(m?.url||presets.OpenAI)}"></label>
    <label>Идентификатор модели<input required name="model" placeholder="Имя модели у провайдера" value="${esc(m?.model||suggested.OpenAI)}"></label>
+   <label>Шагов с инструментами<select name="steps">${[8,16,32,64].map(n=>`<option value="${n}" ${n===(m?.steps??32)?'selected':''}>${n}</option>`).join('')}</select></label>
+   <small>Плюс один итоговый запрос. При длинных цепочках растут время и стоимость.</small>
+   <label>Контекст модели, токенов<input type="number" required name="contextSize" min="4096" max="2000000" value="${m?.context??32768}"></label>
+   <small>Укажите окно вашей модели. PIM оценивает объём до отправки и резервирует часть для ответа.</small>
    <label>Ключ API ${m?.hasKey?'· сохранён, оставьте пустым для сохранения':''}<input name="secret" type="password" autocomplete="new-password"></label>
    <small>Ключ хранится в Windows. Для локальной модели запустите сервер и загрузите модель.</small>
    ${m?'<button type="button" class="outline" id="aiTest">Проверить сохранённое подключение</button><small>Проверка отправит только тестовую фразу без материалов PIM.</small><button id="aiForget" type="button">Забыть ключ</button><button type="button" id="aiRemoveProfile">Удалить профиль</button>':''}`,
    async form=>{
     const f=form.elements;
-    const profile={id:m?.id||uid(),name:f.label.value.trim(),url:f.url.value.trim(),model:f.model.value.trim()};
+    const profile={id:m?.id||uid(),name:f.label.value.trim(),url:f.url.value.trim(),model:f.model.value.trim(),steps:+f.steps.value,context:+f.contextSize.value};
     if(!profile.name)throw Error('Введите название');
     if(m&&db.chats.some(c=>c.model===id)&&(profile.url!==m.url||profile.model!==m.model))throw Error('Для другой модели или сервера создайте новый профиль. История привязана к прежнему подключению.');
     profile.hasKey=await invoke('ai_profile',{model:profile,key:f.secret.value});
@@ -163,8 +181,10 @@ function aiWorkspace(){
   const area=$('aiConversation');
   area.innerHTML=chat.messages.map((m,i)=>{
    const events=chat.events.filter(e=>e.index===i),user=m.role==='user';
+   const origin=!m.source?'Старая история':m.source==='mixed'?'Сравнение':m.source==='pim'?'PIM':
+    Array.from($('aiMcpBase').options).find(o=>o.value===m.source)?.textContent.split(' · ')[0]||'Прежнее подключение 1С';
    const body=user?esc(m.content):aiMarkdown(m.content,new Set(events.map(e=>e.id).filter(Boolean)));
-   return `<article class="${user?'aiUser':'aiAnswer'}"><b>${user?'Вы':esc(active()?.name||'ИИ')}</b><div>${body}</div></article>`+
+   return `<article class="${user?'aiUser':'aiAnswer'}"><b>${user?'Вы · '+esc(origin):esc(active()?.name||'ИИ')}</b><div>${body}</div></article>`+
     events.map(e=>`<small class="aiLog">${esc(e.label)} ${e.id?`<button data-open="${esc(e.id)}">Открыть →</button>`:''}</small>`).join('')
   }).join('')||
    `<div class="aiWelcome"><div>✧</div><h1>Помощник PIM</h1><p>${active()?'Выберите материалы справа или начните с вопроса.':'Добавьте подключение к модели, чтобы начать диалог.'}</p>
@@ -177,9 +197,17 @@ function aiWorkspace(){
   $('aiModel').disabled=!!chat.messages.length;
   $('aiDelete').hidden=!chat.messages.length;
   $('aiSend').disabled=!active();
-  $('aiDestination').textContent=active()?new URL(active().url).host+' · до 32 сообщений':'Нет подключения';
+  $('aiDestination').textContent=active()?new URL(active().url).host+' · до '+(active().steps??32)+' шагов':'Нет подключения';
+  isolation();
  }
  dictation.attach($('aiInput'),$('aiSend'));
+ function isolation(){
+  const source=mcpSelection()?.id||'pim',n=aiTurns(chat?.messages||[],source,false).excluded;
+  $('aiCrossBox').hidden=!n;
+  if(!n)$('aiCross').checked=false;
+  $('aiIsolation').textContent=n?($('aiCross').checked?'В запрос попадут данные из других контекстов. Проверьте предпросмотр.':'Исключено пар из других контекстов — '+n):'';
+ }
+ for(const id of ['aiCross','aiMcp','aiMcpBase'])$(id).addEventListener('change',()=>setTimeout(isolation,0));
  function reset(c){
   dictation.cancel($('aiInput'));
   resetMcpAccess();
@@ -243,8 +271,15 @@ function aiWorkspace(){
  async function decide(approve){
   if(!pending)return;
   const p=pending;pending=null;
+  // Передаём итог только в следующем сообщении той же истории, без скрытого обращения к модели.
+  const answer=chat.messages.at(-1);
+  answer.outcome=approve?'Результат не подтверждён. Не повторять без проверки · '+p.tool:'Отклонено пользователем · '+p.tool;
   try{
    const result=await invoke('ai_decide',{token:p.token,approve});
+   if(approve&&result){
+    const id=result.uuid||result.item?.id;
+    answer.outcome=(p.tool==='draft_reply'?'Черновик сохранён, письмо не отправлено':'Выполнено')+' · '+p.tool+(id?' · '+id:'');
+   }
    if(result?.kind==='onec'){
     const label=(result.marked?'Помечено на удаление':p.tool==='onec_create_record'?'Создано':'Изменено')+' · 1С · '+result.uuid;
     record(label);info(label);return;
@@ -260,12 +295,14 @@ function aiWorkspace(){
    }
    const label=(approve?'Применено':'Отклонено')+' · '+p.tool;
    record(label,result);info(label);
-  }catch(e){record('Не выполнено · '+p.tool);info(String(e),true)}
+  }catch(e){record(answer.outcome);info(String(e),true)}
   finally{render();await save().catch(fail)}
  }
  async function request(sending=false){
-  const history=chat.messages.slice(-32).map(({role,content})=>({role,content}));
-  return {model:active(),history,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:$('aiSkill').value||'auto',mcp:mcpSelection(sending)};
+  const compare=$('aiCross').checked,mcp=mcpSelection(sending),source=mcp?.id||'pim';
+  const {history,previous_skills}=aiTurns(chat.messages,source,compare);
+  if(sending)$('aiCross').checked=false;
+  return {model:active(),history,previous_skills,source:compare?'mixed':source,scope:await documents(),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(db.templates||[])].filter(Boolean).join("\n"),files:await extras.payload(),allowed:db.allowed,skill:$('aiSkill').value||'auto',mcp};
  }
  async function send(){
   if(dictation.busy($('aiInput')))return;
@@ -275,13 +312,15 @@ function aiWorkspace(){
   busy=true;$('aiWorkspace').inert=true;info('Ожидание ответа…');
   try{
    const req=await request(true);
-   req.history=req.history.slice(-30);req.history.push({role:'user',content:aiQuery(content,req.scope,req.mcp)});
+   req.history.push({role:'user',content:aiQuery(content,req.scope,req.mcp)});
    $('aiStop').hidden=false;
    const start=performance.now();
    const result=await invoke('ai_ask',{request:req});
    chat.stats={...result.usage,model:req.model.model,ms:performance.now()-start,calls:result.log.filter(k=>!k.startsWith('skill/')).length,items:scope.length,files:req.files.length};
    if(!chat.messages.length)chat.title=Array.from(content).slice(0,55).join('');
-   chat.messages.push({role:'user',content},{role:'assistant',content:result.text||'Подготовлено предложение для проверки.'});
+   const source=req.source,skills=result.log.filter(k=>k.startsWith('skill/')).map(k=>k.slice(6));
+   chat.messages.push({role:'user',content,source},{role:'assistant',source,skills,content:result.text||'Подготовлено предложение для проверки.',outcome:result.proposal?'Предложение не подтверждено · '+result.proposal.tool:undefined});
+   if(result.usage.stop)record('Завершение · '+result.usage.stop);
    for(const id of scope)record(labels[entry(id).kind]+' · '+entry(id).title,{kind:entry(id).kind,item:entry(id)});
    for(const name of extras.names())record('Вложение · '+name);
    extras.clear();
@@ -291,7 +330,7 @@ function aiWorkspace(){
    $('aiInput').value='';info('');render();
    if(result.proposal)proposal(result.proposal);
    await save();
-  }finally{$('aiStop').hidden=true;busy=false;$('aiWorkspace').inert=false;if(!pending)$('aiInput').focus()}
+  }finally{$('aiStop').hidden=true;busy=false;isolation();$('aiWorkspace').inert=false;if(!pending)$('aiInput').focus()}
  }
  async function close(){
   if(await finish()){hide()}
@@ -315,10 +354,14 @@ function aiWorkspace(){
  $('aiSelected').onclick=async e=>{const id=e.target.closest('button')?.dataset.goto;if(id){await close();if(panel.hidden)await objects.jump(id);return}scope=scope.filter(id=>id!==e.target.closest('button')?.dataset.drop);context()};
  $('aiPreview').onclick=run(async()=>{
   const r=await request();
-  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent+' · '+$('aiMcpInfo').title+($('aiSkillBox').hidden?'':' · '+$('aiSkill').selectedOptions[0].textContent))+'</p>':''}<p>История · до 30 предыдущих сообщений из этого диалога, текущий вопрос и правила. ${esc($('aiHint').textContent)}</p>
-   <div class="aiPlain">${esc([r.rules,...r.history.slice(-30).map(t=>t.content),aiQuery($('aiInput').value.trim(),r.scope,r.mcp)].filter(Boolean).join('\n\n'))}</div>
+  if(!r.model)throw Error('Выберите профиль модели');
+  const template=extras.selected(db.templates||[]);
+  const prompt=aiQuery($('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':r.files.length?'Проанализируй вложения':''),r.scope,r.mcp);
+  const plan=await invoke('ai_preview',{request:{...r,history:[...r.history,{role:'user',content:prompt}]}});
+  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent+' · '+$('aiMcpInfo').title+($('aiSkillBox').hidden?'':' · '+$('aiSkill').selectedOptions[0].textContent))+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
+   <div class="aiPlain">${esc([r.rules,...r.history.slice(plan.removed*2).map(t=>t.content),prompt].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
-   ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${esc(d.text)}</div>`).join('')}`);
+   ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${r.direct?esc(d.text):'Только карточка. Текст доступен через разрешённые команды.'}</div>`).join('')}`);
  });
  $('aiConversation').onclick=run(async e=>{
   const b=e.target.closest('button');if(!b)return;
@@ -370,6 +413,10 @@ function aiWorkspace(){
 
  panel.oncancel=e=>{e.preventDefault();run(close)()};
  $('aiClose').onclick=run(close);
+ // Индикатор не содержит параметры вызовов или данные базы.
+ window.__TAURI__.event.listen('ai-progress',({payload:p})=>{
+  if(busy)info((p.finish?'Итоговый ответ':'Шаг '+p.step+' из '+p.limit)+' · вызовов '+p.calls+' · вход ≈ '+p.estimate+' токенов');
+ }).catch(()=>{});
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));
  return {
   async forObject(id){
@@ -383,6 +430,9 @@ function aiWorkspace(){
   async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
   active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
   await open();await dictation.test($('aiInput'));if(panel.hidden||tools.length!==8)throw Error('ai tools');
+  const pairs=[undefined,'a','b','pim','mixed'].flatMap(source=>[{role:'user',content:'Вопрос',source},{role:'assistant',content:'Ответ',source,outcome:'Отклонено',skills:[source]}]);
+  const filtered=aiTurns(pairs,'a',false);
+  if(filtered.history.length!==2||filtered.previous_skills[0]!=='a'||!filtered.history[1].content.includes('Отклонено')||aiTurns(pairs,'b',true).history.length!==10||aiTurns(pairs,'pim',false).excluded!==4)throw Error('AI context isolation');
   const sample=document.createElement('div');
   // Проверка подсказки не открывает соединение с реальной базой.
   for(const word of aiOnecWords){
@@ -404,6 +454,9 @@ function aiWorkspace(){
   if((await request()).files[0].data!=='fixture')throw Error('AI file');extras.clear();
   settings();if(!$('aiPreset'))throw Error('ai setup');
   const f=modal.firstChild;
+  if(f.elements.steps.value!=='32'||f.elements.contextSize.value!=='32768')throw Error('AI limits');
+  const plan=await invoke('ai_preview',{request:{...req,model:{id:uid(),model:'test',url:presets.OpenAI},history:[{role:'user',content:'Пример'}]}});
+  if(plan.steps!==32||!plan.estimate)throw Error('AI preview');
   if(f.elements.url.value!==presets.OpenAI||!f.elements.url.checkValidity())throw Error('OpenAI address');
   $('aiPreset').value='Ollama';$('aiPreset').onchange({target:$('aiPreset')});
   if(!f.elements.label.value||!f.elements.url.value.includes('11434'))throw Error('ai preset');

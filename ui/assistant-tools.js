@@ -61,6 +61,9 @@ function aiExtras(){
    stats.missing===stats.requests?'':'Вход '+stats.input+' · Выход '+stats.output,
    stats.model+' · '+(stats.ms/1000).toFixed(1)+' с',
    'Запросов '+stats.requests+' · Вызовов инструментов '+stats.calls,
+   stats.peak?'Пик входа ≈ '+stats.peak+' токенов · исключено пар '+stats.removed+' · раундов '+stats.dropped:'',
+   stats.corrections?'Ошибок для исправления · '+stats.corrections:'',
+   stats.stop,
    'Материалов '+stats.items+' · Файлов '+stats.files
   ].filter(Boolean).join('\n'):'';
   menu.onchange=()=>{$('aiInfo').textContent=templates.find(t=>t.id===menu.value)?.hint||''}

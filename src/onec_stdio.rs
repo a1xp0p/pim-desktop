@@ -172,6 +172,7 @@ impl Client {
         &self,
         choice: &str,
         question: &str,
+        previous: &[String],
     ) -> Result<(String, Vec<String>)> {
         let mut names = vec!["mcp-1c".to_owned()];
         if choice == "auto" {
@@ -198,6 +199,36 @@ impl Client {
                     if names.len() == 3 {
                         break;
                     }
+                }
+            }
+            // Продолжаем тему только для короткого уточнения без собственного предмета.
+            if names.len() == 1
+                && q.split_whitespace().count() <= 12
+                && [
+                    "подроб",
+                    "дальше",
+                    "ещё",
+                    "еще",
+                    "продолж",
+                    "уточни",
+                    "почему",
+                    "пример",
+                    "теперь",
+                    "поясни",
+                    "повтори",
+                    "а если",
+                ]
+                .iter()
+                .any(|k| q.contains(k))
+            {
+                for n in previous
+                    .iter()
+                    .filter(|n| {
+                        n.starts_with("mcp-1c-") && self.skills.iter().any(|r| r["name"] == **n)
+                    })
+                    .take(2)
+                {
+                    names.push(n.clone())
                 }
             }
         } else if choice != "mcp-1c" {
@@ -237,12 +268,28 @@ fn real_stdio() {
         let client = Client::start(&s, String::new()).await.unwrap();
         assert_eq!(client.skills.len(), 16);
         let (text, names) = client
-            .instructions("auto", "Оптимизируй запрос")
+            .instructions("auto", "Оптимизируй запрос", &[])
             .await
             .unwrap();
         assert_eq!(names, ["mcp-1c", "mcp-1c-performance", "mcp-1c-query"]);
         assert!(text.contains("environment_passport"));
-        assert!(client.instructions("file:///bad", "").await.is_err());
+        assert_eq!(
+            client
+                .instructions("auto", "А теперь подробнее", &names)
+                .await
+                .unwrap()
+                .1,
+            names
+        );
+        assert_eq!(
+            client
+                .instructions("auto", "Проверь роли и права", &names)
+                .await
+                .unwrap()
+                .1,
+            ["mcp-1c", "mcp-1c-rights"]
+        );
+        assert!(client.instructions("file:///bad", "", &[]).await.is_err());
         client
             .call("bsl_syntax_help", json!({"query":"StrLen"}))
             .await
