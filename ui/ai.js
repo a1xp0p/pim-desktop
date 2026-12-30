@@ -672,6 +672,12 @@ function aiWorkspace(){
   if(f.elements.steps.value!=='32'||f.elements.contextSize.value!=='32768')throw Error('AI limits');
   const plan=await invoke('ai_preview',{request:{...req,model:{id:uid(),model:'test',url:presets.OpenAI},history:[{role:'user',content:'Пример'}]}});
   if(plan.steps!==32||!plan.estimate)throw Error('AI preview');
+  const before=tasks.length;
+  const demo=await invoke('ai_ask',{request:{...req,work_access:true,allowed:['pim_plan','task_search','task_create','task_create_subtask'],model:{id:uid(),model:'test',url:'https://work-test.invalid/chat/completions'},history:[{role:'user',content:'План'}]}});
+  proposal(demo.proposal);
+  if(document.querySelectorAll('#aiDecision .aiStep').length!==2||!$('aiApprove')||!$('aiReject')||tasks.length!==before)throw Error('Work confirmation');
+  await invoke('ai_decide',{token:pending.token,approve:false});
+  pending=null;lockDecision(false);conversation();
   if(f.elements.url.value!==presets.OpenAI||!f.elements.url.checkValidity())throw Error('OpenAI address');
   $('aiPreset').value='Ollama';$('aiPreset').onchange({target:$('aiPreset')});
   if(!f.elements.label.value||!f.elements.url.value.includes('11434'))throw Error('ai preset');

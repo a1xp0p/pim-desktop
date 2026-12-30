@@ -383,7 +383,11 @@ function desktopWorkspace(){
   if($('aiModal').firstChild.elements.model.value!=='deepseek-flash')throw Error('model preset');
   settings('automation');
   for(let i=0;i<50&&!$('jobEdit');i++)await new Promise(ok=>setTimeout(ok,20));
-  if(!$('jobEdit')||$('jobEdit').elements.mode.options.length!==4)throw Error('AI schedule settings');
+  const job=$('jobEdit')?.elements;
+  if(!job||job.mode.options.length!==8||job.mode.value!=='daily')throw Error('AI schedule settings');
+  job.access.value='work';job.access.onchange();
+  if(!job.box.disabled||[...job.mode.options].some(o=>o.disabled!==(o.value==='arrival')))throw Error('AI job sources');
+  settings('planning');if(body.querySelectorAll('[name=week]').length!==7)throw Error('Planning settings');
   settings('talk');body.querySelector('[data-channel=""]').click();
   const channelForm=$('agendaDialog').querySelector('form');
   for(const method of ['bot','bitrix','native']){

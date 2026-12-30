@@ -350,6 +350,7 @@ mod tests {
                 0,
                 Fields {
                     name: "Тест".into(),
+                    work:json!({"estimate":75,"checklist":[{"text":"Шаг","done":true}],"time":[{"minutes":5}],"repeat":{"interval":2}}),
                     shared:Some(json!({"server":"https://team.invalid","revision":2,"queue":[{"comment":"Тест"}]})),
                     notify: vec![Uuid::nil()],
                     methods: [(Uuid::nil(), "local".into())].into(),
@@ -365,7 +366,7 @@ mod tests {
         for (file, value) in [
             (
                 "calendar.json",
-                json!([{"weekdays":[1,3],"methods":{"me":"local"},"until":"2027-01-31"}]),
+                json!([{"weekdays":[1,3],"taskId":task.id,"alerts":[{"alarm":30,"seen":0}],"methods":{"me":"local"},"until":"2027-01-31"}]),
             ),
             (
                 "mail.json",
@@ -416,7 +417,7 @@ mod tests {
         // Настройки календаря, почты и сервера по-прежнему переносятся с профилем.
         save(
             &p.path.join("preferences.json"),
-            &json!({"first":9,"last":20,"period":10,"pollSeconds":17}),
+            &json!({"first":9,"last":20,"period":10,"pollSeconds":17,"planning":{"week":[1,2],"buffer":12}}),
         )
         .unwrap();
         let snapshot = export(&p, &base).unwrap();
@@ -455,7 +456,7 @@ mod tests {
         let prefs: Value = parse(&restored.join("preferences.json")).unwrap();
         assert_eq!(
             prefs,
-            json!({"first":9,"last":20,"period":10,"pollSeconds":17})
+            json!({"first":9,"last":20,"period":10,"pollSeconds":17,"planning":{"week":[1,2],"buffer":12}})
         );
         assert_eq!(fs::read(restored.join(&img)).unwrap(), b"png");
         assert!(!restored.join("Файлы/не копировать.txt").exists());
@@ -464,6 +465,7 @@ mod tests {
         let copy: Task = parse(&restored.join(format!("tasks/{}.json", task.id))).unwrap();
         assert_eq!(copy.fields.attachments[0].id, part);
         assert_eq!(copy.fields.shared, task.fields.shared);
+        assert_eq!(copy.fields.work, task.fields.work);
         assert_eq!(
             parse::<Value>(&restored.join("preferences.json")).unwrap()["pollSeconds"],
             17

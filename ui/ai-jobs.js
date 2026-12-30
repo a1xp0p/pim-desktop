@@ -72,7 +72,7 @@ function mailJobs({state,save,readyToRun,modelOptions,runJob}){
    fields.minutes.parentNode.hidden=!['interval','meeting'].includes(fields.mode.value);
    fields.weekday.parentNode.hidden=fields.mode.value!=='weekly'
   };
-  fields.access.onchange=fields.mode.onchange;fields.mode.onchange();
+  fields.access.onchange=fields.mode.onchange;fields.mode.value='daily';fields.mode.onchange();
   f.onsubmit=async e=>{
    e.preventDefault();const j=Object.fromEntries(new FormData(f));
    if(!j.title.trim()||!j.prompt.trim())return;

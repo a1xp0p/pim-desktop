@@ -82,7 +82,7 @@ pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {
     out.extend(list.into_iter().take(18).cloned());
     out
 }
-fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
+pub(super) fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
     let t = spec(name)
         .filter(|_| req.work_access && req.allowed.iter().any(|k| k == name))
         .ok_or("Команда не разрешена")?;
@@ -91,7 +91,9 @@ fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
     for (k, v) in a.as_object().ok_or(invalid)? {
         let prop = &p["properties"][k];
         let ok = match field(prop, "type") {
-            "object" => v.as_object().is_some_and(|o|o.values().all(Value::is_string)),
+            "object" => v
+                .as_object()
+                .is_some_and(|o| o.values().all(Value::is_string)),
             "boolean" => v.is_boolean(),
             "integer" => v
                 .as_i64()
@@ -139,22 +141,36 @@ pub(super) async fn call(
     args: Value,
 ) -> Result<Action> {
     let reading = validate(req, name, &args)?;
-    let mut args=args;
+    let mut args = args;
     // Даже при разрешённом плане проверяем права и схему каждого вложенного вызова.
-    if name=="pim_plan" {
-        let mut steps=vec![];
+    if name == "pim_plan" {
+        let mut steps = vec![];
         for item in args["actions"].as_array().ok_or("Нет шагов")? {
-            let tool=field(item,"tool");
-            let mut params=item["args"].clone();
-            let mail=tool.starts_with("mail_");
+            let tool = field(item, "tool");
+            let mut params = item["args"].clone();
+            let mail = tool.starts_with("mail_");
             if mail {
-                if matches!(tool,"mail_plan"|"mail_schedule_send"|"mail_search"|"mail_read") || !catalog().iter().any(|t|t["name"]==tool&&t["reading"]!=true){return Err("Недопустимый почтовый шаг".into())}
-                let Action::Write(write)=dispatch_with_mail(req,tool,params,Some(app),session,&[])? else{return Err("Ожидалось изменение".into())};
-                params=write.args;
-            }else if tool=="pim_plan" || validate(req,tool,&params)? {return Err("План принимает только изменения без вложенных планов".into())}
+                if matches!(
+                    tool,
+                    "mail_plan" | "mail_schedule_send" | "mail_search" | "mail_read"
+                ) || !catalog()
+                    .iter()
+                    .any(|t| t["name"] == tool && t["reading"] != true)
+                {
+                    return Err("Недопустимый почтовый шаг".into());
+                }
+                let Action::Write(write) =
+                    dispatch_with_mail(req, tool, params, Some(app), session, &[])?
+                else {
+                    return Err("Ожидалось изменение".into());
+                };
+                params = write.args;
+            } else if tool == "pim_plan" || validate(req, tool, &params)? {
+                return Err("План принимает только изменения без вложенных планов".into());
+            }
             steps.push(json!({"tool":tool,"args":params,"mail":mail,"ref":item["ref"],"depends":item["depends"]}));
         }
-        args=json!({"actions":steps});
+        args = json!({"actions":steps});
     }
     if name == "task_read_attachment" {
         // Файлы задач и почты находятся в едином хранилище. Доступ даёт только связь с задачей.
@@ -211,4 +227,30 @@ pub(super) async fn call(
         tool: name.into(),
         args: result,
     }))
+}
+
+// Проверяем, что карточка появляется лишь после успешного чтения активного профиля.
+pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
+    let (name, args) = match step {
+        0 => ("task_search", json!({})),
+        1 => {
+            let last = body["messages"]
+                .as_array()
+                .and_then(|a| a.last())
+                .ok_or("Нет данных")?;
+            let result: Value =
+                serde_json::from_str(field(last, "content")).map_err(|_| "Нет ответа профиля")?;
+            if result["items"].as_array().is_none_or(Vec::is_empty) {
+                return Err("Пустой ответ task_search".into());
+            }
+            (
+                "pim_plan",
+                json!({"actions":[{"tool":"task_create","args":{"name":"Тест плана"},"ref":"parent"},{"tool":"task_create_subtask","args":{"id":"$parent","name":"Шаг"}}]}),
+            )
+        }
+        _ => return Err("Не получено предложение по составному плану".into()),
+    };
+    Ok(
+        json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":format!("call_{step}"),"type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]}),
+    )
 }

@@ -81,7 +81,7 @@ const work=(()=>{
   if(x.shared){
    check(!x.shared.removed&&!x.shared.conflict,'Проверьте конфликт или права общей задачи');
    if(x.justShared)delete x.justShared;
-   else if(!['task_trash','task_restore','task_set_star','task_set_category'].includes(op)){
+   else if(t&&['name','description','rich','due','priority','state','assignee','requester','result','wait','attachments'].some(k=>JSON.stringify(t[k])!==JSON.stringify(x[k]))||op in stages){
     if(t.state!==x.state||op in stages)x.shared.phase=({task_request_review:'review',task_return:'returned'})[op]||sharedTasks.phaseFor(x.state);
     sharedTasks.enqueue(x,op==='task_return'?x.work?.lastComment||'Возвращено на доработку':'')
    }
@@ -185,6 +185,7 @@ const work=(()=>{
   return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+(s.ref?" · "+esc(s.ref):"")+(s.needs?.length?" · после "+esc(s.needs.join(", ")):"")+'</p>'+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
  }
  async function execute(steps,selected,all,edits){
+  check(await flush(),'Сначала сохраните изменения карточки');
   const report=[],versions=new Map(),outputs=new Map();
   for(const [i,s] of steps.entries()){
    if(!all&&!selected.has(i)){report.push((i+1)+' · пропущено');continue}
@@ -236,7 +237,7 @@ const work=(()=>{
  }
  const live=()=>tasks.filter(t=>!t.trash),children=id=>live().filter(t=>t.work?.parent===id);
  const pendingDeps=t=>(t.work?.deps||[]).filter(id=>!tasks.some(x=>x.id===id&&!x.trash&&x.state===5));
- const effort=t=>t.work?.remaining??Math.max(0,t.work?.progress!=null?Math.ceil((t.work?.estimate||60)*(100-t.work.progress)/100):(t.work?.estimate||60)-spent(t));
+ const effort=t=>t.work?.remaining??Math.max(0,t.work?.progress?Math.ceil((t.work?.estimate||60)*(100-t.work.progress)/100):(t.work?.estimate||60)-spent(t));
  function graph(n,a){
   const t=a.id?task(a.id):null;
   if(n==='task_checklist_progress'){
@@ -399,6 +400,7 @@ const work=(()=>{
    if(timed)delete w.timer;
    w.spent=(w.spent||0)+minutes;if(w.remaining!=null)w.remaining=Math.max(0,w.remaining-minutes)
   }
+  if(Object.hasOwn(a,"remaining")&&a.remaining===undefined)delete w.remaining;
   for(const k of ['estimate','remaining','minimum','progress','split','start']){
    if(a[k]==null)continue;
    if(k==='start')check(!a.start||validDay(a.start));
@@ -436,18 +438,19 @@ const work=(()=>{
   return result
  }
  // Снимок хранится в предложении. Проверяем только затронутые записи, включая исключения серии.
- const eventUndo=[],stampOf=e=>JSON.stringify(e,Object.keys(e||{}).concat(['alarm','seen','waiting','snooze']).sort());
+ const eventUndo=[],stampOf=e=>JSON.stringify(e);
  const eventFields='title day time duration cat location url participants text allDay zone alarm repeat until weekdays taskId'.split(' ');
  function eventStep(tool,a,ctx){
   if(tool==='calendar_undo'){
    const u=eventUndo.at(-1);check(u,'Нет изменений');return {tool,a:{},event:true,label:u.label,key:u.key}
   }
-  const old=a.id?eventBy(a.id,tool==='calendar_restore'):null;
+  const deferred=a.id?.startsWith('$');
+  const old=a.id&&!deferred?eventBy(a.id,tool==='calendar_restore'):null;
   if(tool==='calendar_set_participants')a.participants??=[];
   if(tool==='calendar_set_location')a.location??='';
   if(tool==='calendar_set_meeting_link')a.url??='';
-  const s={tool,a,event:true,category:ctx.category,label:(old?.title||a.title)+(old?.repeat&&old.repeat!=='none'&&!a.source?' · вся серия':''),snapshot:stampOf(old)};
-  eventChange(s,old);return s
+  const s={tool,a,event:true,category:ctx.category,label:(old?.title||a.title||a.id)+(old?.repeat&&old.repeat!=='none'&&!a.source?' · вся серия':''),snapshot:stampOf(old)};
+  if(!deferred)eventChange(s,old);return s
  }
  function eventChange(s,old){
   const {tool:n,a}=s;
@@ -457,7 +460,7 @@ const work=(()=>{
   if(a.participants){e.participants=a.participants.map(v=>resolve(people,v).id);e.methods={};e.localOnly=true}
   if(n==='calendar_copy'){e.id=uid();e.created=Date.now();e.localOnly=true;e.skip=[]}
   if(n==='calendar_cancel'||n==='calendar_restore')e.cancelled=n==='calendar_cancel';
-  if(a.day||a.time||a.zone||a.alarm!=null){e.seen=0;e.snooze=0}
+  if(a.day||a.time||a.zone||a.alarm!=null){e.seen=0;e.snooze=0;if(e.alerts)e.alerts=e.alerts.map(x=>({alarm:x.alarm,seen:0}))}
   check(e.title?.trim()&&validDay(e.day)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time),'Укажите название, дату и время');
   check(cal().wall(cal().instant(e.day,e.time,e.zone),e.zone)===e.day+'T'+e.time,'Недоступное время');
   check(Number.isInteger(+e.duration)&&e.duration>0&&e.duration<=1440&&Number.isInteger(+e.alarm)&&e.alarm>=-1&&e.alarm<=525600);
@@ -504,7 +507,7 @@ const work=(()=>{
   if(n==='pim_note')return [{tool:n,a,category:ctx.category,note:true,label:a.title}];
   if(n==='pim_link')return [{tool:n,a,link:true,label:[a.id,a.target].map(id=>id.startsWith('$')?id:objects.catalog().find(x=>x.id===id)?.title||fail('Проверьте связь')).join(' ↔ ')}];
   if(n.startsWith('meeting_'))return meetingSteps(n,a,ctx);
-  if(n==='calendar_create_many')return a.records.map(v=>{check(Object.keys(v).every(k=>eventFields.includes(k)));return eventStep('calendar_create',v,ctx)});
+  if(n==='calendar_create_many')return a.records.map(v=>{check(Object.keys(v).every(k=>eventFields.slice(0,11).includes(k)));return eventStep('calendar_create',v,ctx)});
   if(n==='calendar_update_many'){const {ids,...patch}=a;return [...new Set(ids)].map(id=>eventStep('calendar_update',{...patch,id},ctx))}
   if(/^(calendar|reminder)_/.test(n))return [eventStep(n,a,ctx)];
   return taskSteps(n,a,ctx)
@@ -694,6 +697,37 @@ const work=(()=>{
    }catch(err){status(String(err),true)}
   }
  }
+ // Только из --self-test. Проверяем те же пути подготовки и применения, что использует чат.
+ async function test(){
+  const t=live().find(x=>!x.shared&&x.description==='Проверка'),ctx={category:cats[0].id,scope:[]};
+  check(t,'Нет тестовой задачи');
+  const root=document.createElement('div');panel(root,t);check(root.querySelector('[data-do=sub]'),'Вкладка плана');
+  settings(root,async()=>{});check(root.querySelectorAll('[name=week]').length===7,'График');
+  const saved=cal().raw(),day=weekStart(date(14)),old=desk.prefs.planning;
+  try{
+   desk.prefs.planning=undefined;
+   const s=eventStep('calendar_create_series',{title:'Серия',day,repeat:'week',time:'10:00'},ctx);
+   const [e]=eventChange(s,null);cal().replaceEvents([e]);
+   const source=shift(day,7);
+   const one=eventStep('calendar_update_occurrence',{id:e.id,source,time:'11:00'},ctx);
+   cal().replaceEvents(eventChange(one,e));
+   check(cal().expand(source).length===1&&cal().expand(source)[0].time==='11:00'&&cal().expand(day)[0].time==='10:00','Исключение серии');
+   check(loadDay(day).used===70&&loadDay(day).slots.length===3,'Занятость');
+   const args={id:t.id,day};
+   const p=plan('planner_plan_day',{...args,day:date(1)},ctx);
+   check(p.steps.length||p.warnings.length,'Результат плана');
+   const group=composite({actions:[{tool:'task_create',args:{name:'Не создавать'},ref:'t'},{tool:'task_create_subtask',args:{id:'$t',name:'Не создавать'}},{tool:'calendar_create',args:{title:'Тест',day}}]},ctx);
+   const count=tasks.length;cal().replaceEvents(saved);
+   const result=await execute(group.steps,new Set([1,2]),false,[]);
+   check(result.includes('зависимости')&&tasks.length===count&&cal().raw().length===saved.length+1,result);
+   await applyEvent(eventStep('calendar_undo',{},ctx),new Map());
+   check(cal().raw().length===saved.length,'Откат');
+   const step=taskStep('task_checklist_add',{id:t.id,items:['Проверка пункта']},ctx);
+   const r=await execute([step],new Set(),true,[]);
+   check(t.work?.checklist?.length===1,r);
+   await applyTask(taskStep('task_undo',{},ctx));check(!t.work?.checklist?.length,'Откат чек-листа')
+  }finally{desk.prefs.planning=old;cal().replaceEvents(saved)}
+ }
  async function prepare(n,a,ctx){if(n==="pim_plan")return composite(a,ctx);if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
@@ -701,5 +735,5 @@ const work=(()=>{
   catch(e){result={error:String(e)}}
   await window.__TAURI__.core.invoke('ai_work_result',{id:p.id,result})
  });
- return {read,prepare,viewStep,execute,panel,preview,settings}
+ return {read,prepare,viewStep,execute,panel,preview,settings,test}
 })();

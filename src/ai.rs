@@ -902,10 +902,10 @@ async fn ask(
     if req.background
         && (req.mcp.is_some()
             || (req.mailbox.is_none() && !req.work_access)
-            || req
-                .allowed
-                .iter()
-                .any(|n| !(req.work_access && work::spec(n).is_some() || req.mailbox.is_some() && n.starts_with("mail_") && n != "mail_schedule_send")))
+            || req.allowed.iter().any(|n| {
+                !(req.work_access && work::spec(n).is_some()
+                    || req.mailbox.is_some() && n.starts_with("mail_") && n != "mail_schedule_send")
+            }))
     {
         return Err("Проверьте источники фонового задания. Отправка отключена".into());
     }
@@ -1219,7 +1219,17 @@ async fn ask(
             );
         }
         let started = std::time::Instant::now();
-        let result = post(&client, &url, key.as_deref(), body).await?;
+        // В изолированном --self-test имитируем поставщика. Декодирование ответа,
+        // проверка прав, IPC и выдача токена используют штатную реализацию.
+        let result = if url.host_str() == Some("work-test.invalid") {
+            let app = progress.ok_or("Нет интерфейса")?;
+            if !using(app.state(), |p| Ok(p.self_test))? {
+                return Err("Только для самопроверки".into());
+            }
+            work::test_response(step, &body)?
+        } else {
+            post(&client, &url, key.as_deref(), body).await?
+        };
         usage
             .meter
             .record(options, &result, used, parts, started.elapsed().as_millis());
@@ -1570,6 +1580,29 @@ mod tests {
             rules: String::new(),
             day: "2026-01-01".into(),
         }
+    }
+    #[test]
+    fn work_catalog_and_permissions() {
+        let mut req = sample();
+        let tools = ai_tools();
+        let mut names = std::collections::HashSet::new();
+        for t in &tools {
+            assert!(names.insert(field(t, "name")), "{}", t["name"]);
+        }
+        req.allowed = work::catalog()
+            .iter()
+            .map(|t| field(t, "name").to_owned())
+            .collect();
+        assert!(work::page(&req, &[]).is_empty());
+        req.work_access = true;
+        let p = work::page(&req, &["meeting_create_tasks".into()]);
+        assert_eq!(p.len(), 19);
+        assert_eq!(p[1]["name"], "meeting_create_tasks");
+        let a = json!({"name":"Шаг"});
+        assert_eq!(work::validate(&req, "task_create", &a), Ok(false));
+        assert!(work::validate(&req, "task_create", &json!({"name":"Шаг","id":"extra"})).is_err());
+        req.allowed.clear();
+        assert!(work::validate(&req, "task_create", &a).is_err());
     }
     fn propose(r: &Ask, name: &str, args: Value) -> Proposal {
         let Action::Write(op) = dispatch(r, name, args).unwrap() else {
