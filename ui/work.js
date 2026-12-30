@@ -410,7 +410,7 @@ const work=(()=>{
   else if(!n.endsWith('_day')){first=a.since||(n==='calendar_get_missed'?date(-30):d);last=a.until||(n==='calendar_get_missed'?date():shift(first,29))}
   return days(first,last)
  }
- const eventSummary=e=>({id:e.id,title:e.title,day:e.day,time:e.time,duration:+e.duration,allDay:e.allDay,source:e.source,zone:e.zone,cat:catName(e.cat),repeat:e.repeat,location:e.location,alarm:e.alarm,task:e.taskId});
+ const eventSummary=e=>({id:e.id,title:e.title,day:e.day,time:e.time,duration:+e.duration,allDay:e.allDay,source:e.source,zone:e.zone,cat:catName(e.cat),repeat:e.repeat,location:e.location,alarm:e.alarm,additional:e.alerts?.map(x=>x.alarm),task:e.taskId});
  function calendarRead(n,a){
   if(n==='calendar_read_many'){check(a.ids.length<=30);return a.ids.map(id=>eventBy(id))}
   if(n==='calendar_get_participants')return (eventBy(a.id).participants||[]).map(id=>({id,name:personName(id)}));
@@ -454,6 +454,28 @@ const work=(()=>{
   check(cal().wall(cal().instant(e.day,e.time,e.zone),e.zone)===e.day+'T'+e.time,'Недоступное время');
   check(Number.isInteger(+e.duration)&&e.duration>0&&e.duration<=1440&&Number.isInteger(+e.alarm)&&e.alarm>=-1&&e.alarm<=525600);
   if(a.url)check(new URL(a.url).protocol==='https:','Нужна ссылка HTTPS');
+  if(n==='reminder_create'){e.alarm=a.alarm??0;e.duration=5;e.reminder=true}
+  if(n==='reminder_cancel'){e.alarm=-1;e.alerts=[];e.snooze=0}
+  if(n==='reminder_set_multiple'){
+   const values=[...new Set(a.minutesList)];check(values.length<=8&&values.every(x=>x>=0&&x<=525600));
+   e.alarm=values.shift();e.seen=e.snooze=0;e.alerts=values.map(alarm=>({alarm,seen:0}))
+  }
+  if(['reminder_snooze','reminder_complete'].includes(n)){
+   const d=a.source||(e.repeat==='none'?e.day:null);check(d&&cal().occurs(e,d)&&e.alarm>=0,'Уточните дату повтора');
+   e.waiting=cal().instant(d,e.time,e.zone);e.snooze=0;
+   if(n==='reminder_snooze'){check(a.minutes>0);e.snooze=Date.now()+60000*a.minutes}else e.seen=Math.max(e.seen,e.waiting)
+  }
+  check(['none','day','week','month','year'].includes(e.repeat)&&(!e.until||validDay(e.until)&&e.until>=e.day)&&(!e.weekdays||e.weekdays.every(x=>x>=0&&x<7)),'Проверьте правило повторения');
+  if(n==='calendar_create_series')check(e.repeat!=='none');
+  if(a.source&&n.startsWith('calendar_')){
+   check(old.repeat!=='none'&&validDay(a.source)&&cal().occurs(old,a.source),'Нет такого повтора');
+   const prior=copy(old);
+   if(n==='calendar_skip_occurrence'){prior.skip.push(a.source);return [prior]}
+   e.id=uid();e.day=a.day||a.source;e.seen=e.snooze=0;
+   if(n==='calendar_update_occurrence'){prior.skip.push(a.source);e.repeat='none';e.until='';e.skip=[]}
+   else{prior.until=shift(a.source,-1);e.skip=old.skip.filter(d=>d>=a.source);check(!e.until||e.until>=e.day)}
+   return [prior,e]
+  }
   return [e]
  }
  async function applyEvent(s,versions){

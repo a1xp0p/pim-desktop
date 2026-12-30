@@ -113,3 +113,16 @@
 Управление событиями|calendar_cancel|w|id|Отменить событие со всеми повторами.
 Управление событиями|calendar_restore|w|id|Восстановить отменённое событие.
 Управление событиями|calendar_undo|w||Отменить последнюю правку ИИ в календаре.
+Серии и исключения|calendar_create_series|w|title day repeat weekdays? until? time? duration? cat? location? url? participants? text? allDay? zone? alarm?|Создать серию day/week/month/year, weekdays 0 воскресенье … 6 суббота.
+Серии и исключения|calendar_update_series|w|id repeat? weekdays? until? title? day? time? duration? cat? location? url? participants? text? allDay? zone? alarm?|Изменить всю серию.
+Серии и исключения|calendar_update_occurrence|w|id source title? day? time? duration? cat? location? url? participants? text? allDay? zone? alarm?|Изменить один повтор по исходной дате в зоне серии.
+Серии и исключения|calendar_update_future|w|id source repeat? weekdays? until? title? day? time? duration? cat? location? url? participants? text? allDay? zone? alarm?|Изменить этот и последующие повторы.
+Серии и исключения|calendar_skip_occurrence|w|id source|Пропустить один повтор.
+Серии и исключения|calendar_end_series|w|id until|Ограничить серию по дату включительно.
+Напоминания|reminder_create|w|title day time alarm? text?|Создать локальное напоминание, alarm минут до начала.
+Напоминания|reminder_update|w|id alarm time? day?|Изменить основное напоминание.
+Напоминания|reminder_list|r|since? until? offset?|Список напоминаний за период.
+Напоминания|reminder_snooze|w|id minutes source?|Отложить основной сигнал на минуты от текущего момента.
+Напоминания|reminder_complete|w|id source?|Отметить сигнал обработанным для повтора.
+Напоминания|reminder_cancel|w|id|Отключить все напоминания события.
+Напоминания|reminder_set_multiple|w|id minutesList|Установить до восьми сигналов за указанное количество минут.

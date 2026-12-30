@@ -69,7 +69,7 @@ function calendarWorkspace(ui){
   const channel=(id,k)=>channelOptions(people.find(p=>p.id===id))[k||'']||'Канал недоступен';
   return [r.source||day,r.allDay?'Весь день':r.time+' · '+r.duration+' мин',repeats[r.repeat]+' '+repeat,
    r.repeat!=='none'?'С '+origin.day+(r.until?' по '+r.until+' включительно':''):'',
-   alarms[r.alarm], 'Мне · '+channel(people[0].id,r.personal||'local'),
+   alarms[r.alarm]||('За '+r.alarm+' мин'),...(r.alerts||[]).map(x=>'За '+x.alarm+' мин'), 'Мне · '+channel(people[0].id,r.personal||'local'),
    ...(r.participants||[]).map(id=>personName(id)+' · '+channel(id,r.methods?.[id])),r.location,r.url,r.taskId&&tasks.find(t=>t.id===r.taskId)?.name,r.text].filter(Boolean).map(t=>'<p class="letterText">'+esc(t)+'</p>').join('')
  }
  function edit(id,source,single=false,time='09:00',allDay=false){
@@ -374,7 +374,9 @@ function calendarWorkspace(ui){
  function checkAlarms(){
   if(ui.testing()||document.querySelector('dialog[open]'))return;
   const alarm=$('alarm'),now=Date.now();
-  for(const e of events){
+  // Дополнительные сигналы имеют собственное состояние и не дублируют рассылку.
+  for(const item of events)for(const state of [item,...(item.alerts||[])]){
+   const e=item===state?item:{...item,snooze:0,waiting:0,...state,personal:'local',localOnly:true};
    const when=due(e,now);if(!when)continue;
    const me=people[0].id;
    // Ключ привязан к началу повтора, поэтому отсрочка не создаёт второе сообщение.
@@ -385,6 +387,7 @@ function calendarWorkspace(ui){
    alarm.onclick=run(async ev=>{
     const b=ev.target.closest('button');if(!b)return;
     if(b.classList.contains('primary')){e.seen=when;e.snooze=0}else{e.snooze=Date.now()+600000;e.waiting=when}
+    if(state!==item)Object.assign(state,{seen:e.seen,snooze:e.snooze,waiting:e.waiting});
     await commit();alarm.close();checkAlarms();
    });
    alarm.showModal();invoke('alarm_attention',{sound:e.personal==='sound'}).catch(ui.report);return;
