@@ -200,6 +200,8 @@ pub struct Ask {
     #[serde(default)]
     mail_session: Option<Uuid>,
     #[serde(default)]
+    mail_onec: bool,
+    #[serde(default)]
     control_reference: bool,
     #[serde(default)]
     mcp: Option<mcp::Selection>,
@@ -837,6 +839,12 @@ async fn ask(
     preview: bool,
     progress: Option<&tauri::AppHandle>,
 ) -> Result<Value> {
+    let mut bridge = bridge;
+    // Сценарии сверки ограничиваем чтением, даже если у подключения больше прав.
+    if req.mail_onec {
+        let b = bridge.as_mut().ok_or("Выберите подключение 1С")?;
+        b.allowed.retain(|n| !mcp::is_mutation(n));
+    }
     let url = req.model.endpoint()?;
     // Без ключа (например, Ollama) не обращаемся к хранилищу ОС.
     let key = if req.model.has_key && !preview {
@@ -1242,6 +1250,9 @@ async fn ask(
                 Action::Data(json!({"available":focus,"prefix":"onec_"}))
             } else if let Some(tool) = name.strip_prefix("onec_") {
                 let b = bridge.as_ref().ok_or("Доступ к 1С не выбран")?;
+                if req.mail_onec && mcp::is_mutation(tool) {
+                    return Err("При сверке запись в 1С отключена".into());
+                }
                 if mcp::is_mutation(tool) {
                     let preview = b.preview(tool, &args)?;
                     let selection = req.mcp.ok_or("База не выбрана")?;
@@ -1425,6 +1436,7 @@ mod tests {
         Ask {
             mailbox: None,
             mail_session: None,
+            mail_onec: false,
             control_reference: false,
             mcp: None,
             skill: None,
