@@ -31,6 +31,9 @@ function taskForm(root,t,write){
  }
  if(t.id){
   root.querySelector('.taskTabs').insertAdjacentHTML('beforeend','<button type="button" data-page="work">План</button>');
+  root.querySelector('.taskTabs').insertAdjacentHTML('beforeend','<button type="button" data-page="discussion">Обсуждение</button>');
+  const discussion=document.createElement('div');discussion.dataset.tab='discussion';discussion.hidden=true;root.append(discussion);
+  root.querySelector('[data-page=discussion]').onclick=()=>desk.discussion(discussion,t);
   const plan=document.createElement('div');plan.dataset.tab='work';plan.hidden=true;root.append(plan);
   root.querySelector('[data-page=work]').onclick=()=>work.panel(plan,t)
  }

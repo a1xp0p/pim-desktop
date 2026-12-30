@@ -1,11 +1,29 @@
 'use strict';
 // Серверные диалоги живут только в текущем сеансе. Профиль, экспорт
 // и локальные контакты не получают чужую переписку и данные входа.
-function internalMessenger(left,body,right,run,local,prefs,save){
+// Догружаем только пропущенный участок. Не сдвигаем основной курсор до
+// получения всех страниц, иначе сбой сети оставит пробел в истории.
+async function previousMessages(s,r,request){
+ const extra=[];
+ for(const [id,g] of Object.entries(r.groups)){
+  const join=g.changes?.findLast(c=>c.guest===s.user);
+  if(!join||join.remove||s.joins?.get(id)===join.id)continue;
+  const until=Math.min(join.until,s.cursor);
+  let after=0;
+  while(after<until){
+   const page=await request({op:'history',id,after,until});
+   if(page.cursor<=after||page.cursor>until)throw Error('Ошибка страницы истории');
+   extra.push(...page.messages);after=page.cursor
+  }
+ }
+ s.joins=new Map(Object.entries(r.groups).map(([id,g])=>[id,g.changes?.findLast(c=>c.guest===s.user)?.id]));
+ return extra
+}
+function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorate){
  const period=()=>Number.isInteger(prefs.pollSeconds)&&prefs.pollSeconds>=1&&prefs.pollSeconds<=3600?prefs.pollSeconds:3;
  let session=null,connecting=false;
  const api=request=>invoke('messenger',{request});
- const visible=()=>!$('hubView').hidden&&!!$('internalList');
+ const visible=()=>!$('hubView').hidden&&$('internalList')?.dataset.active==='yes';
  const channel=(s,m)=>m.to===s.user?m.from:m.to;
  const authMessage='Проверьте логин и пароль. Для повторного входа удалите сохранённые данные.';
  const account=(address,user,remember)=>({address,user,remember,rows:[],cursor:0,rooms:new Map(),read:{},drafts:new Map(),to:'',task:null});
@@ -81,13 +99,22 @@ function internalMessenger(left,body,right,run,local,prefs,save){
    }
    const r=await api({op:'sync',after:s.cursor});
    if(session!==s)return;
+   const extra=await previousMessages(s,r,api);
+   if(session!==s)return;
    const rooms=new Map();
    for(const [id,g] of Object.entries(r.groups))rooms.set('@'+id,g);
    for(const u of r.users)if(u!==s.user)rooms.set(u,{name:u,members:[s.user,u]});
+   const changed=JSON.stringify(s.rooms.get(s.to))!==JSON.stringify(rooms.get(s.to));
+   if(extra.length||[...s.rooms.keys()].some(id=>!rooms.has(id))){
+    const merged=new Map([...s.rows,...extra].filter(m=>rooms.has(channel(s,m))).map(m=>[m.seq,m]));
+    s.rows=[...merged.values()].sort((a,b)=>a.seq-b.seq)
+   }
+   s.membership=r.membership;s.invites=r.invitations;s.accounts=r.accounts;
    s.rows.push(...r.messages);s.rooms=rooms;s.cursor=r.cursor;s.read=r.read;s.again||=r.more;s.error='';s.online=true;
    if(visible()){
     if(s.newGroup&&rooms.has(s.newGroup)){s.to=s.newGroup;s.newGroup=null;conversation(s)}
     else if(!s.to&&rooms.size&&!s.task){s.to=rooms.keys().next().value;conversation(s)}
+    else if(changed)conversation(s);
     else if(r.messages.some(m=>channel(s,m)===s.to))history(s);
    }
    roster(s);
@@ -120,8 +147,8 @@ function internalMessenger(left,body,right,run,local,prefs,save){
   for(const m of s.rows)if(m.from!==s.user&&m.seq>(s.read[channel(s,m)]||0))counts.set(channel(s,m),(counts.get(channel(s,m))||0)+1);
   const unread=[...counts.values()].reduce((a,b)=>a+b,0);
   $('talkNav').textContent='Коммуникации'+(unread?' · '+unread:'');
-  if(!visible())return;
-  $('internalList').innerHTML=[...s.rooms].map(([id,g])=>`<button data-room="${esc(id)}" class="${id===s.to?'active':''} ${counts.has(id)?'unread':''}">${id.startsWith('@')?'● ':''}${esc(g.name)}${counts.has(id)?' · '+counts.get(id):''}</button>`).join('');
+  s.counts=counts;
+  if($('internalList'))contacts(s,counts);
  }
  // Содержимое загружаем по требованию. Исполняемые файлы и HTML не открываем.
  async function attachment(s,m,button,preview){
@@ -164,6 +191,10 @@ function internalMessenger(left,body,right,run,local,prefs,save){
     article.append(button)
    }
   });
+  body.querySelector('.discussionBar')?.remove();
+  body.querySelector('.channelTabs')?.remove();
+  body.querySelector('.channelTabsPim button:last-child[data-create-contact]')?.remove();
+  decorate(s,rows,body.querySelector('.internalForm textarea'));
   if(end)el.scrollTop=el.scrollHeight;
   el.onclick=e=>{
    const seq=e.target.closest('[data-reply]')?.dataset.reply;
@@ -184,14 +215,26 @@ function internalMessenger(left,body,right,run,local,prefs,save){
   if(!g){body.innerHTML=(task?'<h2>Обсудить задачу · '+esc(task.title)+'</h2>':'')+'<p>Выберите получателя слева или создайте группу.</p>';return}
   const key=JSON.stringify([to,task?.id]),draft=s.drafts.get(key)||{text:'',id:crypto.randomUUID()};
   s.drafts.set(key,draft);
-  body.innerHTML='<div id="messages"></div>'+(task?'<div class="buttons"><button id="cancelTopic">×</button>Комментарий к задаче · '+esc(task.title)+'</div><small>Участники получат название и идентификатор задачи вместе с комментарием.</small>':'')+'<form class="internalForm"><textarea required rows="3" maxlength="8000" placeholder="Сообщение"></textarea><div class="buttons"><button class="primary">Отправить</button><small>Ctrl+Enter</small></div></form>';
+  body.innerHTML='<div id="messages"></div>'+(task?'<div class="buttons"><button id="cancelTopic">×</button>Комментарий к задаче · '+esc(task.title)+'</div><small>Участники получат название и идентификатор задачи вместе с комментарием.</small>':'')+'<form class="internalForm"><textarea required rows="3" maxlength="8000" placeholder="Сообщение"></textarea><div class="buttons"><button class="primary">Отправить</button></div></form>';
   if(task)$('cancelTopic').onclick=()=>{s.task=null;conversation(s)};
   const form=body.lastChild,input=form.firstChild;
+  const members=document.createElement('div');members.className='buttons channelTabsPim';
+  members.textContent=to.startsWith('@')?g.members.join(' · '):'PIM · '+to;
+  body.prepend(members);
+  if(s.membership&&(!to.startsWith('@')||g.owner===s.user)){
+   const button=document.createElement('button');button.textContent='+ Участник';
+   button.onclick=()=>membership(s,to,g);members.append(button);
+   if(to.startsWith('@')&&g.members.length>1){
+    const remove=document.createElement('button');remove.textContent='Исключить';
+    remove.onclick=()=>membership(s,to,g,true);members.append(remove)
+   }
+  }else if(!g.owner&&to.startsWith('@'))members.append(' · Владелец не назначен');
   input.required=false;
   const pick=document.createElement('input'),attach=document.createElement('button');
   pick.type='file';pick.hidden=true;attach.type='button';
   form.querySelector('.buttons').prepend(attach,pick);
-  const refresh=()=>attach.textContent=draft.file?'× '+draft.file.name:'Прикрепить файл';
+  attach.title='Прикрепить файл';attach.setAttribute('aria-label',attach.title);
+  const refresh=()=>{if(draft.file)attach.textContent='× '+draft.file.name;else attach.innerHTML=paperclip};
   function choose(file){
    if(file?.size>8*1024*1024)return status('Файл больше 8 МиБ',true);
    draft.file=file;draft.id=crypto.randomUUID();refresh()
@@ -252,22 +295,43 @@ function internalMessenger(left,body,right,run,local,prefs,save){
    }).catch(err=>error.textContent=String(err)).finally(()=>form.inert=false)
   }
  }
- function show(task){
+ // Сервер повторно сверяет владельца и ревизию состава при подтверждении.
+ function membership(s,to,g,remove=false){
+  const group=to.startsWith('@'),id=crypto.randomUUID();
+  const choices=[...s.rooms.keys()].filter(k=>!k.startsWith('@')&&g.members.includes(k)===remove);
+  if(!choices.length)return status('Нет доступных участников');
+  const rows=s.rows.filter(m=>channel(s,m)===to),until=rows.at(-1)?.seq||0;
+  const caption=remove?'Дальнейший доступ будет закрыт. Уже скачанные файлы останутся у участника.':
+   (group?'Участнику будут доступны все сообщения и файлы.':'После согласия собеседника будет создана группа с копией истории и файлов. Новые личные сообщения останутся в этом чате.');
+  agenda.modal(remove?'Исключить из группы':'Добавить участника',`<label>Сотрудник<select name="guest">${choices.map(u=>`<option>${esc(u)}</option>`).join('')}</select></label><p>${caption}</p><small>Загружено сообщений · ${rows.length} ${rows.length?stamp(rows[0].at)+' — '+stamp(rows.at(-1).at):''}</small>`,async ({guest})=>{
+   if(s!==session)throw Error('Сеанс завершён');
+   await api(group?{op:'member',id:to.slice(1),guest,revision:g.changes.length,change:id,remove}:{op:'invite',id,guest,peer:to,until});
+   status(group?'Состав обновлён':'Запрошено согласие собеседника');sync(s)
+  },remove?'Исключить':group?'Добавить с историей':'Запросить согласие')
+ }
+ function requests(){
+  const s=session,box=$('requests');if(!s||!box)return;
+  box.replaceChildren();
+  for(const [id,v] of Object.entries(s.invites||{})){
+   const b=document.createElement('button');b.textContent='Приглашение от '+v.from;box.append(b);
+   b.onclick=()=>agenda.modal('Передать историю?',`<p>${esc(v.from)} предлагает добавить ${esc(v.guest)} в новую группу с копией ваших сообщений и файлов по № ${v.until} включительно.</p><select name="decision"><option value="no">Отклонить</option><option value="yes">Согласен передать историю</option></select>`,async ({decision})=>{
+    if(session!==s)throw Error('Сеанс завершён');
+    await api({op:'decide',id,accept:decision==='yes'});sync(s)
+   },'Подтвердить')
+  }
+ }
+ function select(room){
+  const s=session;if(!s?.rooms.has(room))return;
+  show(visible()&&s.task?{id:s.task.id,name:s.task.title}:null,room)
+ }
+ function show(task,room){
   const s=session;if(!s)return;
-  s.task=null;
-  if(task){
-   s.task={id:task.id,title:task.name};
-   s.to=channelForTask(s,task.id)
-  }else if(!s.to&&s.rooms.size)s.to=s.rooms.keys().next().value;
+  s.task=task?{id:task.id,title:task.name}:null;
+  if(room)s.to=room;
+  else if(task)s.to=channelForTask(s,task.id);
+  else if(!s.to&&s.rooms.size)s.to=s.rooms.keys().next().value;
   left.onclick=body.onclick=right.onclick=null;
-  left.innerHTML='<button id="localChats">← Контакты и каналы</button><h2>Чаты PIM</h2><small id="internalState"></small><button id="addGroup">＋ Создать группу</button><div id="internalList"></div>';
-  $('internalState').textContent=s.error||s.user;
-  $('localChats').onclick=local;$('addGroup').onclick=()=>createGroup(s);
-  $('internalList').onclick=e=>{
-   const to=e.target.closest('[data-room]')?.dataset.room;
-   if(to){s.to=to;conversation(s);roster(s)}
-  };
-  conversation(s);roster(s);sync(s)
+  local(true);conversation(s);roster(s);updateState(s);sync(s)
  }
  function channelForTask(s,id){
   const m=s.rows.findLast(m=>m.task?.id===id);
@@ -279,7 +343,7 @@ function internalMessenger(left,body,right,run,local,prefs,save){
   if(!s?.online)return null;
   return {server:new URL(s.address).origin,user:s.user,accounts:s.accounts,users:[...s.rooms.keys()].filter(k=>!k.startsWith('@')).sort()}
  }
- return {settings,show,auto,directory,active:()=>!!session?.online,visible}
+ return {settings,show,auto,directory,requests,select,session:()=>session,counts:()=>session?.counts||new Map(),group:()=>session&&createGroup(session),sync:()=>session&&sync(session),active:()=>!!session?.online,visible}
 }
 
 // Интеграционная проверка в отдельном профиле с двумя учебными пользователями.
@@ -309,10 +373,10 @@ async function testInternal(port,phase){
   await desk.open('settings');document.querySelector('[data-page=internal]').click();
   await wait(()=>$('serverState')?.textContent.includes('Локальный режим'),'offline');
   await wait(()=>$('toChats')&&!$('toChats').disabled,'reconnect');
-  await desk.internal();await wait(()=>$('internalList')?.textContent.includes('two'),'users');
+  await desk.internal();await wait(()=>document.querySelector('[data-room="two"],[data-pim-peer="two"]'),'users');
   // Сервер сбросит ключи после контрольного сообщения. Клиент должен
   // заново войти и получить следующий ответ без повторов старой истории.
-  document.querySelector('[data-room="two"]').click();
+  document.querySelector('[data-room="two"],[data-pim-peer="two"]').click();
   await send('ready');
   await wait(()=>$('messages')?.textContent.includes('restarted'),'server restart');
   if($('messages').querySelectorAll('article').length!==3)throw Error('duplicate');
@@ -384,7 +448,7 @@ async function testInternal(port,phase){
  await desk.internal({id:crypto.randomUUID(),name:'Test task'});
  document.querySelector('[data-room^="@"]').click();await send('comment');
  await logout();await login('two');
- document.querySelector('[data-room="one"]').click();
+ document.querySelector('[data-room="one"],[data-pim-peer="one"]').click();
  if(!$('messages').textContent.includes('direct <hello>'))throw Error('private');
  if(!$('messages').textContent.includes('Файл.txt')||
     (await invoke('messenger',{request:{op:'chatfile',seq:1}})).bytes!=='AAEC/w==')throw Error('chat file');

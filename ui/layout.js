@@ -1,5 +1,12 @@
 function panelLayout(workspace,left,toggle,data=false){
  let size={};
+ // На небольшом экране оставляем место переписке. Сворачивание не удаляет форму ИИ.
+ const chat=workspace.id==='hubView',aiFold=chat?document.createElement('button'):null;
+ let aiChoice=null;
+ if(chat){
+  aiFold.textContent='ИИ';aiFold.hidden=true;toggle.parentElement.append(aiFold);
+  aiFold.onclick=()=>{aiChoice=!$('hubRight').hidden;layout()}
+ }
  // Область календаря и почты общая, но размеры сохраняются по имени раздела.
  let key=workspace.id==='aiWorkspace'?'pim.aiPanels':workspace.id==='agenda'?'pim.agendaPanels':data?'pim.dataPanels':'pim.taskPanels';
  try{size=JSON.parse(localStorage.getItem(key))||{}}catch{}
@@ -35,10 +42,17 @@ function panelLayout(workspace,left,toggle,data=false){
  function layout(){
   if(workspace.hidden||!workspace.clientWidth)return;
   const width=workspace.clientWidth,available=width-344;
-  const l=size.closed?0:clamp(size.left??width*(data?.20:.18),188,available-284);
-  const r=clamp(size.right??width*(data?.34:.30),284,available-l);
-  left.hidden=bars[0].hidden=!!size.closed;
-  toggle.setAttribute('aria-expanded',String(!size.closed));
+  const talk=chat&&workspace.dataset.section==='talk';
+  const compact=talk&&(aiChoice??width<980);
+  if(chat){
+   aiFold.hidden=!talk;aiFold.title=compact?'Показать помощника':'Скрыть помощника';
+   aiFold.setAttribute('aria-expanded',String(!compact));
+   $('hubRight').hidden=bars[1].hidden=compact;
+  }
+  const l=size.closed||talk&&width<800&&!compact?0:clamp(size.left??width*(data?.20:.18),188,available-(compact?0:284));
+  const r=compact?0:clamp(size.right??width*(data?.34:.30),284,available-l);
+  left.hidden=bars[0].hidden=!l;
+  toggle.setAttribute('aria-expanded',String(!!l));
   toggle.title=size.closed?'Развернуть панель категорий':'Свернуть панель статусов';
   if(['agenda','aiWorkspace','hubView'].includes(workspace.id))toggle.title=toggle.title.replace('категорий','навигации');
   else if(data)toggle.title=toggle.title.replace('категорий','категорий');
@@ -51,11 +65,15 @@ function panelLayout(workspace,left,toggle,data=false){
    for(const [k,v] of Object.entries({now:bar.width,min:bar.minimum,max:bar.maximum}))bar.setAttribute('aria-value'+k,Math.round(v));
   });
  }
- toggle.onclick=()=>{size.closed=!size.closed;layout();save()};
+ toggle.onclick=()=>{
+  if(chat&&workspace.dataset.section==='talk'&&workspace.clientWidth<800&&!$('hubRight').hidden){aiChoice=true;size.closed=false}
+  else size.closed=!size.closed;
+  layout();save()
+ };
  window.addEventListener('resize',layout);
  layout();
  layout.use=name=>{
-  key='pim.panels.'+name;
+  key='pim.panels.'+name;aiChoice=null;
   try{size=JSON.parse(localStorage.getItem(key))||{}}catch{size={}}
   layout();
  };

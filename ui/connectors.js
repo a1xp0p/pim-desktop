@@ -75,7 +75,7 @@ function messageChannels(prefs,getTalk,save,refresh,contact){
       const b=document.createElement('button');b.textContent=`${m.name||''} · ${m.peer}`;
       b.onclick=event=>{
        event.stopPropagation();
-       const p=people.find(x=>x.routes?.[c.id]?.trim()===m.peer);
+       const p=people.find(x=>addressesOf(x,c.id).includes(m.peer));
        contact(p?.id,{name:(m.name||m.peer).slice(0,80),routes:{[c.id]:m.peer,preferred:c.id}},done)
       };choices.append(b)
      }
@@ -101,7 +101,7 @@ function messageChannels(prefs,getTalk,save,refresh,contact){
   for(const item of [...talk.unmatched||[],...batch.rows||[]]){
    const route=item.channel||c.id,stamp=[route,item.peer,item.remote].join(':');
    if(!item.remote||known.has(stamp)||pending.has(stamp))continue;
-   const contacts=people.filter(p=>p.routes[route]?.trim()===item.peer);
+   const contacts=people.filter(p=>addressesOf(p,route).includes(item.peer));
    if(contacts.length!==1){keep.push({...item,channel:route});pending.add(stamp);continue}
    messages.push({id:crypto.randomUUID(),contact:contacts[0].id,channel:route,address:item.peer,remoteIds:[item.remote],body:item.body,parts:[],incoming:item.incoming,unread:item.incoming,at:item.at||Math.floor(Date.now()/1000)});
    known.add(stamp)
@@ -119,7 +119,7 @@ function messageChannels(prefs,getTalk,save,refresh,contact){
   try{
    if(unsaved){await agenda.save('talk',getTalk());unsaved=false;refresh()}
    for(const c of prefs.channels.filter(c=>ready(c)&&(manual||c.enabled))){
-    const peers=c.method==='bot'?['']:[...new Set(people.map(p=>p.routes[c.id]?.trim()).filter(Boolean))];
+    const peers=c.method==='bot'?['']:[...new Set(people.flatMap(p=>addressesOf(p,c.id)))];
     for(const peer of peers){
      try{
       const k=c.account+':'+peer;

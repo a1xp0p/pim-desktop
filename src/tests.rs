@@ -288,6 +288,21 @@ fn legacy_people_keep_links_and_notifications() {
 }
 
 #[test]
+fn viewed_contact_can_be_removed_but_draft_is_protected() {
+    let dir = Temp::new();
+    let mut p = dir.open();
+    let id = p.person(None, "Тестовый контакт".into(), false).unwrap()[1].id;
+    let key = serde_json::json!({"contact":id}).to_string();
+    for text in ["Неотправленное сообщение", ""] {
+        save(&p.path.join("talk.json"),&serde_json::json!({"messages":[],"drafts":{(key.clone()):{"text":text,"parts":[]}},"assistants":{(key.clone()):[]},"last":{(id.to_string()):"email"}})).unwrap();
+        assert_eq!(
+            p.person(Some(id), String::new(), true).is_ok(),
+            text.is_empty()
+        );
+    }
+}
+
+#[test]
 fn task_graph_rejects_cycles() {
     let dir = Temp::new();
     let mut p = dir.open();

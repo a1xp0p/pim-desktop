@@ -605,6 +605,12 @@ function aiWorkspace(){
  }).catch(()=>{});
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));
  return {
+  // Помощник переписки получает только явную подборку. Состояние основного чата не меняем.
+  async talkModels(){
+   await init();
+   if(testingMode)return {models:[{id:uid(),model:'talk-test',url:'https://work-test.invalid/chat/completions'}]};
+   return {models:db.models,last:db.last}
+  },
   async forObject(id){
    if(!panel.hidden||!await finish())return;
    await open();if(panel.hidden)return;

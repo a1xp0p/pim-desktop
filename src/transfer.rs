@@ -413,6 +413,14 @@ mod tests {
             None,
             Some("Тест импорта".into()),
             Some(Uuid::nil()),
+            Some(vec![ContactField {
+                id: Uuid::new_v4(),
+                label: "Вторая почта".into(),
+                kind: "email".into(),
+                channel: "email".into(),
+                archived: false,
+                value: "box@example.invalid".into(),
+            }]),
         )
         .unwrap();
         save(
@@ -451,6 +459,8 @@ mod tests {
             &json!({"first":9,"last":20,"period":10,"pollSeconds":17,"planning":{"week":[1,2],"buffer":12}}),
         )
         .unwrap();
+        let discussion = json!({"messages":[],"links":[{"task":task.id,"key":"test"}],"assistants":{"test":[{"role":"user","content":"Вопрос"}]},"drafts":{"test":{"text":"Текст","parts":[{"id":part,"name":"a.txt","size":3}]}}});
+        save(&p.path.join("talk.json"), &discussion).unwrap();
         let snapshot = export(&p, &base).unwrap();
         assert!(!snapshot.join(local_log.file_name().unwrap()).exists());
         assert!(!snapshot.join(local_mcp.file_name().unwrap()).exists());
@@ -459,6 +469,13 @@ mod tests {
         let id = import(&p, &snapshot, Path::new("")).unwrap();
         let restored = folder(&base, id);
         let contacts: Vec<Person> = parse(&restored.join("people.json")).unwrap();
+        assert_eq!(contacts[0].fields[0].value, "box@example.invalid");
+        assert_eq!(
+            parse::<Value>(&restored.join("talk.json")).unwrap(),
+            discussion
+        );
+        let old: Person = serde_json::from_value(json!({"id":Uuid::nil(),"name":"Я"})).unwrap();
+        assert!(old.fields.is_empty());
         assert_eq!(
             contacts
                 .iter()

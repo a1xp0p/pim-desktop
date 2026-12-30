@@ -13,13 +13,47 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 .buttons button:disabled,.mailActions button:disabled{opacity:.42}
 #hubLeft,#hubRight{padding:18px 14px;min-width:0;overflow-wrap:anywhere}
 #hubView section{padding:16px}
-#hubTitle{margin:0}
+#hubTitle{margin:0;min-width:0;overflow-wrap:anywhere}
+#hubView .head>button:last-child{margin-left:auto}
+#hubView #hubRight[hidden]{display:none}
 #hubBody{min-height:0;overflow:auto;flex:1;padding:3px}
 #hubLeft .nested{padding-left:34px}
 #hubLeft input,#hubBody input:not([type=checkbox]),#agendaDialog input:not([type=checkbox]){min-width:0;width:100%;padding:8px;background:white;border:1px solid var(--line);border-radius:6px}
 #hubView[data-section=talk] #hubBody{display:flex;flex-direction:column;gap:9px}
 #hubLeft .buttons{margin:8px 0}
-#roster{margin-top:12px}
+/* Список и переписка используют одни колонки для всех каналов. */
+#hubLeft .peerRow{display:grid;grid-template-columns:minmax(0,1fr) minmax(68px,36%);gap:6px;align-items:center;text-align:left;width:100%;padding:10px 6px;white-space:normal;overflow-wrap:anywhere}
+.peerRow small{text-align:right;font-size:13px}
+#hubLeft .peerRow.unread{font-weight:700}
+.channelTabs button[aria-pressed=true]{background:#17665f;color:white;box-shadow:inset 0 -3px #0f443e}
+.channelTabs #editPeer,#sendTalk,#hubBody:has(#messages) .internalForm .primary{margin-left:auto}
+.addressPair{display:flex;flex-wrap:wrap;gap:8px}
+.addressPair label{flex:1 1 125px;min-width:0;font-size:12px;color:var(--dim)}
+.addressPair select,.talkAI select,.talkAI textarea,.talkAI input:not([type=checkbox]){width:100%;min-width:0;padding:7px;border:1px solid var(--line);border-radius:6px;background:white}
+#hubBody #messages{min-height:130px}
+#messages article{flex:none}
+#messages .highlight{outline:2px solid #cb8731}
+#messages article .messageTask{padding:1px 5px;margin:6px 0 0;background:transparent;color:#24655f;font-size:12px;border:0}
+#messages+.internalForm .buttons small{order:-1}
+#attachTalk svg,.internalForm svg{display:block}
+#attachList:empty{display:none}
+#agendaDialog .contactField{margin-bottom:10px;border-bottom:1px solid var(--line);padding-bottom:10px}
+#agendaDialog .contactField .buttons input{flex:1;min-width:90px}
+#agendaDialog .contactField .buttons{margin-bottom:5px}
+#agendaDialog details{margin:12px 0}
+#agendaDialog .aiPreview{max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.discussionItem{display:flex;gap:6px;margin-top:8px}
+.discussionItem button:first-child{flex:1;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.discussionItem small{display:block;font-weight:400}
+.talkAI{display:flex;flex-direction:column;gap:9px;height:100%;min-height:420px}
+.talkAI .aiReplies{flex:1;min-height:105px;overflow:auto}
+.aiReplies>div{white-space:pre-wrap;padding:9px 10px;margin-bottom:8px;border-radius:8px;background:#f5f2ea}
+.aiReplies .user{background:#e6f1ee;margin-left:12%}
+.talkAI .sources{max-height:170px;overflow:auto}
+.talkAI .sources label{display:block;font-size:14px}
+.talkAI button{white-space:normal;overflow-wrap:anywhere}
+.talkAI summary{cursor:pointer}
+.talkAI textarea{resize:vertical}
 #messages{overflow:auto;flex:1;display:flex;flex-direction:column;gap:12px;padding:8px}
 #messages article{align-self:flex-end;background:#e6f1ee;max-width:85%;border-radius:12px 12px 2px 12px;padding:12px 16px;overflow-wrap:anywhere}
 #messages .incoming{align-self:flex-start;border-radius:12px 12px 12px 2px;background:#f5f2ea}
@@ -28,7 +62,7 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 #messages article button,.internalForm .buttons button{max-width:100%;overflow-wrap:anywhere;white-space:normal}
 #messages small{display:block;color:var(--dim);margin:3px 0}
 #hubView .unread{font-weight:650;box-shadow:inset 3px 0 #278071}
-#roster .unread span{background:#287b72;color:white;padding:2px 7px;border-radius:10px}
+#roster .unread small{color:#17665f}
 #agendaDialog .personCheck,.personCheck{display:flex;align-items:center;gap:6px;font-size:14px}
 #agendaDialog .personCheck input,.personCheck input{width:16px;margin:0}
 #agendaDialog fieldset{border:1px solid var(--line);border-radius:8px;margin:8px 0}

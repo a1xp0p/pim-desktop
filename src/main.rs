@@ -96,7 +96,21 @@ struct Category {
     parent: Option<Uuid>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+struct ContactField {
+    id: Uuid,
+    label: String,
+    kind: String,
+    value: String,
+    #[serde(default)]
+    channel: String,
+    #[serde(default)]
+    archived: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Person {
+    // Первые адреса остаются в routes для старых уведомлений и назначений задач.
+    #[serde(default)]
+    fields: Vec<ContactField>,
     #[serde(default)]
     description: String,
     #[serde(default)]
@@ -262,6 +276,7 @@ impl Profile {
             read(&file, &mut recovered)?
         } else {
             vec![Person {
+                fields: vec![],
                 description: String::new(),
                 cat: Uuid::nil(),
                 routes: Default::default(),
@@ -462,8 +477,9 @@ impl Profile {
         remove: bool,
         routes: Option<std::collections::BTreeMap<String, String>>,
     ) -> Result<Vec<Person>> {
-        self.edit_contact(id, name, remove, routes, None, None)
+        self.edit_contact(id, name, remove, routes, None, None, None)
     }
+    #[allow(clippy::too_many_arguments)]
     fn edit_contact(
         &mut self,
         id: Option<Uuid>,
@@ -472,6 +488,7 @@ impl Profile {
         routes: Option<std::collections::BTreeMap<String, String>>,
         description: Option<String>,
         cat: Option<Uuid>,
+        fields: Option<Vec<ContactField>>,
     ) -> Result<Vec<Person>> {
         if cat.is_some_and(|id| !self.categories.iter().any(|c| c.id == id)) {
             return Err("Категория не найдена".into());
@@ -508,11 +525,35 @@ impl Profile {
             // Не оставляем ссылок на отсутствующего участника встречи или владельца сервиса.
             for file in ["calendar.json", "services.json", "talk.json"] {
                 let path = self.path.join(file);
-                if path.try_exists().map_err(io)?
-                    && fs::read_to_string(path)
-                        .map_err(io)?
-                        .contains(&id.to_string())
-                {
+                if !path.try_exists().map_err(io)? {
+                    continue;
+                }
+                let mut content = fs::read_to_string(path).map_err(io)?;
+                if file == "talk.json" {
+                    // Просмотр карточки запоминает адрес и создаёт пустой редактор.
+                    // Это не переписка. Любое содержимое, вложение или связь блокирует удаление.
+                    let mut talk: serde_json::Value =
+                        serde_json::from_str(&content).map_err(|_| "Проверьте журнал переписки")?;
+                    if let Some(obj) = talk.as_object_mut() {
+                        obj.remove("last");
+                        obj.remove("choices");
+                        if let Some(drafts) = obj.get_mut("drafts").and_then(|v| v.as_object_mut())
+                        {
+                            drafts.retain(|_, v| {
+                                v["text"] != ""
+                                    || v["parts"].as_array().is_none_or(|a| !a.is_empty())
+                                    || v["subject"].as_str().is_some_and(|s| !s.is_empty())
+                            });
+                        }
+                        if let Some(history) =
+                            obj.get_mut("assistants").and_then(|v| v.as_object_mut())
+                        {
+                            history.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
+                        }
+                    }
+                    content = talk.to_string();
+                }
+                if content.contains(&id.to_string()) {
                     return Err("Контакт используется в событиях, переписке или ИТ-сервисах".into());
                 }
             }
@@ -534,6 +575,7 @@ impl Profile {
                     .name = name;
             } else {
                 people.push(Person {
+                    fields: vec![],
                     description: String::new(),
                     cat: Uuid::nil(),
                     routes: Default::default(),
@@ -543,6 +585,15 @@ impl Profile {
             }
         }
         if !remove && let Some(person) = people.iter_mut().find(|p| p.name == name_for_routes) {
+            if let Some(v) = fields {
+                let mut ids = std::collections::HashSet::new();
+                if v.iter().any(|f| {
+                    !ids.insert(f.id) || f.label.trim().is_empty() || f.value.trim().is_empty()
+                }) {
+                    return Err("Проверьте названия и значения полей контакта".into());
+                }
+                person.fields = v;
+            }
             if let Some(v) = routes {
                 person.routes = v
             }
@@ -639,7 +690,9 @@ fn write_task(
     using(store, |p| p.upsert(id, revision, fields))
 }
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn person(
+    fields: Option<Vec<ContactField>>,
     description: Option<String>,
     cat: Option<Uuid>,
     store: State<Store>,
@@ -649,7 +702,7 @@ fn person(
     remove: bool,
 ) -> Result<Vec<Person>> {
     using(store, |p| {
-        p.edit_contact(id, name, remove, routes, description, cat)
+        p.edit_contact(id, name, remove, routes, description, cat, fields)
     })
 }
 // Секрет привязан к случайному идентификатору учётной записи, а не к изменяемому URL.

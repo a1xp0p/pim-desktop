@@ -229,7 +229,7 @@ function mailWorkspace(ui){
  async function deliver(msg,box){
   const a=data.accounts.find(x=>x.id===box);
   if(!a||!msg.address)throw Error('Проверьте ящик и адрес контакта');
-  const m={id:msg.id,box,to:msg.address,from:a.email,mid:msg.id+'@'+a.email.split('@').pop(),parent:'',subject:'Сообщение',body:msg.body,parts:msg.parts,read:true};
+  const m={id:msg.id,box,to:msg.address,from:a.email,mid:msg.id+'@'+a.email.split('@').pop(),parent:msg.parent||'',subject:msg.subject||'Сообщение',body:msg.body,parts:msg.parts,read:true};
   data.messages.unshift(m);
   try{await transmit(m)}catch(e){throw Error(String(e)+' Проверьте «Исходящие» перед повтором.')}
  }
@@ -766,9 +766,10 @@ function mailWorkspace(ui){
  return {key,workDraft,accountExists:(id,email)=>data.accounts.some(a=>a.id===id&&a.email===email),approvedMail,polling:()=>polling,replaceRules:rules=>{data.rules=rules},schedule,deliver,download,boxOptions,
   previousContacts:()=>data.contacts||[],
   async migrated(){if(data.contacts?.length){data.contacts=[];await commit()}},
+  boxes:()=>data.accounts.map(({id,email})=>({id,email})),
   correspondence(addresses){
    if(!addresses.length)return [];
-   return data.messages.filter(m=>!['trash','draft','outbox'].includes(m.folder)&&(m.remote?addresses.includes(m.from.toLowerCase()):m.to.split(/[,;]/).some(s=>addresses.includes(s.trim().toLowerCase())))).map(m=>({mail:m.id,label:'E-Mail',body:subject(m)+'\n'+m.body,at:m.at,incoming:!!m.remote,parts:m.parts,unread:!m.read}))
+   return data.messages.filter(m=>!['trash','draft','outbox'].includes(m.folder)&&(m.remote?addresses.includes(m.from.toLowerCase()):m.to.split(/[,;]/).some(s=>addresses.includes(s.trim().toLowerCase())))).map(m=>({mail:m.id,taskId:m.task,box:m.box,mid:m.mid,parent:m.parent,subject:subject(m),address:m.remote?m.from.toLowerCase():m.to.split(/[,;]/).map(a=>a.trim().toLowerCase()).find(a=>addresses.includes(a)),label:'E-Mail',body:subject(m)+'\n'+m.body,at:m.at,incoming:!!m.remote,parts:m.parts,unread:!m.read}))
   },
   async mark(rows){const ids=new Set(rows.filter(x=>x.unread).map(x=>x.mail));if(!ids.size)return;for(const m of data.messages)if(ids.has(m.id))m.read=true;await commit()},
   materials:()=>data.messages.filter(m=>m.remote&&m.folder!=='trash').map(m=>({id:m.id,kind:'mail',title:m.subject,text:'От: '+m.from+'\n'+Array.from(m.body.slice(0,24000)).slice(0,12000).join(''),revision:0})),

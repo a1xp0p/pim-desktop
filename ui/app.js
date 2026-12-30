@@ -173,7 +173,7 @@ function card(){
  box.innerHTML=`<div class="row"><div class="cap">Задача № ${t.number}</div>
  ${t.trash?'':'<button class="fav" data-action="star" title="Избранное">'+(t.star?'★ В избранном':'☆ В избранное')+'</button>'}</div>`+
  (t.trash?`<h2>${esc(t.name)}</h2><p>${states[t.state]}</p><button class="primary" data-action="trash">Восстановить</button>`:
- `<div class="editTask"></div><button class="serverOnly" data-action="discuss">Обсудить в PIM</button><div class="row taskActions"><button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button><button data-action="trash">В корзину</button></div>
+ `<div class="editTask"></div><div class="row taskActions"><button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button><button data-action="trash">В корзину</button></div>
  ${t.state===5?'<button data-action="summary">Создать заметку с итогом</button>':''}`);
  if(!t.trash){
   taskForm(box.querySelector('.editTask'),t,change);objects.panel(box,t.id);
@@ -239,7 +239,7 @@ $('detail').onclick=async e=>{
  const action=e.target.closest('button')?.dataset.action;
  if(!action||!await flush()||!selected)return;
  const t=selected;
- if(action==='discuss')return desk.internal(t.shared?{id:t.shared.id,name:t.name}:t);
+
  if(action==='summary')return summaryNote(t);
  if(action==='close')change('state',t.state<5?5:2);
  else change(action,!t[action]);
@@ -390,6 +390,7 @@ async function start(){
    if(profileBusy||desk.busy()||!await assistant.finish())return;
    if(notes.busy()){status('Дождитесь окончания копирования файлов');return}
    if($('quick').inert||$('catForm').inert)return;
+   await desk.finishDraft();
    if(await agenda.finish()&&await flush()&&await notes.finish())await win.destroy();
   });
   const profile=await invoke('load');

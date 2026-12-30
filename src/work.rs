@@ -236,6 +236,12 @@ pub(super) async fn call(
 
 // Проверяем, что карточка появляется лишь после успешного чтения активного профиля.
 pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
+    // Только изолированная самопроверка. Ответ идёт по штатному каналу Tauri.
+    if body["model"] == "talk-test" {
+        return Ok(
+            json!({"choices":[{"message":{"role":"assistant","content":"Уточню время доставки."}}]}),
+        );
+    }
     let (name, args) = match step {
         0 if body["model"] == "data-test" => ("data_search", json!({})),
         0 => ("task_search", json!({})),
