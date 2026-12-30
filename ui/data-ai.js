@@ -284,6 +284,55 @@ const dataAI=(()=>{
   const op=n.endsWith('task')?['task_create',{name:a.title||'Обслуживание · '+x.title,due:day,cat:x.cat,assignee:x.owner||people[0].id}]:['calendar_create',{title:a.title||'Продление · '+x.title,day,cat:x.cat,alarm:1440}];
   return work.stepsFor(...op,c).map(s=>({...s,origin:x.id,label:x.title}))
  };
+ const schema=id=>check(records.schemas().find(t=>t.id===id||norm(t.name)===norm(id)),'Нет такого типа');
+ const field=(t,id)=>check(t.fields.find(f=>f.id===id||norm(f.label)===norm(id)),'Нет поля '+id);
+ const record=id=>requireKind(find(id),'record');
+ function rowsOf(a){
+  const type=a.type?schema(a.type).id:null;
+  return select(a,'record').filter(x=>!type||x.type===type)
+ }
+ handlers.record_list_types=()=>records.schemas().map(({name,id})=>({name,id}));
+ handlers.record_get_schema=a=>schema(a.type);
+ register(handlers,'record_filter record_search',a=>page(rowsOf(a).map(safe),a));
+ handlers.record_read=a=>safe(record(a.id));
+ handlers.record_read_many=a=>a.ids.map(id=>safe(record(id)));
+ handlers.record_find_incomplete=a=>page(rowsOf(a).filter(missing).map(title),a);
+ handlers.record_find_duplicates=a=>page(duplicates(rowsOf(a)),a);
+ handlers.record_group=a=>counts(rowsOf(a),x=>safe(x).values[a.field]??'');
+ handlers.record_compare=a=>{const x=safe(record(a.id)),y=safe(record(a.target));return [...new Set([...Object.keys(x.values),...Object.keys(y.values)])].filter(k=>json(x.values[k])!==json(y.values[k])).map(k=>({field:k,left:x.values[k],right:y.values[k]}))};
+ function validateItem(t,item,others){
+  check(item.title?.trim()&&item.title.length<=200,'Проверьте название');
+  for(const f of t.fields){
+   let v=item.values[f.id];
+   if(v==null||v===''){check(!f.required,'Заполните '+f.label);continue}
+   if(f.kind==='number'){check(Number.isFinite(Number(v)),f.label);v=Number(v)}
+   else if(f.kind==='flag')check(typeof v==='boolean',f.label);
+   else if(f.kind==='choice')check(f.choices.split(';').map(x=>x.trim()).includes(v),f.label);
+   else if(f.kind==='date')check(validDate(v),f.label);
+   else if(f.kind==='url')check(webAddress(v),f.label);
+   else check(typeof v==='string',f.label);
+   item.values[f.id]=v
+  }
+  return item
+ }
+ handlers.record_validate=a=>rowsOf(a).flatMap(x=>{try{validateItem(schema(x.type),clone(x),records.list());return []}catch(e){return [{...title(x),error:String(e)}]}});
+ function recordEdit(a,x,c,n){
+  const old=a.id?record(a.id):null,t=schema(old?.type||a.type||(a.ids&&record(a.ids[0]).type));
+  const copy=n==='record_copy';
+  const item={id:old&&!copy?old.id:uid(),title:a.title??old?.title,type:t.id,values:clone(old?.values||{}),cat:cat(a.cat||old?.cat||c),created:old&&!copy?old.created:now(),modified:now(),trash:n==='record_trash'||n!=='record_restore'&&!!old?.trash};
+  if(n==='record_merge')for(const id of a.ids){
+   const src=record(id);check(src.type===t.id,'Объединяйте один тип');
+   for(const [k,v] of Object.entries(src.values))if(item.values[k]==null||item.values[k]==='')item.values[k]=v
+  }
+  for(const [k,v] of Object.entries(a.values||{}))item.values[field(t,k).id]=v;
+  return item.trash?item:validateItem(t,item,records.list())
+ }
+ register(writers,'record_create record_update record_merge record_trash record_restore record_copy',async(a,x,c,n)=>{
+  const item=recordEdit(a,x,c,n);await records.put(item);
+  if(n==='record_merge')for(const id of a.ids)await objects.change(item.id,id,false);return item
+ });
+ many('record_update_many','record_update');
+ expanders.record_create_many=(a,c)=>a.records.flatMap(v=>steps('record_create',{type:a.type,...pick(v,['title','cat','values'])},c));
  // Расширения каталога
- return {servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

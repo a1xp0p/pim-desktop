@@ -262,3 +262,22 @@
 Данные · ИТ-сервисы · эксплуатация|service_create_renewal_event|w|id day? title?|Напоминание о продлении.
 Данные · ИТ-сервисы · эксплуатация|service_log|w|id kind day text cost?|Запись журнала incident, maintenance, backup, restore, license, payment или check.
 Данные · ИТ-сервисы · эксплуатация|service_get_history|r|id|Журнал обслуживания, лицензий и платежей.
+Данные · Записи · карточки|record_list_types|r||Список пользовательских типов.
+Данные · Записи · карточки|record_get_schema|r|type|Реквизиты типа по названию или UUID.
+Данные · Записи · карточки|record_search|r|type? query? offset? trash?|Найти структурированные записи.
+Данные · Записи · карточки|record_filter|r|type? filter? cat? offset?|Отбор по парам название реквизита и значение.
+Данные · Записи · карточки|record_read|r|id|Все реквизиты.
+Данные · Записи · карточки|record_read_many|r|ids|Прочитать список карточек.
+Данные · Записи · карточки|record_create|w|type title values? cat?|Создать запись. values — названия полей или UUID и их значения.
+Данные · Записи · карточки|record_create_many|w|type records|Список {title,values,cat?}.
+Данные · Записи · карточки|record_update|w|id title? values? cat?|Изменить указанные реквизиты.
+Данные · Записи · карточки|record_update_many|w|ids values|Применить набор реквизитов ко всем UUID.
+Данные · Записи · карточки|record_copy|w|id title cat?|Копировать карточку.
+Данные · Записи · карточки|record_merge|w|ids title values? cat?|Новая запись по первым заполненным полям, переопредели спорные в values. Сохранить исходные.
+Данные · Записи · карточки|record_find_duplicates|r|type? offset?|Одинаковые названия одного типа.
+Данные · Записи · карточки|record_find_incomplete|r|type? offset?|Незаполненные значения.
+Данные · Записи · карточки|record_validate|r|type? ids?|Проверить соответствие схеме.
+Данные · Записи · карточки|record_group|r|type field|Количество по значениям реквизита.
+Данные · Записи · карточки|record_compare|r|id target|Различия по полям.
+Данные · Записи · карточки|record_trash|w|id|Убрать запись в корзину.
+Данные · Записи · карточки|record_restore|w|id|Вернуть запись.

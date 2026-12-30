@@ -106,6 +106,7 @@ function recordWorkspace(){
     if(f.kind==='url'&&val&&!webAddress(val))throw Error('Укажите ссылку HTTP или HTTPS');
     item.values[f.id]=f.kind==='flag'?!!val:f.kind==='number'&&val?Number(val):val
    }
+   dataAI.validateItem(t,item,db.items);
    await save({...db,items:[item,...db.items.filter(x=>x.id!==item.id)]});
    await notes.open(item.id)
   })
@@ -172,7 +173,8 @@ function recordWorkspace(){
    if(!$('noteList').innerText.includes('Пример записи'))throw Error('record search')
   }finally{localFilter='';notes.filterKind('all');await save(before);await notes.switchTo(false)}
  }
- return {schemas:()=>db.types,manager,card,test,typeOf,display,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
+ const put=item=>save({...db,items:[item,...db.items.filter(x=>x.id!==item.id)]});
+ return {put,schemas:()=>db.types,manager,card,test,typeOf,display,init:async()=>{db=await invoke('agenda_load',{area:'records'})||db;menu()},
   list:()=>db.items.map(n=>{
    const t=typeOf(n.type);
    return {...n,custom:t.name,body:[t.name,...t.fields.map(f=>f.label+' '+display(n,f))]}
