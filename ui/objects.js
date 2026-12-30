@@ -66,7 +66,7 @@ function objectLinks(){
    let items=linked.size?catalog():null;
    const byId=new Map((items||[]).filter(o=>linked.has(o.id)).map(o=>[o.id,o]));
    box.innerHTML+=`<div class="linksList">${[...linked].map(k=>`<div class="row"><button data-jump="${esc(k)}" ${byId.has(k)?'':'disabled'}>${byId.has(k)?title(byId.get(k)):'Объект недоступен'}</button><button data-unlink="${esc(k)}" title="Убрать связь">×</button></div>`).join('')||'<p class="sub">Нет связей</p>'}</div>
-   <h3>Добавить связь</h3><select aria-label="Вид объекта"><option value="">Все виды</option>${Object.entries(labels).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select><input type="search" aria-label="Поиск по названию" placeholder="Введите часть названия"><div class="linkOptions" hidden></div>`;
+   <button data-graph>Граф связей</button><h3>Добавить связь</h3><select aria-label="Вид объекта"><option value="">Все виды</option>${Object.entries(labels).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select><input type="search" aria-label="Поиск по названию" placeholder="Введите часть названия"><select data-relation aria-label="Связь">${dataAI.relations.map(v=>'<option>'+esc(v)+'</option>').join('')}</select><div class="linkOptions" hidden></div>`;
    const query=box.querySelector('input'),kind=box.querySelector('select'),results=box.querySelector('.linkOptions');
    function filter(){
     const q=query.value.trim().toLowerCase();
@@ -83,9 +83,10 @@ function objectLinks(){
    const d=e.target.closest('button')?.dataset;if(!d)return;
    try{
     if('card'in d||'links'in d)return draw('links'in d);
+    if('graph'in d)return dataAI.showGraph(id);
     if('assist'in d)return await assistant.forObject(id);
     if(d.jump)return await jump(d.jump);
-    if(d.bind||d.unlink){box.inert=true;await change(id,d.bind||d.unlink,!!d.unlink);draw(true)}
+    if(d.bind||d.unlink){box.inert=true;await change(id,d.bind||d.unlink,!!d.unlink,box.querySelector('[data-relation]').value);draw(true)}
    }catch(err){status(String(err),true)}finally{box.inert=false}
   };
   draw(false)

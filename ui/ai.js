@@ -160,7 +160,7 @@ function aiWorkspace(){
    (group[section]??=[]).push(`<label class="aiCheck"><input type="checkbox" name="${n}" ${db.allowed.includes(n)?'checked':''}><span>${esc(t.description)}<small>${reading?'Чтение':'Предложение'} · ${n}</small></span></label>`)
   }
   groups['Почта']['Сценарии с 1С']=mailScenarios.map(t=>'<label class="aiCheck"><input type="checkbox" name="'+t.id+'" '+(db.scenarios?.includes(t.id)?'checked':'')+'><span>'+esc(t.title)+'<small>'+esc(t.hint)+'</small></span></label>');
-  return Object.entries(groups).map(([name,sections])=>'<details class="toolSection"><summary>'+name+' · '+Object.values(sections).flat().length+'</summary>'+(Object.entries(sections).map(([title,items])=>(title?'<h4>'+title+'</h4>':'')+items.join('')).join('')||'<small>Поиск и чтение выбранных материалов доступны в разделе «Общие».</small>')+'</details>').join('')
+  return Object.entries(groups).map(([name,sections])=>'<details class="toolSection"><summary>'+name+' · '+Object.values(sections).flat().length+'</summary>'+(Object.entries(sections).map(([title,items])=>name==='Данные'?'<details class="dataGroup"><summary>'+esc(title||'Материалы')+' · '+items.length+'</summary><button type="button" data-set="all">Все</button><button type="button" data-set="read">Чтение</button><button type="button" data-set="write">Изменения</button><button type="button" data-set="none">Снять</button>'+items.join('')+'</details>':(title?'<h4>'+title+'</h4>':'')+items.join('')).join('')||'<small>Поиск и чтение выбранных материалов доступны в разделе «Общие».</small>')+'</details>').join('')
  }
  function permissions(){
   const form=popup('Инструменты ИИ',`<h3>Мои инструменты</h3><div id="aiTemplates"></div><button type="button" class="outline" id="newAiTool">＋ Инструмент</button><h3>Встроенные инструменты</h3><p>Для команд mail_ дополнительно выберите ящик справа в чате. Поиск передаёт модели карточки писем, чтение — их текст. Для каждой записи требуется ваше подтверждение. Групповые команды обрабатывают все страницы последнего поиска. Включите также mail_search.</p>
@@ -172,6 +172,11 @@ function aiWorkspace(){
      db.allowed=tools.filter(t=>form.elements[t.name].checked).map(t=>t.name);db.rules=form.elements.rules.value;
      await save();context();
     });
+  for(const b of form.querySelectorAll('.dataGroup [data-set]'))b.onclick=()=>{
+   for(const v of b.closest('details').querySelectorAll('input')){
+    const t=tools.find(t=>t.name===v.name);v.checked=b.dataset.set==='all'||b.dataset.set===(t?.reading?'read':'write')
+   }
+  };
   const templates=templateEditor(form.querySelector('#aiTemplates'),db.templates);
  }
  function materialList(){

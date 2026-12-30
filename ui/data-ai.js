@@ -58,9 +58,18 @@ const dataAI=(()=>{
  function steps(n,a,ctx){
   if(expanders[n])return expanders[n](a,ctx,n);
   const x=a.id&&lookup(a.id);
+  if(n.startsWith('link_'))return [{tool:n,a,data:true,category:ctx.category,label:[a.id,a.target].filter(Boolean).map(id=>id.startsWith('$')?id:obj(id).title).join(' → ')}];
   return [{tool:n,a,data:true,category:ctx.category,label:x?.title||a.title||a.name||n,before:x?snapshot(x):null}]
  }
- function review(s){if(s.importRow)return mappingView(s);if(s.tool.startsWith('category_')&&s.a.id)return '<p>Общая категория · '+esc(catName(s.a.id))+' · '+esc(json(stats(s.a.id)))+' · меняется и папка на диске</p>';return s.before?'<details><summary>До изменения</summary><pre class="letterText">'+esc(s.before.slice(0,4000))+'</pre></details>':''}
+ function review(s){
+  if(s.before&&s.tool.startsWith('note_')&&['note_update','note_append','note_replace','note_insert'].includes(s.tool)){
+   const old=JSON.parse(s.before);
+   try{
+    const next=noteEdit(s.a,note(s.a.id),s.category,s.tool),delta=diff(old.text,plain(next.body));
+    return '<details open><summary>Предлагаемые изменения</summary><del class="letterText">'+esc(delta.removed.join('\n'))+'</del><ins class="letterText">'+esc(delta.added.join('\n'))+'</ins></details>'
+   }catch(e){return '<p>'+esc(String(e))+'</p>'}
+  }
+  if(s.importRow)return mappingView(s);if(s.tool.startsWith('category_')&&s.a.id)return '<p>Общая категория · '+esc(catName(s.a.id))+' · '+esc(json(stats(s.a.id)))+' · меняется и папка на диске</p>';return s.before?'<details><summary>До изменения</summary><pre class="letterText">'+esc(s.before.slice(0,4000))+'</pre></details>':''}
  async function apply(s,versions){
   check(await notes.finish(),'Сохраните открытую карточку');
   const {a,tool:n}=s,x=lookup(a.id);

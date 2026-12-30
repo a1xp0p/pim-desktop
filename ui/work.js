@@ -193,7 +193,7 @@ const work=(()=>{
    try{
     if(s.needs?.some(k=>!outputs.has(k))){report.push((i+1)+' · пропущено из-за зависимости');continue}
     const a=s.a;
-    if(!s.mail)for(const k of ['id','target','parent'])if(a[k]?.startsWith?.('$'))a[k]=outputs.get(a[k].slice(1))||fail('Нет результата связанного шага');
+    if(!s.mail)for(const k of ['id','target','parent','type','cat','owner'])if(a[k]?.startsWith?.('$'))a[k]=outputs.get(a[k].slice(1))||fail('Нет результата связанного шага');
     if(s.importRow)s.mapping=edits[i]?.mapping;
     for(const [k,v] of Object.entries(edits[i]||{}))if(Object.hasOwn(a,k)&&!s.fixed)a[k]=typeof a[k]==='number'?Number(v):v;
     for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
@@ -673,7 +673,7 @@ const work=(()=>{
   for(const item of a.actions){
    const {tool,args,ref}=item,depends=item.depends||[];
    check(Array.isArray(depends));
-   const refs=['id','target','parent'].map(k=>args[k]).filter(x=>typeof x==='string'&&x.startsWith('$')).map(x=>x.slice(1));
+   const refs=['id','target','parent','type','cat','owner'].map(k=>args[k]).filter(x=>typeof x==='string'&&x.startsWith('$')).map(x=>x.slice(1));
    const needs=[...new Set([...depends,...refs])];check(needs.every(x=>known.has(x)),'Укажите предыдущий шаг');
    const group=item.mail?{steps:[{tool,a:args,category:ctx.category,mail:true,fixed:true,label:args.subject||args.account}]}:tool.startsWith('planner_')?plan(tool,args,ctx):{steps:stepsFor(tool,args,ctx)};
    if(ref){check(typeof ref==='string'&&/^[\p{L}\d_-]{1,48}$/u.test(ref)&&!known.has(ref)&&group.steps.length===1,'Нужен уникальный ref одиночного действия');known.add(ref)}
