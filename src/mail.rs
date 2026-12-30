@@ -266,6 +266,14 @@ fn parse(dir: &Path, key: String, raw: &[u8]) -> Result<Value> {
         .parse(raw)
         .ok_or("Не удалось разобрать письмо")?;
     let sender = msg.from().and_then(|a| a.first());
+    // Для ответа всем сохраняем только явно указанных адресатов, без скрытых копий.
+    let recipients = msg
+        .to()
+        .into_iter()
+        .chain(msg.cc())
+        .flat_map(|x| x.iter())
+        .filter_map(|x| x.address())
+        .collect::<Vec<_>>();
     let mut parts = vec![];
     for item in msg.attachments() {
         let bytes = item.contents();
@@ -277,7 +285,7 @@ fn parse(dir: &Path, key: String, raw: &[u8]) -> Result<Value> {
     // HTML переводится в обычный текст. WebView не загружает пиксели и внешние ресурсы.
     Ok(
         json!({"id":Uuid::new_v4(),"remote":key,"mid":msg.message_id().unwrap_or_default(),"parent":msg.in_reply_to().as_text().unwrap_or_default(),
- "from":sender.and_then(|s|s.address()).unwrap_or_default(),"sender":sender.and_then(|s|s.name()).unwrap_or_default(),
+ "recipients":recipients,"from":sender.and_then(|s|s.address()).unwrap_or_default(),"sender":sender.and_then(|s|s.name()).unwrap_or_default(),
  "html":msg.body_html(0).unwrap_or_default(),"subject":msg.subject().unwrap_or_default(),"body":msg.body_text(0).unwrap_or_default(),"at":msg.date().map_or_else(now,|d|d.to_timestamp()),"parts":parts,"folder":"inbox"}),
     )
 }

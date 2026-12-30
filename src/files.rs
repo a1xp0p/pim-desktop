@@ -989,6 +989,25 @@ pub(super) fn checksum(hash: Sha256) -> String {
             s
         })
 }
+// Прикрепление к черновику копирует байты из проверенного хранилища. Путь модель не передаёт.
+#[tauri::command]
+pub(super) fn file_to_mail(store: State<Store>, id: Uuid) -> Result<serde_json::Value> {
+    using(store, |p| {
+        let f = p
+            .storage
+            .files
+            .iter()
+            .find(|f| f.id == id && !f.trash)
+            .ok_or("Нет файла")?;
+        let path = p.locate(f)?;
+        if regular(&path)?.len() > 25 * 1024 * 1024 {
+            return Err("Файл больше 25 МиБ".into());
+        }
+        let bytes = fs::read(path).map_err(io)?;
+        let key = crate::mail::store_part(&p.path, &bytes)?;
+        Ok(serde_json::json!({"id":key,"name":f.title,"size":bytes.len(),"inline":false}))
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;

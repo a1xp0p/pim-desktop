@@ -782,6 +782,7 @@ fn main() {
             files::change_file,
             files::show_file,
             files::preview_file,
+            files::file_to_mail,
             files::set_storage,
             notes::write_note,
             open_web_link,

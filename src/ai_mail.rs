@@ -256,6 +256,26 @@ pub(super) fn run(
         }
         a["prior"] = rule;
     }
+    if tool == "mail_list_drafts" {
+        let drafts=rows(mail,"messages").iter().filter(|m|m["box"]==key&&m["folder"]=="draft").map(|m|json!({"id":m["id"],"to":m["to"],"subject":m["subject"],"attachments":rows(m,"parts").len()})).collect();
+        let mut result = extra::page(drafts, &a, 50);
+        result["templates"] = json!(
+            rows(mail, "templates")
+                .iter()
+                .filter(|t| t["box"] == key)
+                .map(|t| &t["name"])
+                .collect::<Vec<_>>()
+        );
+        return Ok(Action::Data(result));
+    }
+    if tool == "mail_apply_template" {
+        let t = rows(mail, "templates")
+            .iter()
+            .find(|t| t["box"] == key && t["name"] == a["name"])
+            .ok_or("Нет такого шаблона")?;
+        a["subject"] = t["subject"].clone();
+        a["text"] = t["text"].clone()
+    }
     // Для дополнительных операций фиксируем доступные цели и состояние до подтверждения.
     if extra::tools()
         .iter()
@@ -277,11 +297,45 @@ pub(super) fn run(
                         && m["box"] == key
                         && if tool == "mail_restore" {
                             m["folder"] == "trash"
+                        } else if matches!(
+                            tool,
+                            "mail_edit_draft" | "mail_schedule_send" | "mail_add_attachment"
+                        ) {
+                            m["folder"] == "draft"
                         } else {
                             folders.iter().any(|(_, f)| m["folder"] == *f)
                         }
                 })
                 .ok_or("Письмо недоступно для операции")?;
+            if tool == "mail_reply_all" {
+                if !m["remote"].is_string() || !m["recipients"].is_array() {
+                    return Err("Нет сохранённых адресатов для ответа всем".into());
+                }
+                let mut addresses = vec![];
+                for addr in std::iter::once(&m["from"]).chain(rows(m, "recipients")) {
+                    let s = addr.as_str().unwrap_or("").trim().to_lowercase();
+                    if s != field(acc, "email").to_lowercase()
+                        && !addresses.contains(&s)
+                        && s.parse::<lettre::Address>().is_ok()
+                    {
+                        addresses.push(s)
+                    }
+                }
+                if addresses.is_empty() {
+                    return Err("Нет адресатов".into());
+                }
+                a["to"] = json!(addresses.join(", "));
+                a["subject"] = json!(format!("Re: {}", field(m, "subject")));
+            }
+            if tool == "mail_forward" {
+                a["subject"] = json!(format!("Fwd: {}", field(m, "subject")))
+            }
+            if matches!(
+                tool,
+                "mail_forward" | "mail_schedule_send" | "mail_edit_draft" | "mail_add_attachment"
+            ) {
+                a["draft"] = json!({"to":m["to"],"body":m["body"],"parts":rows(m,"parts").iter().map(|p|json!({"name":p["name"],"id":p["id"]})).collect::<Vec<_>>()})
+            }
             if a["part"].is_string() {
                 let part = rows(m, "parts")
                     .iter()

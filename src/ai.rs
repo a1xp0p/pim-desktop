@@ -276,7 +276,7 @@ fn dispatch_with_mail(
         for action in actions {
             let name = field(action, "tool");
             if !name.starts_with("mail_")
-                || name == "mail_plan"
+                || matches!(name, "mail_plan" | "mail_schedule_send")
                 || !catalog().iter().any(|t| {
                     t["name"] == name
                         && t["reading"] != true
@@ -342,6 +342,13 @@ fn dispatch_with_mail(
                     .map(Action::Data);
             }
             let mut args = args;
+            if let Some(file) = args.get("fileId") {
+                let d = allowed_doc(&req.scope, &json!({"id":file}))?;
+                if d.kind != "file" {
+                    return Err("Выберите файл Данных".into());
+                }
+                args["fileName"] = json!(d.title);
+            }
             if let Some(task_id) = args.get("taskId") {
                 let task = allowed_doc(&req.scope, &json!({"id":task_id}))?;
                 if task.kind != "task" {

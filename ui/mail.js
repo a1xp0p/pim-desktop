@@ -204,7 +204,22 @@ function mailWorkspace(ui){
   data.messages.unshift(m);dirty=true;switchFolder('draft',id);$(to?'mailText':'mailTo').focus();return commit()
  }
  // И сообщения из коммуникаций, и письма сохраняем до отправки, чтобы не потерять их при обрыве связи.
+ // Разрешение на отложенную отправку не переносится с профилем. Смена содержимого
+ // отменяет разрешение. Перед SMTP снимаем задание, исключая повтор после ошибки.
+ const scheduled=new Map();
+ setInterval(async()=>{
+  if(!scheduled.size||busy||polling||dirty||ui.testing()||document.querySelector('dialog[open]'))return;
+  for(const [id,job] of scheduled){
+   const msg=data.messages.find(m=>m.id===id);
+   if(!msg||JSON.stringify(msg)!==job.original){scheduled.delete(id);status('Изменённый черновик снят с отправки',true);continue}
+   if(job.when>Date.now())continue;
+   scheduled.delete(id);busy=true;
+   try{await transmit(msg)}catch(e){status(String(e)+' Проверьте Исходящие',true)}finally{busy=false}
+   break
+  }
+ },10000);
  async function transmit(m){
+  scheduled.delete(m.id);
   if(!m.to.trim())throw Error('Введите адрес получателя');
   m.folder='outbox';m.at=now();await commit();
   if(activeMail())switchFolder('outbox',m.id);
@@ -294,7 +309,7 @@ function mailWorkspace(ui){
  }
  function editMessage(m){
   right.innerHTML=`<div class="mailActions"><button class="primary" data-act="send">Отправить</button><button data-act="attach">＋ Вложение</button><button data-act="save">Сохранить</button><button data-act="trash">Удалить</button></div>
-   <div class="cap">${esc(m.from)}</div><form id="mailCompose">
+   ${scheduled.has(m.id)?'<button data-act="unschedule">Отменить отправку · '+esc(new Date(scheduled.get(m.id).when).toLocaleString())+'</button>':''}<div class="cap">${esc(m.from)}</div><form id="mailCompose">
    ${field('Кому · через запятую','to',m.to,'text','id="mailTo" list="addresses"')}
    <datalist id="addresses">${people.filter(c=>c.routes.email).map(c=>`<option value="${esc(c.routes.email)}">${esc(c.name)}</option>`).join('')}</datalist>
    ${field('Тема','subject',m.subject,'text','maxlength="500"')}</form>
@@ -488,6 +503,7 @@ function mailWorkspace(ui){
   const d=b.dataset,m=d.letter?data.messages.find(x=>x.id===d.letter):active(),a=account();
   if(d.letter&&!m)return;
   b.closest('.letterMenu')?.hidePopover();
+  if(d.act==='unschedule'){scheduled.delete(m.id);b.remove();return}
   if(d.format)return;
   if(d.preview!==undefined)return openAttachment(m.parts[+d.preview]);
   if(d.act==='contact')return run(()=>desk.contact(null,{name:m.sender||m.from,routes:{email:m.from}}))();
@@ -624,6 +640,35 @@ function mailWorkspace(ui){
     for(const x of matches){if(rule.task!==false)await makeTask(x,rule.cat||category);applyRule(rule,x)}
    }else stale();
    await commit();return {summary:'Правило · '+tool+(a.hits?' · '+a.hits.length:'')}
+  }
+  if(a.draft&&(source.to!==a.draft.to||source.body!==a.draft.body||JSON.stringify(source.parts.map(p=>({name:p.name,id:p.id})))!==JSON.stringify(a.draft.parts.map(p=>({name:p.name,id:p.id})))))stale();
+  if(tool==='mail_create_template'){
+   data.templates??=[];
+   if(data.templates.some(t=>t.box===a.box&&t.name===a.name))throw Error('Шаблон уже существует');
+   data.templates.push({box:a.box,name:a.name,subject:a.subject,text:a.text});
+   await commit();return {summary:'Создан шаблон · '+a.name}
+  }
+  if(['mail_forward','mail_reply_all','mail_apply_template'].includes(tool)){
+   const id=uuid(),from=a.account,forward=tool==='mail_forward';
+   const draft={id,box:a.box,from,to:a.to,mid:id+'@'+from.split('@').pop(),parent:tool==='mail_reply_all'?source.mid:'',folder:'draft',read:true,
+    subject:a.subject,at:now(),body:forward?[a.text||'',source.from,source.subject,source.body].join('\n'):a.text,parts:forward?source.parts.map(p=>({...p,inline:false})):[]};
+   data.messages.unshift(draft);await commit();return {kind:'mail',item:draft}
+  }
+  if(tool==='mail_schedule_send'){
+   const when=new Date(a.when).getTime();
+   if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(a.when)||!Number.isFinite(when)||when<=Date.now()||!source.to.trim())throw Error('Проверьте адрес и будущее время отправки');
+   scheduled.set(source.id,{when,original:JSON.stringify(source)});
+   return {summary:'Запланирована отправка · '+a.when+' · до закрытия PIM'}
+  }
+  if(tool==='mail_edit_draft'||tool==='mail_add_attachment'){
+   scheduled.delete(source.id);
+   if(tool==='mail_add_attachment')source.parts.push(await invoke('file_to_mail',{id:a.fileId}));
+   else{
+    if(a.to!=null)source.to=a.to;
+    if(a.subject!=null)source.subject=a.subject;
+    if(a.text!=null){source.body=a.text;delete source.html}
+   }
+   await commit();return {kind:'mail',item:source}
   }
   if(tool==='mail_undo'){
    const undo=undoMail.get(a.box);if(!undo)throw Error('Нет обратимых операций в этом ящике');

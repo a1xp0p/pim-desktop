@@ -299,7 +299,7 @@ function aiWorkspace(){
   if(p.tool==='mail_plan'){
    title='План действий · '+p.args.actions.length;button='Подтвердить выбранное';
    body=p.args.actions.map((item,i)=>'<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"> '+(i+1)+'. '+esc(toolName(item.tool))+'</label><details><summary>Параметры</summary>'+describe(item)+'</details></div>').join('')
-  }else if(p.args?.targets){body=describe(p)}
+  }else if(p.args?.targets){body=describe(p);if(p.tool==='mail_schedule_send'){title='Отправка по расписанию · '+p.args.when;button='Разрешить отправку по SMTP'}}
   else if(p.tool.startsWith('mail_')){
    const a=p.args,letter=['mail_compose','mail_reply'].includes(p.tool);
    const fields={'Ящик':a.account,'Письмо':a.original?.subject,'Автор':a.original?.from,'Из папки':a.original?.folder,
