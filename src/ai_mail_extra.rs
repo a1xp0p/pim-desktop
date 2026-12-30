@@ -29,6 +29,55 @@ pub(super) fn tools() -> Vec<Value> {
     let read = |n, d, p| spec(n, d, "Поиск и анализ", true, p);
     vec![
         spec(
+            "mail_list_rules",
+            "Список правил выбранного ящика в порядке применения.",
+            "Правила",
+            true,
+            "",
+        ),
+        spec(
+            "mail_update_rule",
+            "Изменить правило ruleId. Передай только изменённые поля, пустая строка снимает условие или папку.",
+            "Правила",
+            false,
+            "ruleId from? subject? folder? task? markRead? enabled?",
+        ),
+        spec(
+            "mail_disable_rule",
+            "Отключить правило ruleId без удаления.",
+            "Правила",
+            false,
+            "ruleId",
+        ),
+        spec(
+            "mail_delete_rule",
+            "Удалить правило ruleId без изменения писем.",
+            "Правила",
+            false,
+            "ruleId",
+        ),
+        spec(
+            "mail_test_rule",
+            "Проверить правило ruleId либо условия from и subject на входящих без записи.",
+            "Правила",
+            true,
+            "ruleId? from? subject? offset?",
+        ),
+        spec(
+            "mail_apply_rule",
+            "Применить правило ruleId к текущим входящим. Проверить список перед подтверждением.",
+            "Правила",
+            false,
+            "ruleId",
+        ),
+        spec(
+            "mail_find_rule_conflicts",
+            "Найти пересечения активных правил на текущих входящих и совпадающие условия.",
+            "Правила",
+            true,
+            "offset?",
+        ),
+        spec(
             "mail_create_tasks",
             "Создать отдельные задачи по письмам без связи с задачей, due — ГГГГ-ММ-ДД.",
             "Задачи, календарь и контроль",
@@ -325,4 +374,55 @@ pub(super) fn analyze(
  _=>return Err("Неизвестный анализ".into())
  };
     Ok(data)
+}
+
+// Проверка правила не изменяет письма. Условия совпадают с обработчиком получения в Почте.
+fn pattern<'a>(r: &'a Value, k: &str) -> &'a str {
+    if r[if k == "from" { "useFrom" } else { "useSubject" }] == false {
+        ""
+    } else {
+        field(r, k).trim()
+    }
+}
+pub(super) fn rule_matches(rule: &Value, m: &Value) -> bool {
+    ["from", "subject"].iter().all(|k| {
+        field(m, k)
+            .to_lowercase()
+            .contains(&pattern(rule, k).to_lowercase())
+    })
+}
+pub(super) fn conflicts(rules: &[&Value], inbox: &[&Value], a: &Value) -> Value {
+    let mut result = Vec::new();
+    for (i, r) in rules.iter().enumerate() {
+        if r["enabled"] == false {
+            continue;
+        }
+        for other in rules.iter().skip(i + 1).filter(|x| x["enabled"] != false) {
+            let same = ["from", "subject"]
+                .iter()
+                .all(|k| pattern(r, k).to_lowercase() == pattern(other, k).to_lowercase());
+            let count = inbox
+                .iter()
+                .filter(|m| rule_matches(r, m) && rule_matches(other, m))
+                .count();
+            if same || count > 0 {
+                result.push(json!({"first":r["id"],"second":other["id"],"sameConditions":same,"overlap":count}))
+            }
+        }
+    }
+    page(result, a, 50)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filters_and_rules() {
+        let a = json!({"since":"2026-01-01","until":"2026-01-02","attachments":true,"minBytes":10});
+        let m = json!({"from":"test@example.invalid","subject":"Отчёт","at":1767225600,"parts":[{"size":12}]});
+        assert!(matches(&m, &a, period(&a).unwrap()));
+        let r = json!({"id":"a","from":"TEST","subject":"другое","useSubject":false});
+        let other = json!({"id":"b","subject":"отч"});
+        assert_eq!(conflicts(&[&r, &other], &[&m], &json!({}))["total"], 1);
+        assert!(!rule_matches(&json!({"from":"другое"}), &m));
+    }
 }

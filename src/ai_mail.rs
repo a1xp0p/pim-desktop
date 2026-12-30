@@ -216,6 +216,46 @@ pub(super) fn run(
             .collect();
         return Ok(Action::Data(extra::page(items, &a, 50)));
     }
+    if tool.ends_with("_rule") || matches!(tool, "mail_list_rules" | "mail_find_rule_conflicts") {
+        let rules: Vec<_> = rows(mail, "rules")
+            .iter()
+            .filter(|r| r["box"] == key)
+            .collect();
+        let inbox: Vec<_> = messages
+            .clone()
+            .filter(|m| m["folder"] == "inbox")
+            .collect();
+        if tool == "mail_list_rules" {
+            return Ok(Action::Data(json!(rules)));
+        }
+        if tool == "mail_find_rule_conflicts" {
+            return Ok(Action::Data(extra::conflicts(&rules, &inbox, &a)));
+        }
+        let rule = if a["ruleId"].is_string() {
+            (*rules
+                .iter()
+                .find(|r| r["id"] == a["ruleId"])
+                .ok_or("Правило не найдено")?)
+            .clone()
+        } else {
+            a.clone()
+        };
+        if matches!(tool, "mail_test_rule" | "mail_apply_rule") {
+            if field(&rule, "from").trim().is_empty() && field(&rule, "subject").trim().is_empty() {
+                return Err("Укажите условие правила".into());
+            }
+            let hits = inbox
+                .iter()
+                .filter(|m| extra::rule_matches(&rule, m))
+                .map(|m| card(m))
+                .collect::<Vec<_>>();
+            if tool == "mail_test_rule" {
+                return Ok(Action::Data(extra::page(hits, &a, 50)));
+            }
+            a["hits"] = json!(hits);
+        }
+        a["prior"] = rule;
+    }
     // Для дополнительных операций фиксируем доступные цели и состояние до подтверждения.
     if extra::tools()
         .iter()

@@ -229,7 +229,7 @@ function mailWorkspace(ui){
   return r.box===m.box&&(!enabled('from','useFrom')||m.from.toLowerCase().includes(r.from.trim().toLowerCase()))&&
    (!enabled('subject','useSubject')||m.subject.toLowerCase().includes(r.subject.trim().toLowerCase()))
  }
- function matchRule(m){return data.rules.find(r=>accepts(r,m))}
+ function matchRule(m){return data.rules.find(r=>r.enabled!==false&&accepts(r,m))}
 
  // Одинаковая обработка новых писем и уже загруженных входящих. Старые правила сохраняют статус чтения.
  function applyRule(r,m){
@@ -468,7 +468,7 @@ function mailWorkspace(ui){
    const contacts=folder==='contacts';
    const items=contacts?people:data.rules.filter(inBox);
    body.innerHTML=`<h2>${contacts?'Контакты':'Правила обработки'}</h2><button class="outline" data-act="addItem">＋ ${contacts?'Контакт':'Правило'}</button>`+
-    items.map(x=>`<div class="directoryRow"><button data-edit="${x.id}">${esc(contacts?x.name+' · '+(x.routes.email||''):[x.from,x.subject].filter(Boolean).join(' · ')+' → '+[x.destination==='archive'?'Архив':data.folders.find(f=>f.id===x.destination)?.name,x.markRead?'Прочитано':'',x.task!==false?catName(x.cat):''].filter(Boolean).join(', '))}</button>${contacts&&x.routes.email?`<button data-write="${x.id}">Написать</button>`:''}<button data-del="${x.id}" title="Удалить">×</button></div>`).join('');
+    items.map(x=>`<div class="directoryRow"><button data-edit="${x.id}">${esc(contacts?x.name+' · '+(x.routes.email||''):[x.enabled===false?'Отключено':'',x.from,x.subject].filter(Boolean).join(' · ')+' → '+[x.destination==='archive'?'Архив':data.folders.find(f=>f.id===x.destination)?.name,x.markRead?'Прочитано':'',x.task!==false?catName(x.cat):''].filter(Boolean).join(', '))}</button>${contacts&&x.routes.email?`<button data-write="${x.id}">Написать</button>`:''}<button data-del="${x.id}" title="Удалить">×</button></div>`).join('');
    right.innerHTML=contacts?'<h2>Адресная книга</h2>Общий справочник контактов PIM.':'<h2>Сортировка писем</h2>Выберите ящик и задайте правила. При получении применяется первое совпадение.';return
   }
   if(!any){
@@ -604,6 +604,26 @@ function mailWorkspace(ui){
   if(tool==='mail_create_note'){
    const item=await invoke('write_note',{edit:{id:null,revision:0,cat:category,title:a.title,body:[source.from+' · '+subject(source),...a.text.split('\n')].map(line=>({tag:'p',children:[line]})),trash:false}});
    notes.accept(item);return {kind:'note',item}
+  }
+  if(a.prior){
+   const rule=data.rules.find(r=>r.box===a.box&&r.id===a.ruleId);
+   if(!rule||Object.keys({...a.prior,...rule}).some(k=>a.prior[k]!==rule[k]))stale();
+   if(tool==='mail_delete_rule')data.rules=data.rules.filter(r=>r!==rule);
+   else if(tool==='mail_disable_rule')rule.enabled=false;
+   else if(tool==='mail_update_rule'){
+    const next={...rule};
+    for(const k of ['from','subject','markRead','task','enabled'])if(k in a)next[k]=a[k];
+    if('from' in a)next.useFrom=!!a.from.trim();
+    if('subject' in a)next.useSubject=!!a.subject.trim();
+    if('folder' in a)next.destination=!a.folder?'':a.folder==='Архив'?'archive':own.find(x=>x.name===a.folder)?.id;
+    if(('folder' in a&&next.destination===undefined)||(!next.destination&&!next.markRead&&next.task===false)||
+       !(next.useFrom!==false&&next.from?.trim()||next.useSubject!==false&&next.subject?.trim()))throw Error('Проверьте папку, условие и действие');
+    Object.assign(rule,next)
+   }else if(tool==='mail_apply_rule'){
+    const matches=a.hits.map(row=>{const x=index.get(row.id);if(!x||x.folder!=='inbox'||!accepts(rule,x))stale();return x});
+    for(const x of matches){if(rule.task!==false)await makeTask(x,rule.cat||category);applyRule(rule,x)}
+   }else stale();
+   await commit();return {summary:'Правило · '+tool+(a.hits?' · '+a.hits.length:'')}
   }
   if(tool==='mail_undo'){
    const undo=undoMail.get(a.box);if(!undo)throw Error('Нет обратимых операций в этом ящике');
