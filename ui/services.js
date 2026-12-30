@@ -44,6 +44,7 @@ function serviceWorkspace(){
    ${data.filter(x=>n.links?.includes(x.id)).map(x=>`<button data-link="${x.id}">→ ${esc(x.title)}</button>`).join('')}
    ${n.accounts.map((a,i)=>`<hr><b>${esc(a.label)}</b><p>${esc(a.site)}<br>${esc(a.login)}<br>${esc(a.comment)}</p><button data-show="${i}">Показать пароль</button>`).join('')}
    ${n.trash?'':'<button id="serviceTrash">В удалённые</button>'}`;
+  if(!n.trash)dataAI.servicePanel(r,n);
   $('serviceEdit').onclick=()=>n.trash?move(n):edit(n);
   if(!n.trash)$('serviceTrash').onclick=()=>move(n);
   for(const b of r.querySelectorAll('[data-link]'))b.onclick=()=>notes.open(b.dataset.link);

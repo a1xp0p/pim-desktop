@@ -199,6 +199,7 @@ const work=(()=>{
     if(s.meeting)check(stampOf(eventBy(s.meeting))===s.snapshot,'Встреча изменена');
     const saved=s.data?await dataAI.apply(s,versions):s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(!s.data&&saved?.revision)versions.set(saved.id,saved.revision);
     if(s.ref)outputs.set(s.ref,saved?.id||saved?.item?.id);
+    if(s.origin&&saved?.id)await objects.change(s.origin,saved.id,false);
     if(s.meeting&&saved?.id)await objects.change(s.meeting,saved.id,false);
     report.push((i+1)+' · '+s.tool+' · выполнено'+(saved?.id?' · '+saved.id:''))
    }catch(e){report.push((i+1)+' · '+String(e))}
@@ -737,5 +738,5 @@ const work=(()=>{
   catch(e){result={error:String(e)}}
   await window.__TAURI__.core.invoke('ai_work_result',{id:p.id,result})
  });
- return {read,prepare,viewStep,execute,panel,preview,settings,test}
+ return {stepsFor,read,prepare,viewStep,execute,panel,preview,settings,test}
 })();

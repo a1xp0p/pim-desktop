@@ -250,3 +250,15 @@
 Данные · ИТ-сервисы · карточки|service_set_criticality|w|id value|Критичность.
 Данные · ИТ-сервисы · карточки|service_get_dependencies|r|id|Прямые и обратные зависимости.
 Данные · ИТ-сервисы · карточки|service_add_dependency|w|id target|Сервис зависит от target.
+Данные · ИТ-сервисы · эксплуатация|service_find_expiring|r|since? until? days?|Лицензии и продления до даты или через days дней.
+Данные · ИТ-сервисы · эксплуатация|service_find_unchecked|r|days?|Сервисы без свежей проверки.
+Данные · ИТ-сервисы · эксплуатация|service_get_backup_status|r|id?|Последние резервные копии и тесты восстановления.
+Данные · ИТ-сервисы · эксплуатация|service_find_backup_risks|r||Сервисы с неполной историей резервирования.
+Данные · ИТ-сервисы · эксплуатация|service_get_costs|r|id?|Стоимость и периодичность, платежи по сервисам.
+Данные · ИТ-сервисы · эксплуатация|service_get_payment_schedule|r|since? until?|График продлений и платежей.
+Данные · ИТ-сервисы · эксплуатация|service_get_risks|r||Риски эксплуатации.
+Данные · ИТ-сервисы · эксплуатация|service_prepare_report|r||Сводка с результатами проверок.
+Данные · ИТ-сервисы · эксплуатация|service_create_maintenance_task|w|id day title?|Задача обслуживания со связью.
+Данные · ИТ-сервисы · эксплуатация|service_create_renewal_event|w|id day? title?|Напоминание о продлении.
+Данные · ИТ-сервисы · эксплуатация|service_log|w|id kind day text cost?|Запись журнала incident, maintenance, backup, restore, license, payment или check.
+Данные · ИТ-сервисы · эксплуатация|service_get_history|r|id|Журнал обслуживания, лицензий и платежей.

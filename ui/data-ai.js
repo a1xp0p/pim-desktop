@@ -250,6 +250,40 @@ const dataAI=(()=>{
   }
   return services.updatePublic(a.id,p)
  });
+ const ops=id=>db.operations.filter(o=>o.service===id);
+ const types={incident:'Инцидент',maintenance:'Обслуживание',backup:'Копирование',restore:'Восстановление',license:'Лицензия',payment:'Платёж',check:'Проверка'};
+ const lastOp=(x,k)=>ops(x.id).filter(o=>o.kind===k&&o.day<=date()).sort((a,b)=>b.day.localeCompare(a.day))[0];
+ function risks(x){
+  const issues=[];
+  if(!x.backup)issues.push('Не описано резервирование');
+  if(!x.restored&&!lastOp(x,'restore'))issues.push('Нет контрольного восстановления');
+  if(!x.owner)issues.push('Нет ответственного');
+  if(x.renew&&x.renew<=date(30))issues.push('Проверьте продление');
+  return issues
+ }
+ register(handlers,'service_find_expiring service_find_unchecked service_get_backup_status service_find_backup_risks service_get_costs service_get_payment_schedule service_get_risks service_prepare_report service_get_history', (a,c,n)=>{
+  const rows=a.id?[service(a.id)]:select({},'service'),end=a.until||date(a.days??30);
+  if(n==='service_get_history')return ops(a.id);
+  if(n==='service_find_unchecked')return rows.filter(x=>(lastOp(x,'check')?.day||x.checked?.slice(0,10)||'')<date(-(a.days||30))).map(title);
+  if(n==='service_get_costs')return rows.map(x=>({...title(x),cost:x.cost,period:x.period,payments:ops(x.id).filter(o=>o.kind==='payment')}));
+  if(n==='service_get_payment_schedule'||n==='service_find_expiring')return rows.flatMap(x=>[{service:x.id,title:x.title,day:x.renew,cost:x.cost},...ops(x.id).filter(o=>['license','payment'].includes(o.kind))]).filter(v=>v.day&&v.day<=end&&(!a.since||v.day>=a.since)).sort((x,y)=>x.day.localeCompare(y.day));
+  const result=rows.map(x=>({...safe(x),lastBackup:lastOp(x,'backup'),lastTest:lastOp(x,'restore'),issues:risks(x)}));
+  return n==='service_find_backup_risks'?result.filter(x=>x.issues.some(v=>/резерв|восстанов/.test(v))):n==='service_get_risks'?result.filter(x=>x.issues.length):result
+ });
+ writers.service_log=async a=>{
+  service(a.id);check(Object.hasOwn(types,a.kind)&&validDate(a.day));
+  await store({operations:[{id:uid(),service:a.id,...pick(a,['kind','day','text','cost'])},...db.operations]});notes.render()
+ };
+ function servicePanel(el,x){
+  const b=document.createElement('button');b.textContent='Добавить в журнал';el.append(b);
+  b.onclick=()=>agenda.modal(x.title,'<label>Событие<select name="kind">'+Object.entries(types).map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select></label><label>Дата<input type="date" name="day" required value="'+date()+'"></label><label>Сумма и валюта<input name="cost"></label><label>Описание<textarea name="text" required></textarea></label>',v=>writers.service_log({...v,id:x.id}));
+  el.insertAdjacentHTML('beforeend',ops(x.id).map(o=>'<p>'+esc([o.day,types[o.kind],o.text,o.cost].filter(Boolean).join(' · '))+'</p>').join(''))
+ }
+ for(const key of ['service_create_maintenance_task','service_create_renewal_event'])expanders[key]=(a,c,n)=>{
+  const x=service(a.id),day=a.day||x.renew;check(validDate(day),'Укажите дату');
+  const op=n.endsWith('task')?['task_create',{name:a.title||'Обслуживание · '+x.title,due:day,cat:x.cat,assignee:x.owner||people[0].id}]:['calendar_create',{title:a.title||'Продление · '+x.title,day,cat:x.cat,alarm:1440}];
+  return work.stepsFor(...op,c).map(s=>({...s,origin:x.id,label:x.title}))
+ };
  // Расширения каталога
- return {pinned,decorate,history,owns,init,steps,review,read,apply}
+ return {servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
