@@ -45,6 +45,7 @@ const work=(()=>{
   check(match,'Команда не найдена');return page(rows.filter(match).map(summary),a)
  }
  async function read(n,a,ctx){
+  if(['task_list_subtasks','task_get_dependencies','task_find_blocked','task_find_critical_path','task_checklist_progress'].includes(n))return graph(n,a);
   if(n.startsWith('control_'))return control(n,a);
   return readTasks(n,a)
  }
@@ -140,6 +141,7 @@ const work=(()=>{
    }catch(e){await invoke('abort_upload',{token}).catch(()=>{});throw e}
    return
   }
+  if(n.startsWith('task_checklist_')||['task_create_subtask','task_set_parent','task_add_dependency','task_remove_dependency'].includes(n))return structure(t,x,n,a);
   if(n in stages){
    review(x,n,a);if(n==='task_return')x.work.lastComment=a.comment;
    return write(t,x,n)
@@ -216,6 +218,88 @@ const work=(()=>{
  function latestUndo(){
   const item=undo.at(-1);check(item,'Нет изменений для отмены');return item
  }
+ const live=()=>tasks.filter(t=>!t.trash),children=id=>live().filter(t=>t.work?.parent===id);
+ const pendingDeps=t=>(t.work?.deps||[]).filter(id=>!tasks.some(x=>x.id===id&&!x.trash&&x.state===5));
+ const effort=t=>t.work?.remaining??Math.max(0,(t.work?.estimate||60)-(t.work?.spent||0));
+ function graph(n,a){
+  const t=a.id?task(a.id):null;
+  if(n==='task_checklist_progress'){
+   const items=t.work?.checklist||[],done=items.filter(x=>x.done).length;
+   return {items,done,total:items.length,percent:items.length?Math.round(done*100/items.length):0}
+  }
+  if(n==='task_find_blocked')return page(live().filter(t=>t.state<5&&pendingDeps(t).length).map(t=>({...summary(t),waiting:pendingDeps(t)})),a);
+  if(n==='task_list_subtasks'||n==='task_get_dependencies'){
+   const seen=new Set(),out=[];
+   const visit=(x,depth)=>{if(seen.has(x.id))return;seen.add(x.id);out.push({...summary(x),depth});for(const y of n==='task_list_subtasks'?children(x.id):live().filter(y=>x.work?.deps?.includes(y.id)))visit(y,depth+1)};
+   visit(t,0);return {tree:out,dependents:live().filter(x=>x.work?.deps?.includes(t.id)).map(summary)}
+  }
+  const memo=new Map();
+  function longest(x,path){
+   if(memo.has(x.id))return memo.get(x.id);
+   check(!path.includes(x.id),'Цикл зависимостей');
+   const prev=live().filter(y=>y.state<5&&x.work?.deps?.includes(y.id)).map(y=>longest(y,[...path,x.id])).sort((a,b)=>b.minutes-a.minutes)[0];
+   const r={minutes:(prev?.minutes||0)+effort(x),chain:[...(prev?.chain||[]),summary(x)]};memo.set(x.id,r);return r
+  }
+  return (t?[t]:live()).filter(x=>x.state<5).map(x=>longest(x,[])).sort((a,b)=>b.minutes-a.minutes)[0]||{minutes:0,chain:[]}
+ }
+ async function structure(t,x,n,a){
+  x.work??={};const w=x.work;
+  if(n==='task_create_subtask'){
+   const sub={...newFields(a.name),cat:t.cat,assignee:t.assignee,due:t.due,...patch(a),work:{parent:t.id}};
+   return write(null,sub,n)
+  }
+  if(n==='task_set_parent')w.parent=a.parent||'';
+  if(n==='task_add_dependency')w.deps=[...new Set([...(w.deps||[]),a.target])];
+  if(n==='task_remove_dependency')w.deps=(w.deps||[]).filter(k=>k!==a.target);
+  if(n.startsWith('task_checklist_')){
+   const entries=w.checklist??=[],item=entries[a.index-1];
+   if(n==='task_checklist_create'||n==='task_checklist_add'){
+    check(!entries.length||n==='task_checklist_add','Чек-лист уже есть');
+    for(const text of a.items){check(text.trim());entries.push({id:uid(),text:text.trim(),done:false})}
+   }else{
+    check(item,'Нет такого пункта');
+    if(n==='task_checklist_complete')item.done=a.done??true;
+    if(n==='task_checklist_update')item.text=a.text;
+    if(n==='task_checklist_to_task'){
+     check(!item.task,'Уже преобразовано');
+     const sub=await structure(t,x,'task_create_subtask',{name:item.text});item.task=sub.id
+    }
+   }
+  }
+  return write(t,x,n)
+ }
+ // Ручная панель использует те же команды и сверку ревизии, что и помощник.
+ function panel(root,t){
+  const w=t.work||{},items=w.checklist||[],subs=children(t.id);
+  const choices=live().filter(x=>x.id!==t.id).map(x=>'<option value="'+x.id+'">№ '+x.number+' · '+esc(x.name)+'</option>').join('');
+  root.innerHTML='<div class="workPanel"><h3>Подзадачи · '+subs.length+'</h3>'+subs.map(x=>'<button data-jump="'+x.id+'">'+(x.state===5?'✓ ':'')+esc(x.name)+'</button>').join('')+
+   '<button data-do="sub">＋ Подзадача</button><button data-do="relations">Родитель и зависимости</button>'+
+   (w.parent?'<small>Родитель · '+esc(tasks.find(x=>x.id===w.parent)?.name||'В корзине')+'</small>':'')+
+   (w.deps||[]).map(id=>'<small>После · '+esc(tasks.find(x=>x.id===id)?.name||'В корзине')+'</small>').join('')+
+   '<h3>Чек-лист · '+items.filter(x=>x.done).length+' / '+items.length+'</h3>'+
+   items.map((x,i)=>'<div class="workLine"><label><input type="checkbox" data-check="'+i+'" '+(x.done?'checked':'')+'> '+esc(x.text)+'</label><button data-item="'+i+'" title="Изменить">✎</button>'+(x.task?'<button data-jump="'+x.task+'">Открыть</button>':'<button data-sub="'+i+'">В задачу</button>')+'</div>').join('')+
+   '<button data-do="add">＋ Пункты</button></div>';
+  const call=async(n,a)=>{await applyTask({tool:n,a:{id:t.id,...a},category:t.cat});list(true);panel(root,t)};
+  root.onclick=async e=>{
+   const d=e.target.closest('button,input')?.dataset;if(!d)return;
+   try{
+    check(await flush()&&selected===t,'Обновите задачу');
+    if(d.jump)return agenda.task(d.jump);
+    if(d.check!=null)return await call('task_checklist_complete',{index:+d.check+1,done:e.target.checked});
+    if(d.sub!=null)return await call('task_checklist_to_task',{index:+d.sub+1});
+    if(d.item!=null)return agenda.modal('Изменить пункт','<label>Текст<input required name="text" value="'+esc(items[d.item].text)+'"></label>',v=>call('task_checklist_update',{index:+d.item+1,text:v.text}));
+    if(d.do==='sub')return agenda.modal('Новая подзадача','<label>Название<input name="name" required maxlength="200"></label>',v=>call('task_create_subtask',v));
+    if(d.do==='add')return agenda.modal('Пункты чек-листа','<label>Один пункт на строку<textarea name="text" required rows="6"></textarea></label>',v=>call('task_checklist_add',{items:v.text.split('\n').filter(x=>x.trim())}));
+    if(d.do==='relations'){
+     const f=agenda.modal('Связи задачи','<label>Родитель<select name="parent"><option value="">Нет</option>'+choices+'</select></label><label>После выполнения (Ctrl для выбора нескольких)<select name="deps" multiple size="7">'+choices+'</select></label>',async v=>{
+      const data={...w,parent:v.parent,deps:[...f.elements.deps.selectedOptions].map(o=>o.value)};
+      await write(t,{...t,work:data},'Связи задачи');list(true);panel(root,t)
+     });
+     f.elements.parent.value=w.parent||'';for(const opt of f.elements.deps.options)opt.selected=w.deps?.includes(opt.value)||false
+    }
+   }catch(e){status(String(e),true);panel(root,t)}
+  }
+ }
  async function prepare(n,a,ctx){return {steps:taskSteps(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
@@ -223,5 +307,5 @@ const work=(()=>{
   catch(e){result={error:String(e)}}
   await window.__TAURI__.core.invoke('ai_work_result',{id:p.id,result})
  });
- return {read,prepare,viewStep,execute}
+ return {read,prepare,viewStep,execute,panel}
 })();

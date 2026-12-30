@@ -29,6 +29,11 @@ function taskForm(root,t,write){
    if(box.firstChild)box.querySelector('input').onchange=e=>t.sendToServer=e.target.checked
   }
  }
+ if(t.id){
+  root.querySelector('.taskTabs').insertAdjacentHTML('beforeend','<button type="button" data-page="work">План</button>');
+  const plan=document.createElement('div');plan.dataset.tab='work';plan.hidden=true;root.append(plan);
+  root.querySelector('[data-page=work]').onclick=()=>work.panel(plan,t)
+ }
  sharing();
  if(t.shared){
   const state=root.querySelector('[data-key=state]');

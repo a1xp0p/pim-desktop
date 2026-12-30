@@ -338,6 +338,49 @@ impl Profile {
         }
         Ok(())
     }
+    // Проверяем отдельно иерархию и порядок работ. Итеративный обход защищает
+    // от зацикливания в том числе при открытии ранее импортированной структуры.
+    fn validate_links(&self, id: Uuid, w: &serde_json::Value) -> Result<()> {
+        use std::collections::HashSet;
+        for key in ["parent", "deps"] {
+            let targets = |work: &serde_json::Value| -> Result<Vec<Uuid>> {
+                let values = if key == "parent" {
+                    work[key]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                } else {
+                    work[key]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|x| x.as_str())
+                        .collect()
+                };
+                values
+                    .into_iter()
+                    .map(|s| Uuid::parse_str(s).map_err(|_| "Неверная ссылка задачи".to_string()))
+                    .collect()
+            };
+            let mut queue = targets(w)?;
+            let mut seen = HashSet::new();
+            while let Some(next) = queue.pop() {
+                if next == id {
+                    return Err("Циклическая связь задач".into());
+                }
+                if seen.insert(next) {
+                    let t = self
+                        .tasks
+                        .iter()
+                        .find(|t| t.id == next)
+                        .ok_or("Связанная задача не найдена")?;
+                    queue.extend(targets(&t.fields.work)?);
+                }
+            }
+        }
+        Ok(())
+    }
     fn upsert(&mut self, id: Option<Uuid>, revision: u32, mut fields: Fields) -> Result<Task> {
         fields.name = fields.name.trim().to_owned();
         self.validate(&fields)?;
@@ -394,6 +437,7 @@ impl Profile {
         } else {
             None
         };
+        self.validate_links(task.id, &fields.work)?;
         task.modified = at;
         task.fields = fields;
         task.revision += 1;

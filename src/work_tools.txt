@@ -62,3 +62,17 @@
 Связи и вложения|task_link_file|w|id target|Связать с выбранным файлом.
 Связи и вложения|task_link_task|w|id target|Связать две задачи.
 Связи и вложения|task_unlink|w|id target|Снять связь по UUID без удаления объекта.
+Структура и зависимости|task_create_subtask|w|id name due? assignee? priority? description?|Создать подзадачу в задаче id.
+Структура и зависимости|task_list_subtasks|r|id|Дерево подзадач и статусы.
+Структура и зависимости|task_set_parent|w|id parent?|Назначить родителя, без parent снять.
+Структура и зависимости|task_add_dependency|w|id target|Установить предшественника target для задачи id.
+Структура и зависимости|task_remove_dependency|w|id target|Снять зависимость.
+Структура и зависимости|task_get_dependencies|r|id|Все предшественники и зависимые задачи.
+Структура и зависимости|task_find_blocked|r|offset?|Задачи с незавершёнными предшественниками.
+Структура и зависимости|task_find_critical_path|r|id?|Самая длинная цепочка незавершённых работ по оставшимся минутам. Без оценки принимается 60 минут.
+Чек-листы|task_checklist_create|w|id items|Создать чек-лист из массива строк, только если он пуст.
+Чек-листы|task_checklist_add|w|id items|Добавить пункты.
+Чек-листы|task_checklist_update|w|id index text|Изменить пункт, нумерация с 1.
+Чек-листы|task_checklist_complete|w|id index done?|Выполнить пункт или снять отметку при done=false.
+Чек-листы|task_checklist_progress|r|id|Пункты и процент выполнения.
+Чек-листы|task_checklist_to_task|w|id index|Преобразовать пункт в связанную подзадачу.

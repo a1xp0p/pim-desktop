@@ -32,3 +32,8 @@
 #settingCats .dropBefore{box-shadow:inset 0 2px #19796d}
 #settingCats .dropAfter{box-shadow:inset 0 -2px #19796d}
 #settingCats [draggable=true]{cursor:grab}
+.workPanel{display:grid;gap:7px;overflow-wrap:anywhere;padding:8px 0}
+.workPanel h3{margin:8px 0;color:#15695f}
+#detail .workLine{display:flex;align-items:center;gap:5px}
+#detail .workLine label{flex:1}
+#detail .workLine button,#detail .workLine input{width:auto;margin:0}

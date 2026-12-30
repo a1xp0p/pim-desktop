@@ -286,3 +286,30 @@ fn legacy_people_keep_links_and_notifications() {
         [id]
     );
 }
+
+#[test]
+fn task_graph_rejects_cycles() {
+    let dir = Temp::new();
+    let mut p = dir.open();
+    let a = p.upsert(None, 0, sample()).unwrap();
+    let mut fields = sample();
+    fields.work = serde_json::json!({"parent":a.id,"deps":[a.id]});
+    let b = p.upsert(None, 0, fields).unwrap();
+    for w in [
+        serde_json::json!({"deps":[b.id]}),
+        serde_json::json!({"parent":b.id}),
+    ] {
+        let mut changed = a.fields.clone();
+        changed.work = w;
+        assert!(p.upsert(Some(a.id), a.revision, changed).is_err());
+    }
+    assert_eq!(
+        dir.open()
+            .tasks
+            .iter()
+            .find(|x| x.id == a.id)
+            .unwrap()
+            .revision,
+        1
+    );
+}
