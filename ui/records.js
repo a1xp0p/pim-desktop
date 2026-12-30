@@ -3,7 +3,7 @@
 // поэтому смена названия и порядка полей не меняет уже заполненные карточки.
 function recordWorkspace(){
  let db={types:[],items:[]};
- const kinds={...dataAI.refs,datetime:'Дата и время',period:'Период',money:'Сумма и валюта',percent:'Процент',text:'Строка',memo:'Многострочный текст',number:'Число',date:'Дата',url:'Веб-ссылка',choice:'Список',flag:'Флажок'};
+ const kinds={...dataAI.refs,auto:'Автонумерация',table:'Табличная часть',formula:'Формула',datetime:'Дата и время',period:'Период',money:'Сумма и валюта',percent:'Процент',text:'Строка',memo:'Многострочный текст',number:'Число',date:'Дата',url:'Веб-ссылка',choice:'Список',flag:'Флажок'};
  const typeOf=id=>db.types.find(t=>t.id===id);
  const used=(t,f)=>db.items.some(n=>n.type===t.id&&n.values[f.id]!=null&&n.values[f.id]!=='');
  const modes=(value)=>Object.entries(kinds).map(([k,label])=>`<option value="${k}" ${k===value?'selected':''}>${label}</option>`).join('');
@@ -55,6 +55,8 @@ function recordWorkspace(){
   function draw(){
    rows.innerHTML=t.fields.map((f,i)=>`<fieldset data-index="${i}"><div class="row"><input aria-label="Название поля" data-prop="label" required maxlength="80" placeholder="Название поля" value="${esc(f.label)}"><select aria-label="Вид поля" data-prop="kind" ${used(t,f)?'disabled':''}>${modes(f.kind)}</select></div>
     ${f.kind==='choice'?`<input data-prop="choices" required placeholder="Варианты через точку с запятой" value="${esc(f.choices||'')}">`:''}
+    ${f.kind==='formula'?`<input data-prop="formula" value="${esc(f.formula||'')}" placeholder="[Цена] * [Количество]" required>`:''}
+    <label class="personCheck"><input data-prop="unique" type="checkbox" ${f.unique?'checked':''}>Уникальное</label>
     <div class="buttons"><label class="personCheck"><input data-prop="required" type="checkbox" ${f.required?'checked':''}> Обязательно</label>
     <button type="button" data-shift="-1" ${!i?'disabled':''}>↑</button><button type="button" data-shift="1" ${i===t.fields.length-1?'disabled':''}>↓</button>
     <button type="button" data-remove ${used(t,f)?'disabled title="Поле заполнено в карточках"':''}>Убрать</button></div></fieldset>`).join('')
@@ -62,7 +64,7 @@ function recordWorkspace(){
   rows.oninput=e=>{
    const k=e.target.dataset.prop;if(!k)return;
    const f=t.fields[e.target.closest('fieldset').dataset.index];
-   f[k]=k==='required'?e.target.checked:e.target.value;
+   f[k]=['required','unique'].includes(k)?e.target.checked:e.target.value;
    if(k==='kind')draw()
   };
   rows.onclick=e=>{
@@ -102,6 +104,7 @@ function recordWorkspace(){
    if(!v.title.trim())throw Error('Введите название');
    const now=Math.floor(Date.now()/1000),item={id:n?.id||crypto.randomUUID(),type:t.id,cat:v.cat,title:v.title.trim(),values:{},created:n?.created||now,modified:now,trash:false};
    for(const f of t.fields){
+    if(['auto','formula'].includes(f.kind))continue;
     if(f.kind==='multi'){item.values[f.id]=new FormData(form).getAll(f.id);continue}
     const val=v[f.id]?.trim()||'';
     if(f.required&&!val)throw Error('Заполните поле «'+f.label+'»');

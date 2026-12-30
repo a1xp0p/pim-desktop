@@ -313,7 +313,7 @@ const dataAI=(()=>{
    else v=normalizeField(f,v);
    item.values[f.id]=v
   }
-  return item
+  computed(t,item,others);return item
  }
  handlers.record_validate=a=>rowsOf(a).flatMap(x=>{try{validateItem(schema(x.type),clone(x),records.list());return []}catch(e){return [{...title(x),error:String(e)}]}});
  function recordEdit(a,x,c,n){
@@ -340,6 +340,8 @@ const dataAI=(()=>{
    check(typeof f.label==='string'&&f.label.trim()&&f.label.length<=80&&!labels.has(norm(f.label))&&Object.hasOwn(records.kinds,f.kind),'Проверьте поле '+f.label);
    labels.add(norm(f.label));
    if(f.kind==='choice')check(typeof f.choices==='string'&&f.choices.split(';').every(s=>s.trim()),'Укажите варианты');
+   if(f.kind==='formula')check(typeof f.formula==='string'&&f.formula.trim(),'Укажите формулу');
+   if(f.unique){const values=records.list().filter(x=>x.type===t.id).map(x=>norm(x.values[f.id])).filter(Boolean);check(new Set(values).size===values.length,'Есть дубликаты '+f.label)}
    const old=records.typeOf(t.id)?.fields.find(x=>x.id===f.id);
    for(const r of records.list().filter(x=>x.type===t.id)){
     const v=r.values[f.id];
@@ -373,6 +375,8 @@ const dataAI=(()=>{
    const multiple=f.kind==='multi',ids=multiple?(v||[]):[v];
    return '<select '+attr+(multiple?' multiple size="6"':'')+'>'+(multiple?'':'<option value="">Не выбрано</option>')+objects.catalog().filter(x=>multiple||x.kind===f.kind).map(x=>'<option value="'+esc(x.id)+'" '+(ids.includes(x.id)?'selected':'')+'>'+esc(x.title)+'</option>').join('')+'</select>'
   }
+  if(f.kind==='table')return '<textarea rows="4" placeholder="JSON · массив строк" '+attr+'>'+esc(v?json(v):'[]')+'</textarea>';
+  if(['auto','formula'].includes(f.kind))return '<input disabled value="'+esc(v||'При сохранении')+'">';
   if(f.kind==='period')return '<input '+attr+' placeholder="ГГГГ-ММ-ДД / ГГГГ-ММ-ДД" value="'+esc(v)+'">';
   if(f.kind==='money')return '<input '+attr+' placeholder="1000 RUB" value="'+esc(v)+'">';
   if(f.kind==='datetime')return '<input type="datetime-local" '+attr+' value="'+esc(v)+'">';
@@ -387,7 +391,11 @@ const dataAI=(()=>{
  function normalizeField(f,v){
   if(Object.hasOwn(refs,f.kind)){
    const ids=f.kind==='multi'?v:[v];check(Array.isArray(ids)&&(!f.required||ids.length)&&ids.every(id=>objects.catalog().some(x=>x.id===id&&(f.kind==='multi'||x.kind===f.kind))),f.label)
-  }else if(f.kind==='period'){
+  }else if(f.kind==='table'){
+   if(typeof v==='string')v=JSON.parse(v);
+   check(Array.isArray(v)&&(!f.required||v.length)&&v.every(r=>r&&typeof r==='object'&&!Array.isArray(r)),f.label)
+  }else if(['auto','formula'].includes(f.kind))return Number(v);
+  else if(f.kind==='period'){
    const [start,end]=String(v).split(/\s*\/\s*/);check(validDate(start)&&validDate(end)&&end>=start,f.label)
   }else if(f.kind==='money')check(/^-?\d+([.,]\d{1,4})?\s+[a-zа-я]{3}$/i.test(v),f.label);
   else if(f.kind==='datetime')check(validDate(String(v).slice(0,10))&&/T\d\d:\d\d/.test(v)&&Number.isFinite(Date.parse(v)),f.label);
@@ -395,6 +403,29 @@ const dataAI=(()=>{
   else check(typeof v==='string',f.label);
   return v
  }
+ // Формула — два операнда и одна операция. Имена реквизитов заключены в квадратные скобки.
+ function calculate(t,item,f){
+  const m=/^(\[[^\]]+\]|-?\d+(?:\.\d+)?)\s*([+*/-])\s*(\[[^\]]+\]|-?\d+(?:\.\d+)?)$/.exec(f.formula||'');
+  check(m,'Пример формулы [Цена] * [Количество]');
+  const operand=s=>{if(!s.startsWith('['))return Number(s);
+   const v=field(t,s.slice(1,-1));check(['number','percent','auto'].includes(v.kind),'Ссылка на числовое поле');return Number(item.values[v.id]||0)};
+  const l=operand(m[1]),r=operand(m[3]),v={'+':l+r,'-':l-r,'*':l*r,'/':l/r}[m[2]];
+  check(Number.isFinite(v),'Недопустимый расчёт '+f.label);return Number(v.toPrecision(14))
+ }
+ function computed(t,item,others){
+  const same=others.filter(o=>o.type===t.id),old=same.find(o=>o.id===item.id);
+  for(const f of t.fields.filter(v=>v.kind==='auto'))item.values[f.id]=old?.values[f.id]||same.reduce((m,x)=>Math.max(m,+x.values[f.id]||0),0)+1;
+  for(const f of t.fields.filter(v=>v.kind==='formula'))item.values[f.id]=calculate(t,item,f);
+  for(const f of t.fields){
+   const v=item.values[f.id];if(v==null||v==='')continue;
+   if(f.unique||f.kind==='auto')check(!same.some(o=>o.id!==item.id&&norm(o.values[f.id])===norm(v)),'Неуникальное поле · '+f.label)
+  }
+ }
+ handlers.record_table_read=a=>record(a.id).values[field(schema(record(a.id).type),a.field).id];
+ writers.record_table_append=async(a,x,c)=>{
+  const f=field(schema(record(a.id).type),a.field);check(f.kind==='table');
+  return writers.record_update({id:a.id,values:{[f.id]:[...(x.values[f.id]||[]),...a.records]}},x,c,'record_update')
+ };
  // Расширения каталога
  return {refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();
