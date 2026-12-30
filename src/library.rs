@@ -61,3 +61,23 @@ fn ocr(bytes:&[u8],pdf:bool,index:u32)->windows::core::Result<String>{
     let engine=OcrEngine::TryCreateFromUserProfileLanguages()?;
     Ok(engine.RecognizeAsync(&bitmap)?.join()?.Text()?.to_string())
 }
+
+// Десятичные итоги вычисляет PIM. Ошибка в сумме прерывает отчёт с номером строки.
+#[tauri::command]
+pub(super) fn library_totals(rows:Vec<Value>)->Result<Value>{
+    use rust_decimal::Decimal;
+    use std::collections::BTreeMap;
+    let mut groups=BTreeMap::<(String,String),(Decimal,usize,Decimal,Decimal)>::new();
+    for (i,row) in rows.iter().enumerate(){
+        let key=(row["group"].as_str().unwrap_or("").to_owned(),row["column"].as_str().unwrap_or("").to_owned());
+        let v=&row["value"];
+        let value=v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string()).trim().replace(',',".").parse::<Decimal>().map_err(|_|format!("Строка {} · требуется число",i+1))?;
+        let g=groups.entry(key).or_insert((Decimal::ZERO,0,value,value));
+        g.0=g.0.checked_add(value).ok_or("Слишком большая сумма")?;
+        g.1+=1;g.2=g.2.min(value);g.3=g.3.max(value);
+    }
+    let items=groups.into_iter().map(|((group,column),(sum,count,min,max))|{
+        json!({"group":group,"column":column,"count":count,"sum":sum.to_string(),"min":min.to_string(),"max":max.to_string(),"average":(sum/Decimal::from(count as u64)).to_string()})
+    }).collect::<Vec<_>>();
+    Ok(json!(items))
+}

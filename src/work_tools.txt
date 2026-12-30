@@ -331,3 +331,10 @@
 Данные · Импорт и экспорт|export_records|w|type name format cat? filter?|Экспорт в csv, json, xlsx, docx или pdf. cat — назначение.
 Данные · Импорт и экспорт|export_selection|w|ids name format cat?|Экспорт выбранных карточек в хранилище.
 Данные · Импорт и экспорт|export_report|w|name format records cat?|Сохранить строки отчёта.
+Данные · Аналитика|record_aggregate|r|type field group? filter?|Десятичные итоги и среднее по числовому полю.
+Данные · Аналитика|report_create|r|type? kind? field? group? column? filter? since? until?|Отчёт, field — числовое поле, без него подсчёт записей. Даты по изменению карточки.
+Данные · Аналитика|report_totals|r|type? kind? field? filter?|Сумма, минимум, максимум, количество и среднее.
+Данные · Аналитика|report_group|r|type? kind? group field? filter?|Сгруппировать по реквизиту.
+Данные · Аналитика|report_pivot|r|type? kind? group column field? filter?|Сводные итоги на пересечениях строк и колонок.
+Данные · Аналитика|report_compare_periods|r|since until start end type? kind? field? group?|Сравнить два периода по датам изменения.
+Данные · Аналитика|report_find_anomalies|r|type field|Пропуски и отклонения за полтора межквартильных размаха.

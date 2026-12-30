@@ -585,6 +585,19 @@ const dataAI=(()=>{
   check(rows.length,'Нет данных');
   return output(a,c,a.format,documentsAI.matrix(rows).map(r=>r.join(' · ')).join('\n'),rows)
  });
+ const reportData=a=>(a.type?rowsOf(a):select(a)).map(flat);
+ async function calculateReport(a){
+  const list=reportData(a);
+  const rows=list.map(x=>({group:a.group?String(x[a.group]??'—'):'Итого',column:a.column?String(x[a.column]??'—'):'',value:a.field?x[a.field]:1}));
+  return invoke('library_totals',{rows})
+ }
+ register(handlers,'report_create report_totals record_aggregate report_group report_pivot',calculateReport);
+ handlers.report_compare_periods=async a=>({first:await calculateReport(a),second:await calculateReport({...a,since:a.start,until:a.end})});
+ handlers.report_find_anomalies=a=>{
+  const rows=reportData(a),values=rows.map(x=>Number(x[a.field])).filter(Number.isFinite).sort((a,b)=>a-b);
+  check(values.length,'Нет чисел');const q=f=>values[Math.floor(values.length*f)],range=q(.75)-q(.25);
+  return rows.filter(x=>!Number.isFinite(+x[a.field])||+x[a.field]<q(.25)-1.5*range||+x[a.field]>q(.75)+1.5*range)
+ };
  // Расширения каталога
  return {imports,relations,showGraph,refs,controls,showValue,validateSchema,validateItem,servicePanel,pinned,decorate,history,owns,init,steps,review,read,apply}
 })();

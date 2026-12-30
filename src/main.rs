@@ -833,6 +833,7 @@ fn main() {
             files::preview_file,
             files::file_to_mail,
             files::set_storage,
+            library::library_totals,
             library::library_read,
             notes::note_versions,
             notes::write_note,
