@@ -17,7 +17,8 @@ fn spec(name: &str, description: &str, section: &str, read: bool, fields: &str) 
             "unread" | "attachments" | "flag" | "task" | "markRead" | "enabled" => {
                 json!({"type":"boolean"})
             }
-            "minBytes" | "maxBytes" | "duration" | "offset" => {
+            "sheets" => json!({"type":"boolean"}),
+            "page" | "member" | "minBytes" | "maxBytes" | "duration" | "offset" => {
                 json!({"type":"integer","minimum":0})
             }
             _ => json!({"type":"string"}),
@@ -205,10 +206,10 @@ pub(super) fn tools() -> Vec<Value> {
         ),
         spec(
             "mail_read_attachment",
-            "Прочитать текст файла part письма id. PDF, DOCX, XLS, XLSX, ODS и текст. До 12000 знаков со сдвигом offset.",
+            "Локальное чтение Office, текста, PDF и снимков с OCR. offset по 12000 знаков. page — страница PDF с 1. ZIP сначала список, затем member по номеру с 1. Для Excel/ODS sheets=true — листы, sheet — имя, range — A1:D20 до 2000 ячеек.",
             "Вложения",
             true,
-            "id part offset?",
+            "id part offset? page? member? sheets? sheet? range?",
         ),
         spec(
             "mail_analyze_image",

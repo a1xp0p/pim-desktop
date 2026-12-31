@@ -51,6 +51,10 @@ header #aiNav{margin-left:0;padding:6px 12px;font-size:16px}
 #aiWorkspace #aiSuggestions button{background:#e6f1ec;color:#215e58;padding:4px 8px}
 #aiConversation .aiLog{border-left:2px solid #549588;padding:3px 8px;margin:2px 0}
 #aiConversation .aiLog button{display:inline;padding:2px 6px;color:#226c62}
+.aiTrace{flex:none;padding:6px 10px;margin:3px 0;background:#f1f6f7;border-radius:8px;color:#264957;font-size:13px}
+.aiTrace summary{cursor:pointer;font-weight:600}
+.aiTrace button{margin-top:8px}
+.aiTrace pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;max-height:32vh;overflow:auto;line-height:1.55}
 .aiWelcome{margin:auto;text-align:center;padding:12px 0}
 .aiWelcome>div{color:var(--gold);font-size:52px}
 .aiWelcome p{color:var(--dim);margin-bottom:24px}

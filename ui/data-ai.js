@@ -217,6 +217,7 @@ const dataAI=(()=>{
  const fragment=(id,text,a,size=12000)=>{const i=Math.max(0,a.offset||0);return {id,text:text.slice(i,i+size),next:i+size<text.length?i+size:null}};
  const textOf=id=>disk(id,'text');
  register(handlers,'file_read file_preview file_extract_text file_summarize file_extract_details file_find_mentions file_classify file_compare file_compare_versions file_extract_tables',async(a,c,n)=>{
+  if(n==='file_read')return {id:a.id,...await disk(a.id,'read:'+JSON.stringify(a))};
   const t=await textOf(a.id),lines=t.split(/\r?\n/);
   if(n.startsWith('file_compare'))return diff(t,await textOf(a.target));
   if(n==='file_extract_tables')return page(lines.filter(x=>/[\t;,]/.test(x)).map(x=>x.split(x.includes('\t')?'\t':x.includes(';')?';':',')),a);
@@ -225,7 +226,19 @@ const dataAI=(()=>{
   if(n==='file_classify')return {suggestion:['Договор','Счёт','Накладная','Акт','Инструкция','Протокол'].find(x=>norm(t.slice(0,800)).includes(norm(x)))||'Прочее',preview:t.slice(0,1800)};
   return fragment(a.id,t,a,n==='file_preview'?1800:12000)
  });
- handlers.file_read_many=a=>{check(a.ids.length<=10);return Promise.all(a.ids.map(async id=>fragment(id,await textOf(id),a,1400)))};
+ // Один испорченный документ не отменяет всю выборку. OCR запускаем последовательно.
+ handlers.file_read_many=async a=>{
+  check(a.ids.length<=10);
+  const items=[];
+  for(const id of a.ids){
+   try{
+    const v=await disk(id,'read:'+JSON.stringify({offset:a.offset}));
+    if(v.text?.length>1400){v.text=Array.from(v.text).slice(0,1400).join('');v.next=(a.offset||0)+Array.from(v.text).length}
+    items.push({id,...v})
+   }catch(e){items.push({id,error:String(e)})}
+  }
+  return items
+ };
  handlers.file_extract_images=a=>disk(a.id,'media:');
  async function picture(bytes){
   const img=await createImageBitmap(new Blob([bytes])),scale=Math.min(1,1600/Math.max(img.width,img.height)),canvas=document.createElement('canvas');
@@ -235,6 +248,10 @@ const dataAI=(()=>{
  }
  handlers.file_ocr=async a=>fragment(a.id,await disk(a.id,'ocr:'+(a.index||1)),a);
  handlers.file_analyze_image=async a=>picture(a.index?decode64(await disk(a.id,'media:'+(a.index-1))):await invoke('preview_file',{id:file(a.id).id}));
+ handlers.note_ocr=async a=>{
+  const id=check(imageIds(note(a.id).body)[(a.index||1)-1],'Нет снимка');
+  return invoke('read_image',new Uint8Array(await invoke('load_image',{id})),{headers:{'x-offset':String(a.offset||0)}})
+ };
  handlers.note_analyze_images=async a=>picture(await invoke('load_image',{id:check(imageIds(note(a.id).body)[(a.index||1)-1],'Нет снимка')}));
  async function output(a,c,ext,text,rows){
   check(['txt','md','csv','docx','xlsx','pdf','json'].includes(ext));
@@ -892,12 +909,27 @@ const dataAI=(()=>{
   const rows=[{'Код':'Б-1','Цена':12.5,'Название':'Перенос'}];
   const book=await run('file_create_xlsx',{name,records:rows}),grid=await sourceRows(book.id);
   check(grid[0]['Код']==='Б-1'&&+grid[0]['Цена']===12.5,'Excel');
+  const sheets=await handlers.file_read({id:book.id,sheets:true},ctx,'file_read');
+  check(sheets.sheets?.[0]==='PIM','Листы Excel');
+  const cells=await handlers.file_read({id:book.id,sheet:'PIM',range:'B2:C2'},ctx,'file_read');
+  check(cells.rows?.[0].join('|')==='12.5|Перенос','Диапазон Excel');
+  const tooLarge=await disk(book.id,'read:{"range":"A1:Z1000"}');
+  check(tooLarge.error?.includes('2000'),'Лимит диапазона');
   const imp=await work.prepare('import_from_excel',{id:book.id,type:item.type},ctx);
   check(imp.steps[0].a.title==='Перенос'&&review(imp.steps[0]).includes('data-map'),'Импорт');
   const csv=parseCsv(documentsAI.render('csv','',[{a:'один;два',b:'три\nчетыре'}]));check(csv[1][1]==='три\nчетыре','CSV');
   const pdf=await run('file_create_pdf',{name,text:'TEST 12345'});
   check(pdf.size>5000,'PDF');
   const recognized=await disk(pdf.id,'ocr:1');check(recognized.includes('12345'),'OCR · '+recognized);
+  const auto=await disk(pdf.id,'read:{}');
+  check(auto.method==='pdf_ocr'&&auto.text.includes('12345'),'Авто OCR PDF · '+JSON.stringify(auto));
+  const sample=document.createElement('canvas');sample.width=540;sample.height=140;
+  const pen=sample.getContext('2d');pen.fillStyle='white';pen.fillRect(0,0,540,140);pen.fillStyle='black';pen.font='52px Arial';pen.fillText('TEST 12345',25,90);
+  for(const type of ['jpeg','png']){
+   const bytes=decode64(sample.toDataURL('image/'+type).split(',')[1]);
+   const image=await invoke('read_image',bytes);
+   check(image.method==='ocr'&&image.text.includes('12345'),'OCR '+type+' · '+JSON.stringify(image))
+  }
   const n=await run('note_create',{title:name,text:'Контракт'});
   await run('note_append',{id:n.id,text:'Оплата'});
   check((await versions(n.id)).length===1,'Редакция заметки');

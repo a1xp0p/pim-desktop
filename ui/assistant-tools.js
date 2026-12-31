@@ -28,7 +28,7 @@ function aiExtras(){
  let files=[];
  const picker=$('aiPickFiles'),menu=$('aiTemplate'),list=$('aiFilesList');
  function draw(){
-  list.innerHTML=files.map((f,i)=>`<button data-index="${i}" type="button" title="Убрать">× ${esc(f.name)} · ${Math.ceil(f.size/1024)} КБ</button>`).join('')
+  list.innerHTML=files.map((f,i)=>`<button data-index="${i}" type="button" title="Убрать">× ${esc(f.name)} · ${Math.ceil(f.size/1024)} КБ</button><label title="По умолчанию модели передаётся только результат местного чтения. Для визуального анализа можно отправить оригинал."><input type="checkbox" data-original="${i}" ${f.original?'checked':''}> Передать оригинал</label>`).join('')
  }
  $('aiAttachments').onclick=()=>picker.click();
  picker.onchange=()=>{
@@ -37,17 +37,20 @@ function aiExtras(){
   files=all;draw()
  };
  list.onclick=e=>{const b=e.target.closest('button');if(b){files.splice(+b.dataset.index,1);draw()}};
+ // Выбор действует только на этот файл текущего запроса.
+ list.onchange=e=>{if(e.target.dataset.original!==undefined)files[+e.target.dataset.original].original=e.target.checked};
  async function payload(){
   return Promise.all(files.map(async f=>{
    const ext=f.name.split('.').pop().toLowerCase();
-   if(['txt','log','md','csv','json','xml','html','rs','js','css','yaml','yml','sql','bsl','py'].includes(ext)){
+   if(f.original&&['txt','log','md','csv','json','xml','html','rs','js','css','yaml','yml','sql','bsl','py'].includes(ext)){
     if(f.size>512*1024)throw Error('Текстовый файл больше 512 КБ');
     return {name:f.name,kind:'text',data:await f.text()}
    }
    const mime={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation'}[ext];
-   if(!mime)throw Error('Выберите текст, изображение, PDF или документ Office');
+   if(f.original&&!mime)throw Error('Выберите текст, изображение, PDF или документ Office');
    const reader=new FileReader();
    const base64=await new Promise((ok,fail)=>{reader.onload=()=>ok(reader.result.split(',')[1]);reader.onerror=()=>fail(Error('Не удалось прочитать файл'));reader.readAsDataURL(f)});
+   if(!f.original)return {name:f.name,kind:'local',data:base64};
    return {name:f.name,kind:mime.startsWith('image/')?'image':ext==='pdf'?'pdf':'office',data:'data:'+mime+';base64,'+base64}
   }))
  }

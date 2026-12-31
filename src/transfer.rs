@@ -433,7 +433,7 @@ mod tests {
         .unwrap();
         save(
             &p.path.join("ai.json"),
-            &json!({"jobs":[{"id":"demo","mode":"daily","prompt":"Сводка","time":"09:00"}],"scenarios":["mail-onec-1"],"allowed":["mail_plan","mail_search_advanced"],"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[{"messages":[{"role":"user","content":"Старый вопрос"},{"role":"assistant","content":"Ответ"},{"role":"user","content":"Изменить","source":"demo"},{"role":"assistant","content":"Проверить","source":"demo","skills":["mcp-1c-data"],"outcome":"Отклонено","meter":{"spend":0.012,"steps":[{"input":120,"output":35,"parts":{"history":10}}]}}]}],"models":[{"steps":64,"context":32768,"economy":{"mode":"deep","tokens":50000,"input":1.5,"cached":0.2,"output":4,"money":0.5}}]}),
+            &json!({"jobs":[{"id":"demo","mode":"daily","prompt":"Сводка","time":"09:00"}],"scenarios":["mail-onec-1"],"allowed":["mail_plan","mail_search_advanced"],"templates":[{"title":"Ответ","algorithm":"Кратко"}],"chats":[{"messages":[{"role":"user","content":"Старый вопрос"},{"role":"assistant","content":"Ответ"},{"role":"user","content":"Изменить","source":"demo"},{"role":"assistant","content":"Проверить","source":"demo","skills":["mcp-1c-data"],"local":[{"reason":"Тест"}],"trace":{"rows":["Пример"],"issues":0,"dropped":0},"outcome":"Отклонено","meter":{"spend":0.012,"steps":[{"input":120,"output":35,"parts":{"history":10}}]}}]}],"models":[{"steps":64,"context":32768,"economy":{"mode":"deep","tokens":50000,"input":1.5,"cached":0.2,"output":4,"money":0.5}}]}),
         )
         .unwrap();
         // Настройки MCP лежат рядом с профилем. Импорт не должен выдавать доступ к этим базам.

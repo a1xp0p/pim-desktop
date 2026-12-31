@@ -16,7 +16,7 @@ fn property(name: &str) -> Value {
             json!({"type":"array","maxItems":100,"items":{"type":if matches!(name,"weekdays"|"minutesList"){"integer"}else{"string"}}})
         }
         "values" | "filter" | "options" | "mapping" | "schema" => json!({"type":"object"}),
-        "unique" | "required" | "recursive" => json!({"type":"boolean"}),
+        "sheets" | "unique" | "required" | "recursive" => json!({"type":"boolean"}),
         "methods" => json!({"type":"object","description":"Канал по UUID участника"}),
         "actions" | "records" => json!({"type":"array","maxItems":40,"items":{"type":"object"}}),
         "star" | "trash" | "done" | "allDay" | "split" | "share" | "workdays" | "enabled" => {
@@ -26,8 +26,10 @@ fn property(name: &str) -> Value {
             json!({"type":"integer","description":"0 новая, 1 неразобрано, 2 в работе, 3 поручено, 4 на контроле, 5 завершено, 6 отменено"})
         }
         "priority" => json!({"type":"integer","description":"0 низкий, 1 обычный, 2 высокий"}),
-        "days" | "minutes" | "offset" | "duration" | "progress" | "estimate" | "remaining"
-        | "minimum" | "interval" | "index" | "alarm" | "weeks" => json!({"type":"integer"}),
+        "page" | "member" | "days" | "minutes" | "offset" | "duration" | "progress"
+        | "estimate" | "remaining" | "minimum" | "interval" | "index" | "alarm" | "weeks" => {
+            json!({"type":"integer"})
+        }
         "day" | "due" | "since" | "until" | "source" | "start" => {
             json!({"type":"string","description":"Дата ГГГГ-ММ-ДД"})
         }
@@ -177,9 +179,9 @@ pub(super) async fn call(
         }
         args = json!({"actions":steps});
     }
-    if name == "task_read_attachment" {
+    if matches!(name, "task_read_attachment" | "task_analyze_image") {
         // Файлы задач и почты находятся в едином хранилище. Доступ даёт только связь с задачей.
-        return using(app.state(), |p| {
+        let (dir, data, task_id) = using(app.state(), |p| {
             let task = p
                 .tasks
                 .iter()
@@ -191,24 +193,16 @@ pub(super) async fn call(
                 .iter()
                 .find(|f| args["part"] == f.id.to_string())
                 .ok_or("Вложение недоступно")?;
-            let image = matches!(
-                part.name.to_lowercase().rsplit('.').next(),
-                Some("jpg" | "jpeg" | "png")
-            );
-            let data = json!({"messages":[{"box":task.id,"id":task.id,"subject":task.fields.name,"parts":[part]}]});
-            mailbox::attachments::call(
-                &p.path,
-                &data,
-                task.id,
-                if image {
-                    "mail_analyze_image"
-                } else {
-                    "mail_read_attachment"
-                },
-                &args,
-            )
-            .map(Action::Data)
-        });
+            let data = json!({"messages":[{"box":task.id,"id":task.id,"parts":[part]}]});
+            Ok((p.path.clone(), data, task.id))
+        })?;
+        // OCR работает без блокировки профиля. Оригинал передаём только при запросе визуального анализа.
+        let mode = if name == "task_analyze_image" {
+            "mail_analyze_image"
+        } else {
+            "mail_read_attachment"
+        };
+        return mailbox::attachments::call(&dir, &data, task_id, mode, &args).map(Action::Data);
     }
     let id = Uuid::new_v4();
     let (tx, rx) = oneshot::channel();

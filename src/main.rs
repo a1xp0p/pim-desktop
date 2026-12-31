@@ -13,6 +13,7 @@ mod connectors;
 mod data;
 mod files;
 mod library;
+mod reader;
 mod mail;
 mod mcp;
 mod messenger;
@@ -912,6 +913,7 @@ fn main() {
             files::set_storage,
             library::library_totals,
             library::library_read,
+            library::read_image,
             notes::note_versions,
             notes::write_note,
             open_web_link,

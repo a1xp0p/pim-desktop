@@ -256,6 +256,7 @@ mod tests {
                     },
                     false,
                     None,
+                    &mut Trace::new(),
                 ))
                 .unwrap();
                 peer.join().unwrap();

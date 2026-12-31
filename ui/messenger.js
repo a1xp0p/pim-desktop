@@ -174,7 +174,9 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
    if(session!==s)return;
    const rooms=new Map();
    for(const [id,g] of Object.entries(r.groups))rooms.set('@'+id,g);
-   for(const u of r.users)if(u!==s.user)rooms.set(u,{name:u,members:[s.user,u]});
+   // В старых версиях сервера справочника имён нет. Адресатом всегда остаётся логин.
+   s.displayNames=new Map(Object.entries(r.displayNames||{}));
+   for(const u of r.users)if(u!==s.user)rooms.set(u,{name:s.displayNames.get(u)||u,members:[s.user,u]});
    const changed=JSON.stringify(s.rooms.get(s.to))!==JSON.stringify(rooms.get(s.to));
    if(extra.length||[...s.rooms.keys()].some(id=>!rooms.has(id))){
     const merged=new Map([...s.rows,...extra].filter(m=>rooms.has(channel(s,m))).map(m=>[m.seq,m]));
@@ -359,7 +361,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
  }
  function createGroup(s){
   const dialog=document.createElement('dialog');
-  dialog.innerHTML='<form class="internalForm"><h2>Новая группа</h2><label>Название<input name="title" maxlength="80" required></label><p>Вы и выбранные участники</p>'+[...s.rooms.keys()].filter(k=>!k.startsWith('@')).map(k=>'<label class="personCheck"><input name="member" type="checkbox" value="'+esc(k)+'">'+esc(k)+'</label>').join('')+'<div class="buttons"><button type="button">Отмена</button><button class="primary">Создать</button></div><p role="alert"></p></form>';
+  dialog.innerHTML='<form class="internalForm"><h2>Новая группа</h2><label>Название<input name="title" maxlength="80" required></label><p>Вы и выбранные участники</p>'+[...s.rooms.keys()].filter(k=>!k.startsWith('@')).map(k=>'<label class="personCheck"><input name="member" type="checkbox" value="'+esc(k)+'">'+esc(s.rooms.get(k).name)+'</label>').join('')+'<div class="buttons"><button type="button">Отмена</button><button class="primary">Создать</button></div><p role="alert"></p></form>';
   document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
   dialog.querySelector('button').onclick=()=>dialog.close();
   const form=dialog.firstChild,id=crypto.randomUUID();
@@ -420,7 +422,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
  function directory(){
   const s=session;
   if(!s?.online)return null;
-  return {server:new URL(s.address).origin,user:s.user,accounts:s.accounts,users:[...s.rooms.keys()].filter(k=>!k.startsWith('@')).sort()}
+  return {server:new URL(s.address).origin,user:s.user,accounts:s.accounts,displayNames:s.displayNames,users:[...s.rooms.keys()].filter(k=>!k.startsWith('@')).sort()}
  }
  return {settings,show,auto,directory,requests,select,session:()=>session,counts:()=>session?.counts||new Map(),group:()=>session&&createGroup(session),sync:()=>session&&sync(session),active:()=>!!session?.online,visible}
 }

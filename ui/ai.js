@@ -4,7 +4,7 @@ function aiTurns(messages,source,compare){
  const history=[];let previous_skills=[],excluded=0;
  for(let i=0;i+1<messages.length;i+=2){
   const q=messages[i],a=messages[i+1];
-  if(q.role!=='user'||a.role!=='assistant')continue;
+  if(q.role!=='user'||a.role!=='assistant'||a.failed)continue;
   const same=q.source===source&&a.source===source;
   if(same)previous_skills=a.skills||[];
   if(!same&&!compare){excluded++;continue}
@@ -213,7 +213,7 @@ function aiWorkspace(){
   extras.update(availableTemplates(),chat.stats);
   $('aiSelected').innerHTML=scope.map(id=>`<span><button data-goto="${id}" title="Открыть карточку">${labels[entry(id).kind]} · ${esc(entry(id).title||'Без темы')}</button><button data-drop="${id}" title="Убрать из контекста">×</button></span>`).join('')||'<small>Материалы не выбраны</small>';
   $('aiCatalog').textContent='Инструменты ИИ · '+db.allowed.length;
-  $('aiHint').textContent=$('aiDirect').checked?'Модель получит текст выбранных объектов, до 12 000 знаков на каждый. Вложения объектов исключены. Файлы, добавленные вручную, отправляются отдельно.':'Сначала только названия и ID. При разрешённом чтении модель может запросить текст.';
+  $('aiHint').textContent=$('aiDirect').checked?'Модель получит текст выбранных объектов, до 12 000 знаков на каждый. Вложения объектов исключены. У добавленных файлов по умолчанию читается текст локально.':'Сначала только названия и ID. При разрешённом чтении модель может запросить текст.';
   $('aiCurrent').disabled=!entry(currentId());
   materialList();
  }
@@ -243,7 +243,7 @@ function aiWorkspace(){
   const docs=[];
   for(const id of scope){
    const d=entry(id);
-   const text=d.kind==='file'&&!d.cardOnly?new TextDecoder().decode(await invoke('preview_file',{id})):d.text;
+   const text=d.kind==='file'&&!d.cardOnly?await invoke('library_read',{id,mode:'text'}):d.text;
    docs.push({...d,text:d.kind==='mail'?text:Array.from(text.slice(0,24000)).slice(0,12000).join('')});
   }
   return docs;
@@ -251,10 +251,31 @@ function aiWorkspace(){
  // Текстовое уточнение даёт только быстрый ответ в чат. Решение о записи
  // всегда привязано к отдельному одноразовому предложению Rust.
  function asksConfirmation(message){
-  if(message?.role!=='assistant'||message.outcome)return false;
+  if(message?.role!=='assistant'||message.failed||message.outcome)return false;
   const last=message.content.trim().split(/\n+/).at(-1).replace(/[*_]/g,'');
   return /(?:^|[.!?]\s+)(?:пожалуйста,?\s+)?(?:подтвердите|подтверждаете|нужно ваше подтверждение|жду (?:вашего )?подтверждения|прошу подтвердить|do you confirm|please confirm)(?:[\s?.,!:]|$)/iu.test(last)||
    /(?:^|[.!?]\s+)(?:продолжить|применить|выполнить|переместить|пометить|отправить|создать|подтверждаем|согласны)(?:\s+[^?]*)?\?$/iu.test(last)
+ }
+ // Для передачи используем только отдельный журнал Rust. В истории есть письма,
+ // названия материалов и локальные ошибки, которые нельзя брать из разметки чата.
+ function traceText(t){
+  return ['PIM Desktop · этап.шаг · время от начала запроса',...(t.dropped?['Пропущено ранних записей — '+t.dropped]:[]),...t.rows].join('\n')
+ }
+ function traceView(t,i){
+  if(!t?.rows?.length)return '';
+  const issue=t.rows.findLast(row=>row.includes(' · Ошибка · '));
+  return '<details class="aiTrace"><summary>Журнал запроса'+(t.issues?' · ошибок — '+t.issues:'')+'</summary>'+
+   '<button type="button" data-trace="'+i+'">Копировать обезличенный журнал</button><pre>'+esc(traceText(t))+'</pre></details>'+
+   (issue?'<small class="aiLog late">'+esc(issue)+'</small>':'')
+ }
+ // Имя файла восстанавливаем из текущего ящика только для просмотра на этом компьютере.
+ function localIssues(items){
+  if(!items?.length)return '';
+  return '<details class="aiTrace"><summary>Подробности ошибок · только для вас</summary>'+items.map(item=>{
+   const mail=item.id&&agenda.mail.entries().find(m=>m.id===item.id&&m.box===mailBox.value);
+   const file=mail?.parts?.find(p=>p.id===item.part);
+   return '<pre>'+esc([item.where,file?.name,item.reason].filter(Boolean).join('\n'))+'</pre>'
+  }).join('')+'</details>'
  }
  function conversation(){
   const area=$('aiConversation');
@@ -262,13 +283,13 @@ function aiWorkspace(){
    const events=chat.events.filter(e=>e.index===i),user=m.role==='user';
    const origin=!m.source?'Старая история':m.source==='mixed'?'Сравнение':m.source==='pim'?'PIM':
     m.source.startsWith('work:')?'Планирование':m.source.startsWith('mail:')?'Почта':m.source===mcpSelection()?.id?'1С':'Прежнее подключение 1С';
-   const body=user?esc(m.content):aiMarkdown(m.content,new Set(events.map(e=>e.id).filter(Boolean)));
-   return `<article class="${user?'aiUser':'aiAnswer'}"><b>${user?'Вы · '+esc(origin):esc(active()?.name||'ИИ')}</b><div>${body}</div></article>`+
+   const body=user||m.failed?esc(m.content):aiMarkdown(m.content,new Set(events.map(e=>e.id).filter(Boolean)));
+   return `<article class="${user?'aiUser':'aiAnswer'}"><b>${user?'Вы · '+esc(origin):m.failed?'Ошибка PIM':esc(active()?.name||'ИИ')}</b><div>${body}</div></article>`+traceView(m.trace,i)+localIssues(m.local)+
     events.map(e=>`<small class="aiLog">${esc(e.label)} ${e.id?`<button data-open="${esc(e.id)}">Открыть →</button>`:''}</small>`).join('')
   }).join('')||
    `<div class="aiWelcome"><div>✧</div><h1>Помощник PIM</h1><p>${active()?'Выберите материалы справа или начните с вопроса.':'Добавьте подключение к модели, чтобы начать диалог.'}</p>
    ${active()?['Составь план по выбранным задачам','Сделай краткую выжимку из заметок','Подготовь черновик ответа на письмо'].map(t=>`<button data-prompt="${t}">${t}</button>`).join(''):'<button class="primary" data-setup>＋ Подключить модель</button>'}</div>`;
-  area.querySelectorAll('article').forEach((el,i)=>{if(chat.messages[i]?.role==='assistant')dataAI.citations(el,chat.messages[i].content)});
+  area.querySelectorAll('article').forEach((el,i)=>{if(chat.messages[i]?.role==='assistant'&&!chat.messages[i].failed)dataAI.citations(el,chat.messages[i].content)});
   const last=chat.messages.at(-1);
   if(asksConfirmation(last)&&last.source!=='mixed'){
    const answers=document.createElement('div');answers.className='aiButtons';
@@ -305,6 +326,7 @@ function aiWorkspace(){
   $('aiCross').checked=false;
   $('aiMailHint').hidden=!mailBox.value;
   isolation();
+  if(chat.messages.some(m=>m.local?.length))conversation();
   if(mailBox.value&&!db.allowed.some(n=>n.startsWith('mail_')))permissions()
  };
  function isolation(){
@@ -500,7 +522,7 @@ function aiWorkspace(){
    record(label,result);info(label);
   }catch(e){
    if(send)answer.outcome='Отправка не подтверждена. Проверьте «Исходящие» и доставку перед повтором.';
-   record(answer.outcome);info(String(e),true)
+   record(answer.outcome);record('Ошибка подтверждения · '+String(e));info(String(e),true)
   }
   finally{busy=false;lockDecision(false);render();await save().catch(fail);$('aiInput').focus()}
  }
@@ -520,20 +542,38 @@ function aiWorkspace(){
   const content=$('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':extras.names().length?'Проанализируй вложения':'');if(!content)return;
   busy=true;$('aiWorkspace').inert=true;info('Ожидание ответа…');
   try{
-   const req=await request(true);
-   req.history.push({role:'user',content:aiQuery(content,req.scope,req.mcp)});
-   $('aiStop').hidden=false;
+   let req,reply;
    const start=performance.now();
-   const result=await invoke('ai_ask',{request:req});
+   try{
+    req=await request(true);
+    req.history.push({role:'user',content:aiQuery(content,req.scope,req.mcp)});
+    $('aiStop').hidden=false;
+    reply=await invoke('ai_ask',{request:req,diagnostics:true});
+   }catch(e){
+    // Ошибка подготовки материалов или передачи в Rust возникает до возврата журнала.
+    const phase=$('aiStop').hidden?'Подготовка материалов':'Обмен с PIM';
+    reply={error:String(e),trace:{issues:1,dropped:0,rows:['+'+Math.round(performance.now()-start)+' мс · 0.0 · '+phase+' · Ошибка · подробности доступны только локально']}};
+   }
+   const {result,error,trace,local}=reply;
+   if(!result){
+    // Неудачная попытка видна при повторном открытии, но не попадает в контекст модели.
+    const source=req?.source;
+    if(!chat.messages.length)chat.title=Array.from(content).slice(0,55).join('');
+    chat.messages.push({role:'user',source,content},{role:'assistant',source,content:error||'Запрос прерван',failed:true,trace,local});
+    chat.at=Math.floor(Date.now()/1000);
+    db.chats=[chat,...db.chats.filter(c=>c!==chat)];
+    render();info('Запрос остановлен. Текст оставлен для исправления и повтора.',true);
+    await save();return
+   }
    chat.stats={...result.usage,model:req.model.model,ms:performance.now()-start,calls:result.log.filter(k=>!k.startsWith('skill/')).length,items:scope.length,files:req.files.length};
    if(!chat.messages.length)chat.title=Array.from(content).slice(0,55).join('');
    const source=req.source,skills=result.log.filter(k=>k.startsWith('skill/')).map(k=>k.slice(6));
-   chat.messages.push({role:'user',content,source},{role:'assistant',source,skills,meter:result.usage.meter,content:result.text||'Подготовлено предложение для проверки.',outcome:result.proposal?'Предложение не подтверждено · '+result.proposal.tool:undefined});
+   chat.messages.push({role:'user',content,source},{role:'assistant',source,skills,trace,local,meter:result.usage.meter,content:result.text||'Подготовлено предложение для проверки.',outcome:result.proposal?'Предложение не подтверждено · '+result.proposal.tool:undefined});
    if(result.usage.stop)record('Завершение · '+result.usage.stop);
    for(const id of scope)record(labels[entry(id).kind]+' · '+entry(id).title,{kind:entry(id).kind,item:entry(id)});
    for(const name of extras.names())record('Вложение · '+name);
    extras.clear();
-   for(const k of result.log)record(k.startsWith('skill/')?'Навык · '+k.slice(6):'Вызов · '+k);
+   for(const skill of skills)record('Навык · '+skill);
    chat.at=Math.floor(Date.now()/1000);
    db.chats=[chat,...db.chats.filter(c=>c!==chat)];db.last=chat.model;
    $('aiInput').value='';info('');render();
@@ -576,6 +616,10 @@ function aiWorkspace(){
  $('aiConversation').onclick=run(async e=>{
   const b=e.target.closest('button');if(!b)return;
   const d=b.dataset;
+  if(d.trace!==undefined){
+   await navigator.clipboard.writeText(traceText(chat.messages[Number(d.trace)].trace));
+   info('Журнал скопирован без текста диалога и параметров команд.');return
+  }
   if(d.web)return invoke('open_web_link',{address:d.web});
   if(d.image){
    const img=new Image();
@@ -626,6 +670,9 @@ function aiWorkspace(){
  // Индикатор не содержит параметры вызовов или данные базы.
  window.__TAURI__.event.listen('ai-progress',({payload:p})=>{
   if(busy)info('Этап '+p.stage+' · '+(p.checkpoint?'Подведение итогов этапа':p.finish?'Итоговый ответ':'Шаг '+p.step+' из '+p.limit)+' · вызовов '+p.calls+' · вход ≈ '+p.estimate+' токенов'+(p.warning?' · близко к бюджету':''));
+ }).catch(()=>{});
+ window.__TAURI__.event.listen('ai-tool-progress',({payload:p})=>{
+  if(busy)info('Этап '+p.stage+' · шаг '+p.step+' · выполняется '+p.tool);
  }).catch(()=>{});
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));
  return {
@@ -690,7 +737,10 @@ function aiWorkspace(){
   const first=items.find(d=>d.kind==='task');add(first.id);
   const req=await request();if(req.scope.length!==1||req.scope[0].id!==first.id)throw Error('ai scope');
   const files=new DataTransfer();files.items.add(new File(['fixture'],'sample.txt'));$('aiPickFiles').files=files.files;$('aiPickFiles').onchange();
-  if((await request()).files[0].data!=='fixture')throw Error('AI file');extras.clear();
+  const uploaded=(await request()).files[0];
+  if(uploaded.kind!=='local'||atob(uploaded.data)!=='fixture')throw Error('AI local file');
+  $('aiFilesList').querySelector('[data-original]').click();
+  if((await request()).files[0].data!=='fixture')throw Error('AI original file');extras.clear();
   let compared=0;
   await aiCompare({name:'Демо',steps:32},popup,async q=>{
    if(q.mcp||q.files.length||q.allowed.join()!=='read'||q.history.length!==1||q.rules||q.model.economy.mode!==['classic','balanced'][compared++])throw Error('AI mixed data');
@@ -709,7 +759,10 @@ function aiWorkspace(){
   const plan=await invoke('ai_preview',{request:{...req,model:{id:uid(),model:'test',url:presets.OpenAI},history:[{role:'user',content:'Пример'}]}});
   if(plan.steps!==256||!plan.estimate)throw Error('AI preview');
   const before=tasks.length;
-  const demo=await invoke('ai_ask',{request:{...req,work_access:true,allowed:['pim_plan','task_search','task_create','task_create_subtask'],model:{id:uid(),model:'test',url:'https://work-test.invalid/chat/completions'},history:[{role:'user',content:'План'}]}});
+  const {result:demo,trace}=await invoke('ai_ask',{diagnostics:true,request:{...req,work_access:true,allowed:['pim_plan','task_search','task_create','task_create_subtask'],model:{id:uid(),model:'test',url:'https://work-test.invalid/chat/completions'},history:[{role:'user',content:'План'}]}});
+  if(!traceText(trace).includes('task_search')||!traceView(trace,1).includes('data-trace')||traceText(trace).includes('План'))throw Error('AI trace');
+  const failure=await invoke('ai_ask',{diagnostics:true,request:{...req,allowed:[],model:{id:uid(),model:'test',url:'https://work-test.invalid/chat/completions'},history:[]}});
+  if(!failure.error||!failure.trace.issues||aiTurns([{role:'user'},{role:'assistant',failed:true}],null,true).history.length)throw Error('AI failure trace');
   proposal(demo.proposal);
   if(document.querySelectorAll('#aiDecision .aiStep').length!==2||!$('aiApprove')||!$('aiReject')||tasks.length!==before)throw Error('Work confirmation');
   await invoke('ai_decide',{token:pending.token,approve:false});

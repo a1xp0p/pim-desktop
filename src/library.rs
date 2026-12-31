@@ -15,10 +15,15 @@ pub(super) async fn library_read(app: tauri::AppHandle, id: Uuid, mode: String) 
             )
             .map(Value::String)
             .map_err(|e| format!("Проверьте страницу и языковой пакет OCR Windows · {e}")),
+            key if key.starts_with("read:") => {
+                let args: Value =
+                    serde_json::from_str(&key[5..]).map_err(|_| "Проверьте параметры чтения")?;
+                Ok(reader::result(&name, &bytes, &args))
+            }
             "sheet" => {
                 use calamine::Reader;
                 // Сначала проверяем лимит распаковки, общий с просмотром вложений.
-                ai::document_text(&name, &bytes)?;
+                reader::text(&name, &bytes)?;
                 let mut book = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes))
                     .map_err(|e| e.to_string())?;
                 let sheet = book
@@ -31,7 +36,7 @@ pub(super) async fn library_read(app: tauri::AppHandle, id: Uuid, mode: String) 
                     .collect();
                 Ok(json!(rows))
             }
-            "text" => Ok(json!(ai::document_text(&name, &bytes)?)),
+            "text" => Ok(json!(reader::text(&name, &bytes)?)),
             key if key.starts_with("media:") => {
                 use base64::Engine;
                 use std::io::{Cursor, Read};
@@ -75,13 +80,57 @@ pub(super) async fn library_read(app: tauri::AppHandle, id: Uuid, mode: String) 
     .map_err(|e| e.to_string())?
 }
 
+// Для снимков из заметок WebView передаёт байты выбранного изображения без пути.
+#[tauri::command]
+pub(super) async fn read_image(request: tauri::ipc::Request<'_>) -> Result<Value> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Нет изображения".into());
+    };
+    let offset = request
+        .headers()
+        .get("x-offset")
+        .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
+        .unwrap_or_default();
+    let data = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        reader::result("image.png", &data, &json!({"offset":offset}))
+    })
+    .await
+    .map_err(|_| "Ошибка чтения изображения".into())
+}
+
+#[cfg(windows)]
+pub(crate) fn pdf_count(bytes: &[u8]) -> Option<usize> {
+    use windows::{
+        Data::Pdf::PdfDocument,
+        Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
+    };
+    let input = InMemoryRandomAccessStream::new().ok()?;
+    let writer = DataWriter::CreateDataWriter(&input).ok()?;
+    writer.WriteBytes(bytes).ok()?;
+    writer.StoreAsync().ok()?.join().ok()?;
+    writer.DetachStream().ok()?;
+    input.Seek(0).ok()?;
+    Some(
+        PdfDocument::LoadFromStreamAsync(&input)
+            .ok()?
+            .join()
+            .ok()?
+            .PageCount()
+            .ok()? as usize,
+    )
+}
+
 // Распознаём в памяти средствами Windows. Документ не передаётся по сети.
 // Для PDF декодируем только запрошенную страницу, а не весь скан.
 #[cfg(windows)]
-fn ocr(bytes: &[u8], pdf: bool, index: u32) -> windows::core::Result<String> {
+pub(crate) fn ocr(bytes: &[u8], pdf: bool, index: u32) -> windows::core::Result<String> {
     use windows::{
         Data::Pdf::PdfDocument,
-        Graphics::Imaging::BitmapDecoder,
+        Graphics::Imaging::{
+            BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform,
+            ColorManagementMode, ExifOrientationMode,
+        },
         Media::Ocr::OcrEngine,
         Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
     };
@@ -95,15 +144,44 @@ fn ocr(bytes: &[u8], pdf: bool, index: u32) -> windows::core::Result<String> {
         let doc = PdfDocument::LoadFromStreamAsync(&input)?.join()?;
         let page = doc.GetPage(index.saturating_sub(1))?;
         let out = InMemoryRandomAccessStream::new()?;
-        page.RenderToStreamAsync(&out)?.join()?;
+        // Ограничиваем размер ещё до рендеринга. Для A4 увеличиваем разрешение мелкого текста.
+        let size = page.Size()?;
+        let scale = (OcrEngine::MaxImageDimension()?.min(2600) as f32
+            / size.Width.max(size.Height))
+        .min(2.0);
+        let options = windows::Data::Pdf::PdfPageRenderOptions::new()?;
+        options.SetDestinationWidth(((size.Width * scale) as u32).max(1))?;
+        options.SetDestinationHeight(((size.Height * scale) as u32).max(1))?;
+        page.RenderWithOptionsToStreamAsync(&out, &options)?
+            .join()?;
         out.Seek(0)?;
         out
     } else {
         input
     };
-    let bitmap = BitmapDecoder::CreateAsync(&image)?
-        .join()?
-        .GetSoftwareBitmapAsync()?
+    let decoder = BitmapDecoder::CreateAsync(&image)?.join()?;
+    // Не декодируем огромные битовые карты из небольшого сжатого файла.
+    let max = OcrEngine::MaxImageDimension()?;
+    let (w, h) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
+    if u64::from(w) * u64::from(h) > 80_000_000 {
+        return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+            0x80070057u32 as i32,
+        )));
+    }
+    let transform = BitmapTransform::new()?;
+    if w.max(h) > max {
+        let scale = max as f64 / w.max(h) as f64;
+        transform.SetScaledWidth(((w as f64 * scale) as u32).max(1))?;
+        transform.SetScaledHeight(((h as f64 * scale) as u32).max(1))?;
+    }
+    let bitmap = decoder
+        .GetSoftwareBitmapTransformedAsync(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Ignore,
+            &transform,
+            ExifOrientationMode::RespectExifOrientation,
+            ColorManagementMode::DoNotColorManage,
+        )?
         .join()?;
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
     Ok(engine.RecognizeAsync(&bitmap)?.join()?.Text()?.to_string())

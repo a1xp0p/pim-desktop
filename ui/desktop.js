@@ -159,7 +159,7 @@ function desktopWorkspace(){
   const binding=`<label>Аккаунт PIM · ${esc(directory?.server||'войдите в Настройки → Профиль → Сервер PIM')}
    <select name="pimChoice"><option value="">Без привязки</option>
    ${old&&!current?`<option value="@keep" selected>${esc(old)} · ${esc(server)} (сохранить)</option>`:''}
-   ${users.map(u=>`<option value="${esc(u)}" ${current&&old===u?'selected':''}>${esc(u)}</option>`).join('')}</select></label>`;
+   ${users.map(u=>`<option value="${esc(u)}" ${current&&old===u?'selected':''}>${esc(directory.displayNames?.get(u)?directory.displayNames.get(u)+' · '+u:u)}</option>`).join('')}</select></label>`;
   const editor=contactEditor(p,prefs,binding);
   const form=agenda.modal(id?'Изменить контакт':'Добавить контакт',`<label>Имя<input name="title" value="${esc(p.name||'')}" required maxlength="80" ${id===people[0].id?'readonly':''}></label><label>Категория<select name="cat">${catOptions(p.cat||cats[0].id)}</select></label>${editor.html}<label>Предпочтительный канал<select name="preferred"><option value="">Первый доступный</option>${options(prefs.channels,p.routes?.preferred)}</select></label>`,async v=>{
    const {title,description,cat,pimChoice,preferred}=v;
@@ -319,7 +319,7 @@ function desktopWorkspace(){
   for(const m of agenda.mail.entries())if(m.remote&&!m.read&&!['trash','draft','outbox'].includes(m.folder)){
    const address=m.from.toLowerCase();mailCounts.set(address,(mailCounts.get(address)||0)+1)
   }
-  const rows=people.filter(p=>(!filter||filter==='pim'&&loginOf(p)||addressesOf(p,filter,true).length)&&[p.name,p.description,catName(p.cat),...Object.values(p.routes),...(p.fields||[]).filter(f=>!f.archived).map(f=>f.value)].join(' ').toLowerCase().includes(term));
+  const rows=people.filter(p=>(!filter||filter==='pim'&&loginOf(p)||addressesOf(p,filter,true).length)&&[p.name,s?.displayNames?.get(loginOf(p)),p.description,catName(p.cat),...Object.values(p.routes),...(p.fields||[]).filter(f=>!f.archived).map(f=>f.value)].join(' ').toLowerCase().includes(term));
   if(!inside&&!rows.some(p=>p.id===who)){who=rows.find(p=>p!==people[0])?.id||rows[0]?.id||'';channel=''}
   // Привязка логина проверена для текущего сервера. Группы статуса не имеют.
   const row=(attr,name,label,n,on,id)=>`<button ${attr} class="peerRow ${on?'active':''} ${n?'unread':''}"><span>${id&&s?.online&&s.present?.has(id)?'<i class="peerOnline" role="img" aria-label="В сети PIM" title="В сети PIM"></i>':''}${esc(name)}${n?' · '+n:''}</span><small>${esc(label)}</small></button>`;
@@ -327,10 +327,10 @@ function desktopWorkspace(){
    const id=loginOf(p),current=inside?!!id&&s.to===id:who===p.id;
    const c=current&&!inside?channel:talk.last?.[p.id]||p.routes.preferred;
    const label=(current&&inside||filter==='pim'||c==='pim'&&id)?'PIM':prefs.channels.find(x=>x.id===c)?.name||available(p)[0]?.name||(id?'PIM':'—');
-   return row(`data-who="${p.id}" ${id?`data-pim-peer="${esc(id)}"`:""}`,p.name,label,(unread.get(p.id)||0)+(counts.get(id)||0)+prefs.channels.filter(c=>c.method==='email').flatMap(c=>addressesOf(p,c.id,true)).reduce((n,a)=>n+(mailCounts.get(a.toLowerCase())||0),0),current,id)
+   return row(`data-who="${p.id}" ${id?`data-pim-peer="${esc(id)}"`:""}`,s?.displayNames?.get(id)||p.name,label,(unread.get(p.id)||0)+(counts.get(id)||0)+prefs.channels.filter(c=>c.method==='email').flatMap(c=>addressesOf(p,c.id,true)).reduce((n,a)=>n+(mailCounts.get(a.toLowerCase())||0),0),current,id)
   }).join('');
   const list=$('internalList');if(!list||!s)return;
-  list.innerHTML=(!filter||filter==='pim')?[...s.rooms].filter(([id,g])=>!peer(s,id)&&g.name.toLowerCase().includes(term)).sort(([a],[b])=>Number(a.startsWith('@'))-Number(b.startsWith('@'))).map(([id,g])=>row(`data-room="${esc(id)}"`,g.name,id.startsWith('@')?'Группа':'PIM',counts.get(id),inside&&s.to===id,id)).join(''):'';
+  list.innerHTML=(!filter||filter==='pim')?[...s.rooms].filter(([id,g])=>!peer(s,id)&&(g.name.toLowerCase().includes(term)||!id.startsWith('@')&&id.toLowerCase().includes(term))).sort(([a],[b])=>Number(a.startsWith('@'))-Number(b.startsWith('@'))).map(([id,g])=>row(`data-room="${esc(id)}"`,g.name,id.startsWith('@')?'Группа':'PIM',counts.get(id),inside&&s.to===id,id)).join(''):'';
   chats.requests()
  }
  function renderTalk(internal=false){
