@@ -55,6 +55,15 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
  const period=()=>Number.isInteger(prefs.pollSeconds)&&prefs.pollSeconds>=1&&prefs.pollSeconds<=3600?prefs.pollSeconds:3;
  let session=null,connecting=false;
  const api=request=>invoke('messenger',{request});
+ const calls=pimCalls((s,command)=>session===s?api({op:'call',command}):Promise.reject('AUTH'));
+ // Долгий интервал синхронизации задач не должен скрывать короткий входящий звонок.
+ setInterval(async()=>{
+  const s=session;
+  if(!s?.online||s.blocked||!s.hasCalls||s.checkingCalls||period()<=4)return;
+  s.checkingCalls=true;
+  try{const rooms=await api({op:"call",command:{action:"list"}});if(s===session)calls.update(s,rooms)}
+  catch{}finally{s.checkingCalls=false}
+ },3000);
  const visible=()=>!$('hubView').hidden&&$('internalList')?.dataset.active==='yes';
  const channel=(s,m)=>m.to===s.user?m.from:m.to;
  async function trustText(ca){
@@ -111,7 +120,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
     s.leaving=true;
     try{if(s.remember)await api({op:'forget'})}
     catch(err){s.leaving=false;throw err}
-    clearTimeout(s.timer);session=null;document.body.classList.remove('hasServer');
+    calls.close();clearTimeout(s.timer);session=null;document.body.classList.remove('hasServer');
     $('talkNav').textContent='Коммуникации';$('talkNav').title='';
     await api({op:'logout'});if($('signOut'))settings()
    });return
@@ -160,6 +169,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
    }
    const r=await api({op:'sync',after:s.cursor});
    if(session!==s)return;
+   s.hasCalls=Array.isArray(r.calls);calls.update(s,r.calls);
    const extra=await previousMessages(s,r,api);
    if(session!==s)return;
    const rooms=new Map();
@@ -191,6 +201,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
    if(session===s&&$('internalList'))contacts(s,s.counts);
    // После перезапуска сервера старый ключ недействителен. Один раз
    // обновляем его, а при отказе пароля прекращаем автоматические входы.
+   if(['AUTH','REVOKED'].includes(String(err)))calls.close();
    if(String(err)==='REVOKED'){
     s.blocked=true;s.error='Сеанс отозван администратором. Войдите заново.';
     if(s.remember){await api({op:'forget'});s.remember=false}
@@ -284,6 +295,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   const form=body.lastChild,input=form.firstChild;
   const members=document.createElement('div');members.className='buttons channelTabsPim';
   $('talkActions').append(members);
+  calls.buttons(members,s,to);
   if(to.startsWith('@')){
    const info=document.createElement('span');info.className='groupMembers';
    info.textContent=g.members.join(' · ')+(g.owner?'':' · Владелец не назначен');body.prepend(info)

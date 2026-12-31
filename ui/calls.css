@@ -1,0 +1,20 @@
+/* Независимое окно не прерывает работу с задачами и сообщениями. */
+.pimCall[hidden],.pimCall [hidden]{display:none!important}
+.pimCall{position:fixed;z-index:10000;right:16px;bottom:18px;width:min(670px,calc(100vw - 32px));max-height:88dvh;overflow:auto;box-sizing:border-box;border:1px solid #345461;background:#112c36;color:#f6fafb;border-radius:20px;box-shadow:0 12px 45px #001a2840;padding:18px;font:14px/1.45 system-ui;text-align:left;overflow-wrap:anywhere}
+.pimCall .pcTop,.pcControls,.pcUsers{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pimCall .pcTop{justify-content:space-between;font-size:17px}
+.pimCall .pcInfo{color:#b4d6da;margin:8px 0;font-size:13px}
+.pimCall button,.pimCall select{background:#244751;color:white;border:1px solid #42616a;border-radius:10px;padding:8px 12px;min-height:36px;font:inherit;cursor:pointer;white-space:normal;width:auto}
+.pimCall button:hover{filter:brightness(1.2)}
+.pimCall button.pcEnd{background:#bd394b;border-color:#da6574}
+.pimCall button.pcYes{background:#14765d;border-color:#3b987e}
+.pcGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:6px}
+.pcGrid>div{position:relative;background:#081e27;border-radius:12px;overflow:hidden}
+.pcGrid video{display:block;width:100%;max-height:50dvh;object-fit:contain}
+.pcGrid span{position:absolute;bottom:6px;left:8px;padding:3px 8px;border-radius:6px;background:#102123ca}
+.pcUsers{margin:10px 0}
+.pcUsers span{padding:4px 8px;border-radius:10px;background:#193b45}
+.pcUsers button{font-size:11px;margin-left:5px;padding:3px;min-height:24px}
+.pimCall.pcMini{width:min(380px,calc(100vw - 32px));padding:10px}
+.pcMini .pcGrid,.pcMini .pcUsers,.pcMini .pcControls,.pcMini .pcInfo{display:none}
+@media(max-width:540px){.pimCall{padding:12px;font-size:13px}.pcGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.pcGrid>div:only-child{grid-column:1/-1}.pimCall button{padding:8px}.pcControls{gap:5px}}

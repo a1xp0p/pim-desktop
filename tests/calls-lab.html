@@ -1,0 +1,70 @@
+<!doctype html><meta charset="utf-8"><body><script>
+/*client*/
+// Локальный тест с искусственными камерой и микрофоном Chromium, независимые сеансы PIM.
+let ports=[],count=3;/*ports*/
+const wait=ms=>new Promise(r=>setTimeout(r,ms)), log=[];
+async function run(){
+ const api=async (op,data={})=>{
+  const res=await fetch('/v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...data})});
+  if(!res.ok)throw Error(op+' '+res.status+' '+await res.text());return res.json()
+ };
+ const clients=[],voice=ports.length>0;
+ for(const user of (voice?['alice','bob']:['alice','bob','eve','dave','irene','fred'].slice(0,count))){
+  const s={user,...await api('login',{user,password:'lab'})},port=ports[clients.length];
+  const calls=pimCalls(async(s,command)=>{
+   const reply=await api('call',{token:s.token,command});
+   if(port&&reply.sdp)reply.sdp=reply.sdp.replaceAll('127.0.0.1 '+location.port+' typ','127.0.0.1 '+port+' typ');
+   return reply
+  });
+  calls.update(s,[]);clients.push({s,calls})
+ }
+ const id=crypto.randomUUID();
+ if(!voice)await api('group',{token:clients[0].s.token,id,name:'Test',members:clients.slice(1).map(x=>x.s.user)});
+ for(const {s,calls} of clients){
+  const [room]=(await api('sync',{token:s.token,after:0})).calls;
+  await calls.begin(s,voice?'bob':'@'+id,!voice,room);
+  if(!calls.state())throw Error(document.body.innerText);
+  if(voice)calls.state().mode.value=0
+ }
+ const snapshot=async c=>[...(await c.pc.getStats()).values()].filter(x=>x.type==='inbound-rtp');
+ if(voice){
+  await wait(5500);
+  for(const client of clients)client.before=(await snapshot(client.calls.state())).find(x=>x.kind==='audio')
+ }
+ await wait(10000);
+ for(const {s,calls,before} of clients){
+  const c=calls.state(),stats=await snapshot(c);
+  const media=stats.map(x=>[x.kind,x.bytesReceived,x.framesDecoded??x.totalSamplesReceived]);
+  if(voice){
+   const a=stats.find(x=>x.kind==='audio');
+   if(!a||!before||a.packetsReceived<=before.packetsReceived)throw Error('После ограничения звук не поступает');
+   log.push([s.user,c.pc.connectionState,media,{packets:a.packetsReceived-before.packetsReceived,lost:a.packetsLost-before.packetsLost,concealed:Math.round(1000*(a.concealedSamples-before.concealedSamples)/(a.totalSamplesReceived-before.totalSamplesReceived))/10}])
+  }else log.push([s.user,c.pc.connectionState,media])
+ }
+ // В большой группе SFU намеренно ограничивает подписки на слабом канале.
+ if(log.some(([,state,m])=>state!=='connected'||(count<=3||voice?
+  m.length!==(voice?1:4)||m.some(x=>!x[1]||!x[2]):
+  !m.some(x=>x[0]==='audio'&&x[2])||!m.some(x=>x[0]==='video'&&x[2]))))throw Error('Проверка потоков');
+ if(!voice&&count===3){
+  const a=clients[0].calls.state();
+  // Вместо захвата рабочего стола подставляем искусственный экран. Проверяем смену дорожки.
+  const canvas=document.createElement("canvas");canvas.width=640;canvas.height=360;
+  const g=canvas.getContext("2d");let tick=0;
+  const timer=setInterval(()=>{g.fillStyle=tick++%2?"blue":"green";g.fillRect(0,0,640,360)},125);
+  navigator.mediaDevices.getDisplayMedia=async()=>canvas.captureStream(8);
+  if(!a.share)throw Error("Нет кнопки демонстрации");
+  a.share.click();await wait(4000);
+  const remote=clients[1].calls.state();
+  if(a.kind!=="screen"||!remote.room.people.some(p=>p.screen)||!(await snapshot(remote)).some(x=>x.frameWidth===640&&x.framesDecoded>0))throw Error("Демонстрация");
+  a.share.click();clearInterval(timer);await wait(800);
+  if(a.picture)throw Error("Остановка показа");
+  log.push("screen");
+  a.pc.close();await wait(12500);
+  if(a.pc.connectionState!=='connected'||!(await snapshot(a)).some(x=>x.kind==='audio'&&x.bytesReceived))throw Error('Восстановление');
+  log.push('reconnected')
+ }
+ for(const {calls} of clients.reverse())await calls.leave();
+ log.push('PASS')
+}
+run().catch(e=>log.push(String(e),e.stack,document.body.innerText)).finally(()=>fetch('/done',{method:'POST',body:JSON.stringify(log)}))
+</script>

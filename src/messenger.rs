@@ -96,6 +96,8 @@ async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Resul
         return Err(match response.status().as_u16() {
             401 => "AUTH",
             403 => "REVOKED",
+            409 => "Участник занят или конференция заполнена",
+            503 => "Медиасервер недоступен. Проверьте UDP-порт PIM",
             429 => "Слишком много попыток. Подождите минуту.",
             422 | 404 if chat_file => "Для файлов чата обновите pim-server до 0.8.12",
             400 | 413 | 422 => "Проверьте адресата и размер сообщения",
