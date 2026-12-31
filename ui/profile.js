@@ -17,8 +17,9 @@ function restoreView(profile){
 }
 async function profileSettings(body,right){
  const call=(action,path='',work='')=>invoke('profile_transfer',{action,path,work,layout:Object.fromEntries(layoutKeys.map(k=>[k,localStorage.getItem(k)]))});
- const info=await call('info');
- if(!$('hubLeft').querySelector('[data-page=profile].active'))return;
+ // В изолированной самопроверке операции переноса профиля заблокированы.
+ const info=testingMode?{path:'Тестовый профиль',work:''}:await call('info');
+ if(!body.isConnected)return;
  right.innerHTML=`<div class="cap">Текущий профиль</div><p class="letterText">${esc(info.path)}</p><div class="cap">Рабочая папка</div><p class="letterText">${esc(info.work)}</p><hr>
  <p>Профиль содержит письма, вложения, переписку, снимки, настройки и индексы. Файлы из рабочей папки и секреты Windows не копируются.</p>
  <p>Копия не зашифрована. Храните её в защищённом месте. На другом ПК заново задайте пароли и ключи API.</p>`;

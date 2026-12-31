@@ -3,9 +3,9 @@
 // В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
 function desktopWorkspace(){
  const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
- const pages={tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',internal:'Сервер PIM',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',automation:'Автоматизация ИИ',planning:'Интеллектуальное планирование',profile:'Профиль',updates:'Обновления'};
+ const pages={profile:'Профиль',tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',automation:'Автоматизация ИИ',planning:'Интеллектуальное планирование',updates:'Обновления'};
  const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
- let section='',page='tasks',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
+ let section='',page='profile',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
  const chats=internalMessenger(left,body,right,run,renderTalk,prefs,()=>save(),contacts,internalHeader);
  const save=()=>agendaSave('preferences',prefs);
@@ -156,7 +156,7 @@ function desktopWorkspace(){
   const directory=chats.directory(),old=p.routes?.pimLogin,server=p.routes?.pimServer;
   const users=directory?(id===people[0].id?[directory.user]:directory.users):[];
   const current=directory?.server===server&&users.includes(old);
-  const binding=`<label>Аккаунт PIM · ${esc(directory?.server||'войдите в Настройки → Сервер PIM')}
+  const binding=`<label>Аккаунт PIM · ${esc(directory?.server||'войдите в Настройки → Профиль → Сервер PIM')}
    <select name="pimChoice"><option value="">Без привязки</option>
    ${old&&!current?`<option value="@keep" selected>${esc(old)} · ${esc(server)} (сохранить)</option>`:''}
    ${users.map(u=>`<option value="${esc(u)}" ${current&&old===u?'selected':''}>${esc(u)}</option>`).join('')}</select></label>`;
@@ -195,7 +195,7 @@ function desktopWorkspace(){
  const transport=messageChannels(prefs,()=>talk,save,()=>{if(section==='talk')refreshMessages()},contact);
  function settings(key){
   $('talkActions').replaceChildren();assistant.detach();page=key;body.innerHTML='';right.innerHTML='';body.onclick=right.onclick=null;
-  left.innerHTML='<h2>Настройки</h2>'+Object.entries(pages).map(([k,label])=>`<button data-page="${k}" class="${k===key?'active':''} ${['tools','automation'].includes(k)?'nested':''}">${k==='ai'?'⌄ ':''}${label}</button>`).join('');
+  left.innerHTML='<h2>Настройки</h2>'+Object.entries(pages).map(([k,label])=>`<button data-page="${k}" class="${k===key?'active':''} ${['tools','automation','planning'].includes(k)?'nested':''}">${k==='ai'?'⌄ ':''}${label}</button>`).join('');
   left.onclick=e=>{const b=e.target.closest('[data-page]');if(!b)return;
    if(b.dataset.page==='ai'&&page==='ai'){const sub=left.querySelector('.nested');const hidden=!sub.hidden;left.querySelectorAll('.nested').forEach(n=>n.hidden=hidden);b.textContent=(sub.hidden?'› ':'⌄ ')+pages.ai;return}
    settings(b.dataset.page)
@@ -203,7 +203,7 @@ function desktopWorkspace(){
   $('hubTitle').textContent=pages[key];
   right.innerHTML='<div class="cap">Настройки</div><h2>'+pages[key]+'</h2>';
   if(key==='planning')return work.settings(body,save);
-  if(key==='internal')return chats.settings();
+
   if(key==='updates'){updates.mount(body,right);return}
   if(key==='ai'||key==='tools'||key==='automation'){
    right.innerHTML+='<p>Профили моделей и правила помощника сохраняются на этом компьютере. Ключи находятся в диспетчере учётных данных Windows.</p>';
@@ -214,7 +214,13 @@ function desktopWorkspace(){
    body.innerHTML=`<button class="outline" id="setOption">${data?'Хранение файлов':'Настроить столбцы таблицы'}</button>`;
    $('setOption').onclick=()=>$(data?'storageSettings':'configure').click();
   }
-  if(key==='profile')return run(profileSettings)(body,right);
+  if(key==='profile'){
+   // При смене сеанса обновляем только подключение, сохраняя введённые пути профиля.
+   body.innerHTML='<h3>Сервер PIM</h3><div id="profileServer"></div><hr><div id="profileTransfer"></div>';
+   right.innerHTML='<div id="profilePaths"></div><div id="profilePolling"></div>';
+   chats.settings();
+   return run(profileSettings)($('profileTransfer'),$('profilePaths'));
+  }
   if(key==='data')records.manager(body.appendChild(document.createElement('div')));
   if(key==='categories')categoryPanel();
   if(key==='calendar'||key==='mail'){
@@ -561,6 +567,12 @@ function desktopWorkspace(){
   $('agendaDialog').querySelector('form').requestSubmit();
   for(let i=0;i<150&&$('agendaDialog').open;i++)await new Promise(ok=>setTimeout(ok,20));
   if($('agendaDialog').open||cats.some(c=>c.id===parent||c.parent===parent))throw Error('branch deletion '+$('agendaError')?.textContent);
+  settings('profile');
+  await Promise.resolve();
+  if(left.querySelector('[data-page]').dataset.page!=='profile'||left.querySelector('[data-page=internal]')||!$('pimLogin')||!$('pollSettings')||!$('importDir'))throw Error('Profile and server settings');
+  $('exportDir').value='test';
+  chats.settings();
+  if($('exportDir').value!=='test')throw Error('Profile path lost');
   settings('calendar');if(!$('timing'))throw Error('settings');
   // В самопроверке используется только справка, реальные настройки редактора не читаются.
   if(mcpSelection()||document.querySelector('[data-page=mcp]'))throw Error('MCP default');
@@ -581,7 +593,9 @@ function desktopWorkspace(){
   if(!job||job.mode.options.length!==8+Object.keys(dataAI.triggers).length||job.mode.value!=='daily')throw Error('AI schedule settings');
   job.access.value='work';job.access.onchange();
   if(!job.box.disabled||[...job.mode.options].some(o=>o.disabled!==(o.value==='arrival'||o.value in dataAI.triggers)))throw Error('AI job sources');
-  settings('planning');if(body.querySelectorAll('[name=week]').length!==7)throw Error('Planning settings');
+  // Проверяем переход к планированию через подпункт настроек ИИ.
+  left.querySelector('.nested[data-page="planning"]').click();
+  if(body.querySelectorAll('[name=week]').length!==7)throw Error('Planning settings');
   settings('talk');body.querySelector('[data-channel=""]').click();
   const channelForm=$('agendaDialog').querySelector('form');
   for(const method of ['bot','bitrix','native','gram']){
@@ -701,7 +715,7 @@ function desktopWorkspace(){
   async finishDraft(){if(delay){clearTimeout(delay);delay=null;await agenda.save('talk',talk)}},
   discussion:discussion.panel,
   async internal(task){
-   if(!chats.active()){page='internal';return open('settings')}
+   if(!chats.active()){page='profile';return open('settings')}
    await open('talk');if(section==='talk')chats.show(task)
   },
   enqueue,messages:q=>talk.messages.filter(m=>[m.body,...m.parts.map(f=>f.name)].join(' ').toLowerCase().includes(q)),

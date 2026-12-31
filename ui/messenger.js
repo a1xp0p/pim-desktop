@@ -85,6 +85,8 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   }catch(err){status(String(err),true)}
  }
  function settings(){
+  // Вход, автовход и выход перерисовывают только серверную часть профиля.
+  const body=$('profileServer'),right=$('profilePolling');
   const s=session;
   right.innerHTML=`<h2>Сервер PIM</h2><form id="pollSettings"><label>Периодичность опроса сервера, сек<input type="number" value="${period()}" min="1" max="3600" required></label><button class="primary">Сохранить</button></form><p>Единый интервал для сообщений, задач и повторного подключения. От 1 до 3600 секунд.</p><p>Используйте доверенную сеть или WireGuard. По HTTP пароль, задачи, файлы и сообщения передаются открыто.</p><p>Автовход использует диспетчер учётных данных Windows. Экспорт профиля не содержит пароль и ключ сеанса.</p>`;
   $('pollSettings').onsubmit=e=>{
@@ -418,14 +420,14 @@ async function testInternal(port,phase){
   throw Error(label+' '+$('notice').textContent+' '+(document.querySelector('.internalForm [role=alert]')?.textContent||''))
  };
  async function login(user){
-  await desk.open('settings');document.querySelector('[data-page=internal]').click();
+  await desk.open('settings');document.querySelector('[data-page=profile]').click();
   const form=document.querySelector('.internalForm');
   form.elements.address.value='http://127.0.0.1:'+port;
   form.elements.user.value=user;form.elements.password.value='test';form.elements.remember.checked=phase==='save';form.requestSubmit();
   await wait(()=>$('toChats'),'login');await desk.internal();await wait(()=>document.querySelector('[data-room]'),'roster')
  }
  async function logout(){
-  await desk.open('settings');document.querySelector('[data-page=internal]').click();$('signOut').click();await wait(()=>$('pimLogin'),'logout')
+  await desk.open('settings');document.querySelector('[data-page=profile]').click();$('signOut').click();await wait(()=>$('pimLogin'),'logout')
  }
  const send=async text=>{
   const field=document.querySelector('.internalForm textarea');
@@ -435,7 +437,7 @@ async function testInternal(port,phase){
  // Повторный запуск проходит без ввода пароля при выключенном сервере.
  if(phase==='resume'){
   await desk.autoConnect();
-  await desk.open('settings');document.querySelector('[data-page=internal]').click();
+  await desk.open('settings');document.querySelector('[data-page=profile]').click();
   await wait(()=>$('serverState')?.textContent.includes('Локальный режим'),'offline');
   await wait(()=>$('toChats')&&!$('toChats').disabled,'reconnect');
   await desk.internal();await wait(()=>document.querySelector('[data-room="two"],[data-pim-peer="two"]'),'users');
@@ -481,7 +483,7 @@ async function testInternal(port,phase){
   return
  }
  // Один таймер для чатов и задач. Изменяем через форму, проверяем запись в профиль.
- await desk.open('settings');document.querySelector('[data-page=internal]').click();
+ await desk.open('settings');document.querySelector('[data-page=profile]').click();
  const polling=$('pollSettings');polling.elements[0].value=1;polling.requestSubmit();
  await wait(()=>!polling.inert,'poll');
  if((await invoke('agenda_load',{area:'preferences'})).pollSeconds!==1)throw Error('poll setting');

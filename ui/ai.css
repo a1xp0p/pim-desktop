@@ -80,6 +80,8 @@ button.recording{background:#a23133;color:white;border-color:#a23133}
 .toolSection{border-top:1px solid var(--line);padding:10px 0}
 .toolSection summary{cursor:pointer;font-weight:600;color:#15695f}
 .toolSection h4{margin:12px 0 4px}
+#aiModal .toolGroup button[data-set]{font-size:13px;padding:4px 8px;margin:3px 0 3px 6px;white-space:nowrap}
+.toolCount{white-space:nowrap;font-weight:400}
 #jobEdit,.jobCard{display:grid;gap:12px;padding:16px;margin:12px 0;background:white;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
 #jobEdit label{display:grid;gap:5px}
 #jobEdit input,#jobEdit select,#jobEdit textarea{width:100%;border:1px solid var(--line);padding:8px;border-radius:6px}

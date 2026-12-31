@@ -160,7 +160,19 @@ function aiWorkspace(){
    (group[section]??=[]).push(`<label class="aiCheck"><input type="checkbox" name="${n}" ${db.allowed.includes(n)?'checked':''}><span>${esc(t.description)}<small>${reading?'Чтение':'Предложение'} · ${n}</small></span></label>`)
   }
   groups['Почта']['Сценарии с 1С']=mailScenarios.map(t=>'<label class="aiCheck"><input type="checkbox" name="'+t.id+'" '+(db.scenarios?.includes(t.id)?'checked':'')+'><span>'+esc(t.title)+'<small>'+esc(t.hint)+'</small></span></label>');
-  return Object.entries(groups).map(([name,sections])=>'<details class="toolSection"><summary>'+name+' · '+Object.values(sections).flat().length+'</summary>'+(Object.entries(sections).map(([title,items])=>name==='Данные'?'<details class="dataGroup"><summary>'+esc(title||'Материалы')+' · '+items.length+'</summary><button type="button" data-set="all">Все</button><button type="button" data-set="read">Чтение</button><button type="button" data-set="write">Изменения</button><button type="button" data-set="none">Снять</button>'+items.join('')+'</details>':(title?'<h4>'+title+'</h4>':'')+items.join('')).join('')||'<small>Поиск и чтение выбранных материалов доступны в разделе «Общие».</small>')+'</details>').join('')
+  // Общий заголовок для разделов и вложенных групп, включая сценарии почты.
+  const heading=title=>`${esc(title)} · <span class="toolCount"></span>
+   <button type="button" class="outline" data-set="all">Выбрать все</button>
+   <button type="button" class="outline" data-set="none">Отключить все</button>`;
+  return Object.entries(groups).map(([name,sections])=>{
+   const body=Object.entries(sections).map(([title,items])=>{
+    const list=items.join('');
+    if(name==='Данные')return `<details class="toolGroup"><summary>${heading(title||'Материалы')}</summary>
+     <button type="button" data-set="read">Чтение</button><button type="button" data-set="write">Изменения</button>${list}</details>`;
+    return title?`<div class="toolGroup"><h4>${heading(title)}</h4>${list}</div>`:list;
+   }).join('');
+   return `<details class="toolSection toolGroup"><summary>${heading(name)}</summary>${body||'<small>Поиск и чтение выбранных материалов доступны в разделе «Общие».</small>'}</details>`;
+  }).join('')
  }
  function permissions(){
   const form=popup('Инструменты ИИ',`<h3>Мои инструменты</h3><div id="aiTemplates"></div><button type="button" class="outline" id="newAiTool">＋ Инструмент</button><h3>Встроенные инструменты</h3><p>Для команд mail_ дополнительно выберите ящик справа в чате. Поиск передаёт модели карточки писем, чтение — их текст. Для каждой записи требуется ваше подтверждение. Групповые команды обрабатывают все страницы последнего поиска. Включите также mail_search.</p>
@@ -172,10 +184,22 @@ function aiWorkspace(){
      db.allowed=tools.filter(t=>form.elements[t.name].checked).map(t=>t.name);db.rules=form.elements.rules.value;
      await save();context();
     });
-  for(const b of form.querySelectorAll('.dataGroup [data-set]'))b.onclick=()=>{
-   for(const v of b.closest('details').querySelectorAll('input')){
-    const t=tools.find(t=>t.name===v.name);v.checked=b.dataset.set==='all'||b.dataset.set===(t?.reading?'read':'write')
+  // Меняем только флажки формы. Отмена сохраняет прежние разрешения.
+  function updateCounts(){
+   for(const count of form.querySelectorAll('.toolCount')){
+    const group=count.closest('.toolGroup');
+    count.textContent=group.querySelectorAll('.aiCheck input:checked').length+' из '+group.querySelectorAll('.aiCheck input').length;
    }
+  }
+  updateCounts();
+  form.addEventListener('change',e=>{if(e.target.matches('.toolGroup input'))updateCounts()});
+  for(const b of form.querySelectorAll('.toolGroup [data-set]'))b.onclick=e=>{
+   e.preventDefault(); // Кнопка в summary не должна раскрывать или сворачивать список.
+   const mode=b.dataset.set;
+   for(const v of b.closest('.toolGroup').querySelectorAll('.aiCheck input')){
+    v.checked=mode==='all'||(mode!=='none'&&mode===(tools.find(t=>t.name===v.name)?.reading?'read':'write'));
+   }
+   updateCounts();
   };
   const templates=templateEditor(form.querySelector('#aiTemplates'),db.templates);
  }
@@ -701,6 +725,15 @@ function aiWorkspace(){
   permissions();if(!modal.querySelector('[name="draft_reply"]'))throw Error('ai permission');
   $('newAiTool').click();
   if(document.querySelectorAll('#aiModal .toolSection').length!==6)throw Error('AI tool groups');
+  // Проверяем массовое переключение без сохранения прав тестового профиля.
+  const mailGroup=modal.querySelector('[name="draft_reply"]').closest('.toolSection');
+  const other=modal.querySelector('[name="read"]'),wasChecked=other.checked;
+  for(const mode of ['all','none']){
+   mailGroup.querySelector('summary [data-set="'+mode+'"]').click();
+   if(mailGroup.open||other.checked!==wasChecked||[...mailGroup.querySelectorAll('input')].some(v=>v.checked!==(mode==='all')))throw Error('AI group selection');
+  }
+  mailGroup.querySelector('[name="draft_reply"]').closest('.toolGroup').querySelector('[data-set="all"]').click();
+  if(!mailGroup.querySelector('[name="draft_reply"]').checked||mailGroup.querySelector('[name="mail-onec-0"]').checked)throw Error('AI subgroup selection');
   if(!$('aiTemplates').querySelector('textarea'))throw Error('AI templates');modal.close();
   await save();await close();await assistant.forObject(first.id);
   if(!$('aiSelected').querySelector('[data-goto]')||(await request()).scope[0]?.id!==first.id)throw Error('AI object link');
