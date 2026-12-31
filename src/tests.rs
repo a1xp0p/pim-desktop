@@ -329,3 +329,29 @@ fn task_graph_rejects_cycles() {
         1
     );
 }
+
+#[test]
+fn legacy_and_bitrix_cards() {
+    let dir = Temp::new();
+    let mut p = dir.open();
+    let mut old = serde_json::to_value(sample()).unwrap();
+    for key in ["deal", "crmStage", "bitrixId"] {
+        old.as_object_mut().unwrap().remove(key);
+    }
+    let mut fields: Fields = serde_json::from_value(old).unwrap();
+    assert!(!fields.deal && fields.crm_stage.is_empty());
+    fields.bitrix_id = "example.invalid/task/12".into();
+    let t = p.upsert(None, 0, fields.clone()).unwrap();
+    let changed = p
+        .upsert(
+            Some(t.id),
+            t.revision,
+            Fields {
+                trash: true,
+                ..sample()
+            },
+        )
+        .unwrap();
+    assert_eq!(changed.fields.bitrix_id, fields.bitrix_id);
+    assert!(p.upsert(None, 0, fields).is_err());
+}

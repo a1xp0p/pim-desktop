@@ -377,6 +377,9 @@ mod tests {
                 0,
                 Fields {
                     name: "Тест".into(),
+                    deal: true,
+                    crm_stage: "Согласование".into(),
+                    bitrix_id: "example.invalid/deal/42".into(),
                     work:json!({"estimate":75,"checklist":[{"text":"Шаг","done":true}],"time":[{"minutes":5}],"repeat":{"interval":2}}),
                     shared:Some(json!({"server":"https://team.invalid","revision":2,"queue":[{"comment":"Тест"}]})),
                     notify: vec![Uuid::nil()],
@@ -456,10 +459,14 @@ mod tests {
         // Настройки календаря, почты и сервера по-прежнему переносятся с профилем.
         save(
             &p.path.join("preferences.json"),
-            &json!({"first":9,"last":20,"period":10,"pollSeconds":17,"planning":{"week":[1,2],"buffer":12}}),
+            &json!({"first":9,"last":20,"period":10,"pollSeconds":17,"channels":[{"method":"gram","receive":["-1001234567890"],"proxy":true},{"method":"queue"},{"method":"bitrix","account":"test","enabled":false}],"planning":{"week":[1,2],"buffer":12}}),
         )
         .unwrap();
-        let discussion = json!({"messages":[],"links":[{"task":task.id,"key":"test"}],"assistants":{"test":[{"role":"user","content":"Вопрос"}]},"drafts":{"test":{"text":"Текст","parts":[{"id":part,"name":"a.txt","size":3}]}}});
+        // Проверяем перенос как уже скачанного файла, так и отложенной загрузки Telegram.
+        let discussion = json!({"messages":[
+            {"channel":"telegram","remoteIds":["31"],"unread":true,"parts":[{"id":part,"name":"a.txt","size":3}]},
+            {"channel":"telegram","remoteIds":["32"],"telegramFile":{"name":"photo.jpg","size":123},"parts":[]}
+        ],"links":[{"task":task.id,"key":"test"}],"assistants":{"test":[{"role":"user","content":"Вопрос"}]},"drafts":{"test":{"text":"Текст","parts":[{"id":part,"name":"a.txt","size":3}]}}});
         save(&p.path.join("talk.json"), &discussion).unwrap();
         let snapshot = export(&p, &base).unwrap();
         assert!(!snapshot.join(local_log.file_name().unwrap()).exists());
@@ -504,7 +511,7 @@ mod tests {
         let prefs: Value = parse(&restored.join("preferences.json")).unwrap();
         assert_eq!(
             prefs,
-            json!({"first":9,"last":20,"period":10,"pollSeconds":17,"planning":{"week":[1,2],"buffer":12}})
+            json!({"first":9,"last":20,"period":10,"pollSeconds":17,"channels":[{"method":"gram","receive":["-1001234567890"],"proxy":true},{"method":"queue"},{"method":"bitrix","account":"test","enabled":false}],"planning":{"week":[1,2],"buffer":12}})
         );
         assert_eq!(fs::read(restored.join(&img)).unwrap(), b"png");
         assert!(!restored.join("Файлы/не копировать.txt").exists());
@@ -519,6 +526,9 @@ mod tests {
         );
         assert_eq!(fs::read(restored.join(&key)).unwrap(), b"abc");
         let copy: Task = parse(&restored.join(format!("tasks/{}.json", task.id))).unwrap();
+        assert!(copy.fields.deal);
+        assert_eq!(copy.fields.crm_stage, "Согласование");
+        assert_eq!(copy.fields.bitrix_id, task.fields.bitrix_id);
         assert_eq!(copy.fields.attachments[0].id, part);
         assert_eq!(copy.fields.shared, task.fields.shared);
         assert_eq!(copy.fields.work, task.fields.work);

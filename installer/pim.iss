@@ -1,4 +1,4 @@
-﻿#ifndef Version
+#ifndef Version
   #error Передайте номер сборки через /DVersion
 #endif
 #define Bin "..\dist\" + Version
@@ -6,6 +6,7 @@
 AppId=com.a1xp0p.pim.desktop
 AppName=PIM Desktop
 AppVersion={#Version}
+VersionInfoVersion={#Version}.0
 AppPublisher=a1xp0p
 AppPublisherURL=https://github.com/a1xp0p/pim-desktop
 DefaultDirName={localappdata}\Programs\PIM

@@ -1,10 +1,10 @@
 # Сборка установщика Windows x64
 
-Для PIM 1.1.2 использован Inno Setup 6.7.4 с русским языковым файлом. Сборка выполняется из корня проекта после получения подмодуля tinyasr. Для локальной проверки в PowerShell укажите путь к ISCC.exe и папку исходников mcp-1c-rust тега v2.9.0. В комплект входит официальный сервер без расширений 1С.
+Для PIM 1.1.12 использован Inno Setup 6.7.4 с русским языковым файлом. Сборка выполняется из корня проекта после получения подмодуля tinyasr. Для локальной проверки в PowerShell укажите путь к ISCC.exe и папку исходников mcp-1c-rust тега v2.9.0. В комплект входит официальный сервер без расширений 1С.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$v = '1.1.2'
+$v = '1.1.12'
 $dir = "dist/$v"
 New-Item -ItemType Directory -Force $dir | Out-Null
 cargo build --release --locked
@@ -13,7 +13,7 @@ Copy-Item target/release/pim.exe "$dir/pim.exe"
 Invoke-WebRequest https://github.com/a1xp0p/mcp-1c-rust/releases/download/v2.9.0/mcp-1c-rust.exe -OutFile "$dir/mcp-1c-rust.exe"
 if ((Get-FileHash "$dir/mcp-1c-rust.exe").Hash -ne '580cd01ce955e8868f6407ccde18f950900dc7927a7fa990a86b7c6089a3370d') { throw 'SHA-256 MCP' }
 $src = '../mcp-1c-rust'
-Get-Content installer/NOTICE-header.txt,"$src/LICENSE","$src/THIRD_PARTY_NOTICES.md",vendor/tinyasr/LICENSE | Set-Content "$dir/NOTICE.txt" -Encoding UTF8
+Get-Content installer/NOTICE-header.txt,"$src/LICENSE","$src/THIRD_PARTY_NOTICES.md",vendor/tinyasr/LICENSE,telegram/LICENSE-Flowseal | Set-Content "$dir/NOTICE.txt" -Encoding UTF8
 ISCC.exe "/DVersion=$v" installer/pim.iss
 ```
 

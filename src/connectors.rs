@@ -1,8 +1,11 @@
 //! Транспорт сообщений. Адреса API и токены не попадают в экспортируемый профиль.
 use super::*;
-use base64::{Engine, engine::general_purpose::STANDARD};
+#[path = "bitrix.rs"]
+mod bitrix;
+use bitrix::bitrix_messages;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{Client, Url};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::time::Duration;
 const NET: &str = "Ошибка соединения. Перед повтором отправки проверьте чат.";
 const AUTH: &str = "Проверьте параметры подключения и права доступа";
@@ -62,6 +65,10 @@ pub(super) fn forget_key(key: &keyring::Entry) -> Result<()> {
     }
 }
 async fn parse(r: reqwest::Response) -> Result<Value> {
+    Ok(envelope(r).await?["result"].take())
+}
+// Для постраничной загрузки сохраняем next из корня ответа.
+async fn envelope(r: reqwest::Response) -> Result<Value> {
     let mut r = r.error_for_status().map_err(|_| AUTH)?;
     let mut bytes = Vec::new();
     while let Some(b) = r.chunk().await.map_err(|_| NET)? {
@@ -74,7 +81,7 @@ async fn parse(r: reqwest::Response) -> Result<Value> {
     if v.get("error").is_some() || v["ok"] == false || v.get("result").is_none() {
         return Err(AUTH.into());
     }
-    Ok(v["result"].clone())
+    Ok(v)
 }
 async fn api(client: &Client, root: &str, method: &str, data: Value) -> Result<Value> {
     parse(
@@ -116,21 +123,6 @@ fn telegram_updates(result: &Value) -> Value {
         rows.push(json!({"peer":peer,"name":name,"remote":ident(&m["message_id"]),"body":body,"at":m["date"],"incoming":true}))
     }
     json!({"rows":rows,"offset":offset})
-}
-fn bitrix_messages(v: &Value, peer: &str, owner: &str) -> Value {
-    let mut rows = vec![];
-    for m in v["messages"].as_array().into_iter().flatten() {
-        let at = time::OffsetDateTime::parse(
-            text(m, "date"),
-            &time::format_description::well_known::Rfc3339,
-        )
-        .map(|d| d.unix_timestamp())
-        .unwrap_or_else(|_| now());
-        let author = ident(&m["author_id"]);
-        let body = text(m, "text");
-        rows.push(json!({"remote":ident(&m["id"]),"peer":peer,"incoming":author!=owner,"at":at,"body":if body.is_empty(){"[Вложение в Bitrix24]"}else{body}}))
-    }
-    json!({"rows":rows})
 }
 fn attachment(dir: &Path, f: &Value) -> Result<(String, Vec<u8>)> {
     let id = Uuid::parse_str(text(f, "id")).map_err(|_| "Неверное вложение")?;
@@ -213,6 +205,12 @@ async fn remote(method: &str, secret: &str, req: &Value, dir: &Path) -> Result<V
             }
             Ok(json!({"owner":owner,"name":if bot{text(&me,"username")}else{text(&me,"NAME")}}))
         }
+        "stages" if method == "bitrix" => {
+            let category = req["category"].as_u64().ok_or("Не указана воронка")?;
+            let entity = if category == 0 { "DEAL_STAGE".into() } else { format!("DEAL_STAGE_{category}") };
+            call("crm.status.list.json",json!({"filter":{"ENTITY_ID":entity}})).await
+        }
+        "import" if method == "bitrix" => bitrix::page(&client, &root, req).await,
         "dialogs" if !bot => {
             let recent = call("im.recent.list.json", json!({})).await?;
             let mut dialogs = Vec::new();
@@ -240,6 +238,9 @@ async fn remote(method: &str, secret: &str, req: &Value, dir: &Path) -> Result<V
             let mut args = json!({"DIALOG_ID":peer,"LIMIT":50});
             if let Some(n) = req["offset"].as_i64().filter(|n| *n > 0) {
                 args["FIRST_ID"] = json!(n)
+            }
+            if let Some(n) = req["before"].as_u64().filter(|n| *n > 0) {
+                args["LAST_ID"] = json!(n)
             }
             let v = call("im.dialog.messages.get.json", args).await?;
             Ok(bitrix_messages(&v, peer, text(req, "owner")))
@@ -292,10 +293,65 @@ pub async fn channel_request(app: tauri::AppHandle, request: Value) -> Result<Va
         .map_err(|_| "Ошибка Telegram")?;
     }
     let method = text(&request, "method");
+    // Диагностика не читает ключи и доступна до первой авторизации.
+    if method == "gram"
+        && matches!(
+            text(&request, "op"),
+            "routeStatus" | "routeList" | "routeTest"
+        )
+    {
+        return pim_telegram::diagnose(text(&request, "account"), &request).await;
+    }
     let id = Uuid::parse_str(text(&request, "account")).map_err(|_| AUTH)?;
     #[cfg(windows)]
     {
         let key = vault(method, id)?;
+        if method == "gram" {
+            // В экспорт попадают только настройки отбора. Ключ MTProto хранится в Windows.
+            let _guard = pim_telegram::VAULT.lock().await;
+            let mut cfg: Value = match key.get_password() {
+                Ok(raw) => serde_json::from_str(&raw).map_err(|_| AUTH)?,
+                Err(keyring::Error::NoEntry) => Value::Null,
+                Err(_) => return Err(AUTH.into()),
+            };
+            let mut request = request;
+            // Пути от WebView не принимаем. Загружать можно только вложения профиля.
+            if request["op"] == "send" {
+                let mut size = 0;
+                if let Some(parts) = request["parts"].as_array_mut() {
+                    for f in parts {
+                        let part = Uuid::parse_str(text(f, "id")).map_err(|_| "Нет файла")?;
+                        let bytes = fs::read(crate::mail::part(&dir, part))
+                            .map_err(|_| "Вложение не найдено")?;
+                        size += bytes.len();
+                        if size > 25 * 1024 * 1024 {
+                            return Err("Вложения до 25 МБ".into());
+                        }
+                        f["bytes"] = json!(STANDARD.encode(bytes));
+                    }
+                }
+            }
+            // Просмотр в ленте не добавляет файл в профиль и его резервные копии.
+            let preview = request["op"] == "preview";
+            if preview {
+                request["op"] = json!("download");
+            }
+            let op = text(&request, "op");
+            let mut reply = pim_telegram::request(&id.to_string(), &request, &mut cfg).await?;
+            if op == "download" && !preview {
+                let bytes = STANDARD
+                    .decode(text(&reply, "bytes"))
+                    .map_err(|_| "Не удалось прочитать файл")?;
+                let part = crate::mail::store_part(&dir, &bytes)?;
+                reply = json!({"name":reply["name"],"size":bytes.len(),"id":part});
+            }
+            match op {
+                "forget" => forget_key(&key)?,
+                "check" | "auth" => key.set_password(&cfg.to_string()).map_err(|_| AUTH)?,
+                _ => (),
+            }
+            return Ok(reply);
+        }
         if text(&request, "op") == "forget" {
             forget_key(&key)?;
             return Ok(Value::Null);
@@ -323,6 +379,7 @@ pub async fn channel_request(app: tauri::AppHandle, request: Value) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn endpoint_and_messages() {
         assert!(base("bitrix", "http://example.invalid/rest/1/test").is_err());

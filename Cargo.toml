@@ -1,6 +1,6 @@
 [package]
 name = "pim"
-version = "1.1.2"
+version = "1.1.12"
 edition = "2024"
 publish = false
 
@@ -9,6 +9,7 @@ time = "0.3"
 tauri-build = "2"
 
 [dependencies]
+pim-telegram = { path = 'telegram' }
 rust_decimal = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["process","io-util","time","sync"] }
 flate2 = "1"

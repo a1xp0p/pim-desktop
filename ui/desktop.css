@@ -31,7 +31,23 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 .addressPair label{flex:1 1 125px;min-width:0;font-size:12px;color:var(--dim)}
 .addressPair select,.talkAI select,.talkAI textarea,.talkAI input:not([type=checkbox]){width:100%;min-width:0;padding:7px;border:1px solid var(--line);border-radius:6px;background:white}
 #hubBody #messages{min-height:130px}
-#messages article{flex:none}
+/* Сбрасываем автоотступы статьи, иначе они центрируют обе стороны переписки. */
+#messages article{flex:none;margin:0}
+#talkActions{flex:1;min-width:0}
+#talkActions .buttons{display:contents}
+#talkActions button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#talkActions:empty,.discussionBar:empty,#internalState:empty,#attachList:empty{display:none}
+#hubView[data-section=talk] .head{flex-wrap:nowrap;align-items:center}
+#hubView[data-section=talk] #hubTitle{max-width:34%;font-size:20px}
+#hubView[data-section=talk] #hubRight{padding-bottom:19px}
+#hubRight .talkAI>.buttons:last-child{flex-wrap:nowrap}
+#hubRight .talkAI>.buttons:last-child button,#sendTalk,#hubBody:has(#messages) .internalForm .primary{min-height:36px;margin-bottom:0}
+.groupMembers{font-size:13px;color:var(--dim)}
+#hubLeft:has(#addGroup)>.buttons button{padding-inline:5px;font-size:13px}
+#hubLeft .peerRow.cap{grid-template-columns:1fr minmax(0,55%)}
+#channelFilter{min-width:0;width:100%;padding:5px;border:1px solid var(--line);border-radius:6px;background:white;font-size:13px}
+.peerOnline{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:50%;background:#20aa58;vertical-align:middle}
+#messages button.chatImage{display:block;padding:0;background:transparent;border:0}
 #messages .highlight{outline:2px solid #cb8731}
 #messages article .messageTask{padding:1px 5px;margin:6px 0 0;background:transparent;color:#24655f;font-size:12px;border:0}
 #messages+.internalForm .buttons small{order:-1}

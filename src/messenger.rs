@@ -10,6 +10,8 @@ struct Login {
     address: String,
     user: String,
     password: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    ca: String,
 }
 
 #[cfg(windows)]
@@ -76,16 +78,25 @@ pub struct Messenger(Mutex<Current>);
 async fn post(client: &reqwest::Client, url: reqwest::Url, body: Value) -> Result<Value, String> {
     let file = url.path() == "/v1/files";
     let chat_file = matches!(body["op"].as_str(), Some("sendfile" | "chatfile"));
+    let secure = url.scheme() == "https";
     let mut response = client
         .post(url)
         .timeout(std::time::Duration::from_secs(if file { 120 } else { 10 }))
         .json(&body)
         .send()
         .await
-        .map_err(|_| "Нет связи с сервером PIM")?;
+        .map_err(|e| {
+            if secure && e.is_connect() {
+                "Не удалось установить HTTPS. Проверьте сеть, имя, срок и центр сертификата."
+            } else {
+                "Нет связи с сервером PIM"
+            }
+        })?;
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
             401 => "AUTH",
+            403 => "REVOKED",
+            429 => "Слишком много попыток. Подождите минуту.",
             422 | 404 if chat_file => "Для файлов чата обновите pim-server до 0.8.12",
             400 | 413 | 422 => "Проверьте адресата и размер сообщения",
             _ => "Сервер PIM не принял запрос",
@@ -120,7 +131,7 @@ pub async fn messenger(
     })?;
     if op == "saved" {
         return Ok(read_login(&profile)?
-            .map(|x| json!({"address":x.address,"user":x.user}))
+            .map(|x| json!({"address":x.address,"user":x.user,"ca":x.ca}))
             .unwrap_or(Value::Null));
     }
     if op == "forget" {
@@ -154,7 +165,20 @@ pub async fn messenger(
             return Err("Укажите только протокол, сервер и порт".into());
         }
         url.set_path("/v1");
-        let client = reqwest::Client::builder()
+        // Доверие ограничено этим клиентом. Адрес и корень читаются вместе из хранилища Windows.
+        let mut builder = reqwest::Client::builder();
+        if !login.ca.is_empty() {
+            if url.scheme() != "https" || login.ca.len() > 8192 {
+                return Err("Профиль PIM требует HTTPS".into());
+            }
+            let der = STANDARD
+                .decode(&login.ca)
+                .map_err(|_| "Неверный формат центра PIM")?;
+            let root =
+                reqwest::Certificate::from_der(&der).map_err(|_| "Повреждён сертификат PIM")?;
+            builder = builder.tls_certs_only([root]).https_only(true);
+        }
+        let client = builder
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
@@ -175,6 +199,8 @@ pub async fn messenger(
         // Не записываем неподтверждённый пароль при ошибке сервера.
         if op == "login" && request["remember"] == true {
             write_login(&profile, Some(&login))?
+        } else if op == "login" && request["remember"] == false && read_login(&profile)?.is_some() {
+            write_login(&profile, None)?
         }
         current.session = Some(Session { client, url, token });
         return Ok(Value::Null);

@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Проверка Telegram · PIM Desktop</title>
+<style>output{position:fixed;top:2px;left:2px;background:white;color:blue;z-index:10}</style>
+<output id="result">Проверка…</output>
+<div id="body"></div><div id="right"></div>
+<script src="../ui/telegram-routes.js"></script>
+<script src="../ui/connectors.js"></script>
+<script>
+// Локальные данные без Tauri, файлов профиля и сетевых вызовов.
+const $=id=>document.getElementById(id),esc=x=>x,testingMode=false,profileBusy=false;
+const people=[{id:"fixture",name:"Тестовый контакт",routes:{telegram:"-3"}}],addressesOf=(p,id)=>[p.routes[id]];
+const channel={name:"Test",id:"telegram",method:"gram",owner:"1",account:"2",enabled:true,receive:[]};
+let polls=[],saved=0,sent=false,errors=[],talk={messages:[]},read=0;
+function status(m,b){if(b)errors.push(m)}
+const agenda={
+ save:async()=>{},
+ modal(t,html){let f=document.createElement("form");f.innerHTML=html;document.body.append(f);return f}
+};
+async function invoke(name,{request:r}){
+ if(name!=="channel_request")throw Error("transport");
+ switch(r.op){
+ case "routeStatus":return {active:["DC2 · Worker · demo.test"]};
+ case "routeList":return {dc:2,routes:["Worker · demo.test"]};
+ case "routeTest":if(r.route!=="Worker · demo.test"||r.apiHash)throw Error("Параметры");return {ms:123,error:""};
+ case "dialogs":return {dialogs:[{name:"Клуб",kind:"Группы",peer:"-3",read,unread:1},{name:"Лента",kind:"Новости",peer:"-4",unread:10}]};
+ case "poll":polls.push(r.peer);return {rows:[{remote:"43",peer:r.peer,body:"test",unread:true,incoming:true,file:{name:"photo.jpg"}}]};
+ case "download":return {id:"local",size:9,name:"photo.jpg"};
+ case "send":sent=r;return {ids:["45"]};
+ default:throw Error(r.op)
+ }
+}
+(async()=>{
+ const tr=messageChannels({channels:[channel]},()=>talk,async()=>saved++,()=>{},()=>{});
+ const body=$("body");tr.mount(body,$("right"),()=>{},()=>{});
+ body.querySelector('[data-channel=""]').click();const form=document.querySelector("form");
+ form.elements.method.value="gram";form.elements.method.onchange();
+ if(!form.elements.proxy.checked||form.elements.tcp.checked||!form.elements.apiHash||!form.elements.workers)throw Error("Настройки");
+ const diag=$("tgDiagnostics").querySelector("details");
+ diag.open=true;await new Promise(r=>setTimeout(r,40));
+ diag.querySelector("button").click();await new Promise(r=>setTimeout(r,10));
+ if(!diag.textContent.includes("123 мс")||!$("tgCurrent").textContent.includes("DC2"))throw Error("Маршрут");
+ await tr.sync(true);if(polls.length)throw Error("Опрос без выбора");
+ body.querySelector("[data-dialogs]").click();await new Promise(r=>setTimeout(r,10));
+ body.querySelector("input[type=checkbox]").click();
+ [...body.querySelectorAll("button")].find(x=>x.textContent==="Сохранить отбор").click();
+ await tr.sync(true);
+ if(polls.join()!=="-3"||!saved||talk.offsets["2:-3"]!==43||!talk.messages[0].unread)throw Error("Опрос "+errors);
+ const msg=talk.messages[0];
+ if(msg.telegramFile.name!=="photo.jpg")throw Error("Нет вложения");
+ const file=await tr.remoteMessage(msg,"download");
+ read=43;await tr.sync(true);
+ if(msg.unread||talk.messages.length!==1)throw Error("Дубликат или ошибка счётчика");
+ const draft={address:"-3",body:"text",parts:[file]};
+ await tr.send(channel,draft);
+ if(sent.peer!=="-3"||draft.remoteIds[0]!=="45"||sent.parts[0].id!=="local"||errors.length)throw Error("Отправка");
+ $("result").textContent="OK"
+})().catch(e=>$("result").textContent=String(e));
+</script>

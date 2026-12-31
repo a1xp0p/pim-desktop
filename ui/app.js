@@ -49,7 +49,7 @@ function redrawFilters(){
 function row(t){
  const day=!t.due?'—':t.due===date()?'Сегодня':t.due===date(1)?'Завтра':t.due===date(-1)?'Вчера':t.due.split('-').reverse().join('.');
  const cells={
-  number:esc(t.number),name:(t.star?'★ ':'')+(t.shared?'⇄ ':'')+esc(t.name),
+  number:esc(t.number),name:(t.deal?'Сделка · ':'')+(t.star?'★ ':'')+(t.shared?'⇄ ':'')+esc(t.name),
   state:`<span class="tag t${[2,1,0,2,1,3,3][t.state]}">${sharedTasks.phaseName(t)}</span>`,
   due:day,requester:esc(personName(t.requester)),assignee:esc(personName(t.assignee)),cat:esc(catName(t.cat)),
   priority:levels[t.priority],created:stamp(t.created),modified:stamp(t.modified)
@@ -67,7 +67,7 @@ function list(keep=false){
  const from=$('requesterFilter').value,by=$('assigneeFilter').value,cat=$('categoryFilter').value;
  const matches=s=>s.toLowerCase().includes(q);
  const visible=tasks.filter(t=>sharedTasks.matches(t,$('sharedFilter').value)&&(!from||t.requester===from)&&(!by||t.assignee===by)&&(!cat||inside(t.cat,cat))&&
- (!q||matches([t.number,t.name,t.description,t.result,t.wait,t.due,states[t.state],catName(t.cat),personName(t.assignee),personName(t.requester)].join(' '))));
+ (!q||matches([t.number,t.name,t.crmStage,t.deal?'Сделка':'Задача',t.description,t.result,t.wait,t.due,states[t.state],catName(t.cat),personName(t.assignee),personName(t.requester)].join(' '))));
  const all=visible.filter(t=>!t.trash);
  const rows=(!q&&view==='trash'?visible.filter(t=>t.trash):all.filter(t=>q||view===null||view.has(t.state))).sort(compare);
  $('resetFilters').disabled=!from&&!by&&!cat&&!$('sharedFilter').value&&view===null;
@@ -432,7 +432,7 @@ async function smoke(){
   // Проверяем отдельно новую задачу из письма и прежние сценарии работы с задачами.
   const fromMail=tasks.filter(t=>t.name==='Задача из письма');
   check(fromMail.length&&fromMail.every(t=>!t.trash&&t.state===0&&t.description.endsWith('Проверить ответ')),'mail task restart');
-  check(tasks.filter(t=>!fromMail.includes(t)).every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
+  check(tasks.filter(t=>!fromMail.includes(t)&&!t.bitrixId).every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
  }
  $('titleInput').value='Tauri <test>';
 
@@ -440,6 +440,7 @@ async function smoke(){
  check(selected?.assignee===people[0].id&&$('items').innerText.includes('<test>'),'create');
  const id=selected.id;
  check(selected.due===date(5)&&compare({...selected,priority:2},selected)<0,'default deadline and priority');
+ await testBitrixBoard(check,id);
  const dueInput=$('detail').querySelector('[data-key=due]');
  dueInput.focus();dueInput.dispatchEvent(new Event('change',{bubbles:true}));await flush();
  check(document.activeElement===dueInput,'date focus');

@@ -39,3 +39,28 @@
 #detail .workLine button,#detail .workLine input{width:auto;margin:0}
 .rich table{border-collapse:collapse;max-width:100%}.rich td,.rich th{border:1px solid #8796ab80;padding:5px 9px}
 .libraryDialog{width:min(900px,90vw);max-height:85vh;overflow:auto}.libraryDialog td,.libraryDialog th{padding:7px;text-align:left;border-bottom:1px solid #8796ab60}.libraryDialog meter{width:160px}.libraryDialog [data-close]{float:right}
+
+/* Колонки прокручиваются независимо, заголовок и счётчик остаются на месте. */
+#kanban{width:96vw;height:90vh;padding:18px}
+#kanban[open]{display:flex;flex-direction:column}
+#kanban h2{margin:0 auto 0 0}
+#kanban .row label{display:flex;align-items:center;gap:6px}
+#kanban input[type=search]{width:260px}
+#kanban .lanes{display:flex;gap:12px;overflow:auto;flex:1}
+#kanban .lane{flex:0 0 255px;padding:0 9px 10px;background:#edf1ef;border-radius:10px;overflow:auto;overflow-wrap:anywhere}
+#kanban .lane.target{background:#d4ebe4;box-shadow:inset 0 0 0 2px #468677}
+#kanban strong{display:flex;justify-content:space-between;background:inherit;position:sticky;top:0;padding:12px 4px;gap:6px}
+#kanban .lane button{display:grid;width:100%;margin-bottom:9px;gap:6px;background:white;border:1px solid var(--line);cursor:grab}
+#kanban .lane button:hover{border-color:#468677}
+#kanban .lane span,#kanban small{color:var(--dim);font-size:13px}
+#kanban time{float:right}
+.taskFields [data-key=crmStage]{width:100%;min-width:0}
+
+#bitrixWindow{width:min(820px,94vw)}
+#bitrixWindow h2{margin-right:auto}
+#bitrixWindow select{max-width:52%}
+#bitrixWindow .b24Rows{height:52vh;overflow:auto;background:white;border:1px solid var(--line);border-radius:8px;margin-bottom:12px}
+#bitrixWindow article,#bitrixWindow .personCheck{padding:9px 14px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-wrap}
+#bitrixWindow small{color:var(--dim)}
+#bitrixWindow button:not(.primary){background:var(--soft)}
+#bitrixWindow button:disabled{opacity:.5}

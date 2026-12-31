@@ -42,6 +42,14 @@ struct Attachment {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Fields {
+    // Тип и этап независимы от статуса. В старых профилях все карточки — задачи.
+    #[serde(default)]
+    deal: bool,
+    #[serde(default, rename = "crmStage")]
+    crm_stage: String,
+    // Источник нужен для повторного импорта даже после перемещения в корзину.
+    #[serde(default, rename = "bitrixId", skip_serializing_if = "String::is_empty")]
+    bitrix_id: String,
     // Расширения карточки локальны. Отсутствие поля допустимо для прежних профилей.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     work: serde_json::Value,
@@ -334,6 +342,9 @@ impl Profile {
         if f.name.trim().is_empty() || f.name.chars().count() > 200 {
             return Err("Укажите название до 200 символов".into());
         }
+        if f.crm_stage.chars().count() > 120 || f.bitrix_id.len() > 256 {
+            return Err("Проверьте этап CRM и идентификатор источника".into());
+        }
         if f.state > 6
             || !self.people.iter().any(|p| p.id == f.assignee)
             || !self.people.iter().any(|p| p.id == f.requester)
@@ -399,7 +410,17 @@ impl Profile {
     }
     fn upsert(&mut self, id: Option<Uuid>, revision: u32, mut fields: Fields) -> Result<Task> {
         fields.name = fields.name.trim().to_owned();
+        fields.crm_stage = fields.crm_stage.trim().to_owned();
         self.validate(&fields)?;
+        if id.is_none()
+            && !fields.bitrix_id.is_empty()
+            && self
+                .tasks
+                .iter()
+                .any(|t| t.fields.bitrix_id == fields.bitrix_id)
+        {
+            return Err("Карточка Bitrix24 уже импортирована".into());
+        }
         let at = now();
         let mut task = if let Some(id) = id {
             let t = self
@@ -410,6 +431,7 @@ impl Profile {
             if revision != t.revision {
                 return Err("Задача уже изменена. Проверьте текущую версию.".into());
             }
+            fields.bitrix_id.clone_from(&t.fields.bitrix_id);
             t.clone()
         } else {
             let number = self

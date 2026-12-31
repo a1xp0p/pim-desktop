@@ -37,17 +37,22 @@ function discussions(data,run,navigate,topics,permitted){
  }
  function mount(ref,title,rows,editor){
   const key=keyOf(ref),host=$('messages'),bar=document.createElement('div');
+  // В шапке только команда создания связи. Список задач остаётся над историей.
+  const bindButton=document.createElement('button');
+  bindButton.dataset.bind='';bindButton.textContent='+ Задача';bindButton.onclick=()=>bind();
+  $('talkActions').querySelector('[data-bind]')?.remove();
+  $('talkActions').append(bindButton);
   bar.className='buttons discussionBar';host.before(bar);
   const id=m=>m.mail||m.id;
   const text=m=>m.body??m.text??'';
   const related=()=>links().filter(l=>l.key===key&&active(tasks.find(t=>t.id===l.task)));
   function refresh(){
    const list=related();
-   bar.innerHTML=`<button data-bind>+ Задача</button>${chosen?`<button class="primary" data-here>Связать с № ${chosen.number}</button><button data-cancel>Отмена</button>`:''}${list.map((l,i)=>`<button data-task="${i}">${esc(tasks.find(t=>t.id===l.task).name)}</button>`).join('')}`;
+   bar.innerHTML=`${chosen?`<button class="primary" data-here>Связать с № ${chosen.number}</button><button data-cancel>Отмена</button>`:''}${list.map((l,i)=>`<button data-task="${i}">${esc(tasks.find(t=>t.id===l.task).name)}</button>`).join('')}`;
    bar.onclick=run(async e=>{
     const d=e.target.closest('button')?.dataset;if(!d)return;
     if('task'in d){await agenda.task(list[d.task].task);$('detail').querySelector('[data-page=discussion]')?.click()}
-    if('bind'in d)bind();
+
     if('here'in d){await attach(chosen);chosen=null;refresh()}
     if('cancel'in d){chosen=null;refresh()}
    })
@@ -101,7 +106,7 @@ function discussions(data,run,navigate,topics,permitted){
   <details><summary>Найти материалы PIM</summary><input type="search" placeholder="Слово или фраза"><div class="sources"></div></details>
   <label>Последних сообщений<input type="number" min="0" max="40" value="${Math.min(12,rows.length)}"></label>
   <textarea rows="3" placeholder="Спросить ИИ">${esc(state.question)}</textarea>
-  <div class="buttons"><button class="primary" data-ask>Спросить</button><button data-clear>Очистить</button></div><small role="status"></small>`;
+  <small role="status"></small><div class="buttons"><button class="primary" data-ask>Спросить</button><button data-clear>Очистить</button></div>`;
   const q=s=>panel.querySelector(s),field=q('textarea'),select=q('select'),log=q('.aiReplies'),note=q('[role=status]');
   let models=[];
   assistant.talkModels().then(res=>{

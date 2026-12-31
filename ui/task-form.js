@@ -12,6 +12,9 @@ function taskForm(root,t,write){
  <label>Название<input data-key="name" maxlength="200" value="${esc(t.name)}" required></label>
  <div class="row"><label>Постановщик<select data-key="requester">${personOptions(t.requester)}</select></label>
  <label>Исполнитель<select data-key="assignee">${personOptions(t.assignee)}</select></label></div>
+ <div class="row"><label>Тип<select data-key="deal"><option value="task">Задача</option><option value="deal" ${t.deal?'selected':' '}>Сделка</option></select></label>
+ <label>Этап CRM<input data-key="crmStage" maxlength="120" list="stages-${t.id||'new'}" placeholder="Без этапа" value="${esc(t.crmStage||'')}"></label></div>
+ <datalist id="stages-${t.id||'new'}">${crmStages().map(s=>`<option value="${esc(s)}"></option>`).join('')}</datalist>
  <div class="sharedControls"></div>
  <div class="row"><label>Крайний срок<input type="date" min="0001-01-01" max="9999-12-31" data-key="due" value="${esc(t.due)}"></label>${field('priority','Приоритет',levels)}</div>
  <div class="sub">Описание</div><div class="buttons richBar">${richBar()}</div>
@@ -60,13 +63,13 @@ function taskForm(root,t,write){
   root.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page))
  };
  root.oninput=e=>{
-  if(e.target.tagName==='TEXTAREA'||e.target.dataset.key==='name')write(e.target.dataset.key,e.target.value)
+  if(e.target.tagName==='TEXTAREA'||['name','crmStage'].includes(e.target.dataset.key))write(e.target.dataset.key,e.target.value)
  };
  root.onchange=async e=>{
   const el=e.target,k=el.dataset.key;
-  if(!k||k==='name'||el.tagName==='TEXTAREA')return;
+  if(!k||['name','crmStage'].includes(k)||el.tagName==='TEXTAREA')return;
   if(!el.validity.valid){el.reportValidity();return}
-  write(k,['priority','state'].includes(k)?Number(el.value):el.value);
+  write(k,k==='deal'?el.value==='deal':['priority','state'].includes(k)?Number(el.value):el.value);
   if(k==='assignee'||k==='requester')sharing();
   root.querySelector('.waiting').hidden=t.state!==4;
   // Chromium присылает change после каждой цифры года. Не пересоздаём поле в фокусе.
@@ -75,7 +78,7 @@ function taskForm(root,t,write){
  taskEditor(root,t,write)
 }
 function newFields(name){
- return {name,assignee:people[0].id,requester:people[0].id,cat:$('categoryFilter').value||cats[0].id,
+ return {name,deal:false,crmStage:'',assignee:people[0].id,requester:people[0].id,cat:$('categoryFilter').value||cats[0].id,
  state:0,priority:1,due:date(5),methods:{},attachments:[],description:'',rich:'',result:'',wait:'',star:false,trash:false,notify:[]}
 }
 async function createTask(fields){

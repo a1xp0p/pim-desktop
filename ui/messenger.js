@@ -1,4 +1,36 @@
 'use strict';
+// Вложение приходит из PIM или Telegram в Base64.
+function decodeChatBytes(encoded){
+ const binary=atob(encoded),bytes=new Uint8Array(binary.length);
+ for(let i=0;i<bytes.length;i++)bytes[i]=binary.charCodeAt(i);
+ return bytes
+}
+// Загружаем только видимые растровые изображения. При ошибке остаётся обычная
+// кнопка скачивания. Текст сообщения и внешние ссылки не служат источником картинки.
+function previewChatImage(button,file,load){
+ const ext=/\.(jpe?g|png|gif|webp|bmp|avif)$/i.exec(file.name)?.[1];
+ if(!ext)return;
+ const list=$('messages');
+ const observer=new IntersectionObserver(async entries=>{
+  if(!entries.some(entry=>entry.isIntersecting))return;
+  observer.disconnect();
+  let url;
+  try{
+   const bytes=await load();
+   if(!button.isConnected)return;
+   const type='image/'+ext.toLowerCase().replace(/^jpg$/,'jpeg');
+   url=URL.createObjectURL(new Blob([bytes],{type}));
+   const img=new Image();img.alt=file.name;img.src=url;
+   await img.decode();
+   if(!button.isConnected)return;
+   const end=list.scrollHeight-list.scrollTop-list.clientHeight<45;
+   button.title='Скачать · '+file.name;button.classList.add('chatImage');button.replaceChildren(img);
+   if(end)list.scrollTop=list.scrollHeight
+  }catch{button.title='Просмотр недоступен. Скачать файл'}
+  finally{if(url)URL.revokeObjectURL(url)}
+ },{root:list,rootMargin:'150px'});
+ observer.observe(button)
+}
 // Серверные диалоги живут только в текущем сеансе. Профиль, экспорт
 // и локальные контакты не получают чужую переписку и данные входа.
 // Догружаем только пропущенный участок. Не сдвигаем основной курсор до
@@ -25,11 +57,17 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
  const api=request=>invoke('messenger',{request});
  const visible=()=>!$('hubView').hidden&&$('internalList')?.dataset.active==='yes';
  const channel=(s,m)=>m.to===s.user?m.from:m.to;
+ async function trustText(ca){
+  if(!ca)return 'Системные сертификаты';
+  const bytes=Uint8Array.from(atob(ca),c=>c.charCodeAt(0));
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  return 'Центр PIM · SHA-256 '+Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')
+ }
  const authMessage='Проверьте логин и пароль. Для повторного входа удалите сохранённые данные.';
  const account=(address,user,remember)=>({address,user,remember,rows:[],cursor:0,rooms:new Map(),read:{},drafts:new Map(),to:'',task:null});
  function updateState(s){
   const label=s.blocked?s.error:s.error?'Локальный режим · '+s.error+'. Повтор через '+period()+' с':s.resume?'Подключение…':'На связи · '+s.user;
-  if($('internalState'))$('internalState').textContent=label;
+  if($('internalState'))$('internalState').textContent=s.online?'':label;
   if($('serverState'))$('serverState').textContent=label;
   if($('toChats'))$('toChats').disabled=!s.online;
   if($('retryServer'))$('retryServer').hidden=!s.error||s.busy;
@@ -42,7 +80,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   try{
    const saved=await api({op:'saved'});
    if(!saved||session||connecting)return;
-   const s=session=account(saved.address,saved.user,true);
+   const s=session=account(saved.address,saved.user,true);s.ca=saved.ca;
    s.resume=true;if($('pimLogin'))settings();updateState(s);sync(s)
   }catch(err){status(String(err),true)}
  }
@@ -60,6 +98,9 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   };
   if(s){
    body.innerHTML='<h2>'+esc(s.user)+'</h2><p>'+esc(s.address)+'</p><p id="serverState" role="status"></p><p>'+(s.remember?'Автовход включён':'Вход до конца сеанса')+'</p><div class="buttons"><button class="primary" id="toChats">К диалогам</button><button id="retryServer">Повторить сейчас</button><button id="signOut">'+(s.remember?'Выйти и забыть данные':'Выйти')+'</button></div>';
+   const trust=document.createElement('p');trust.style.overflowWrap='anywhere';body.prepend(trust);
+   if(s.address.startsWith('https://'))trustText(s.ca).then(t=>trust.textContent='HTTPS · '+t);
+   else trust.textContent='HTTP без шифрования';
    updateState(s);
    $('toChats').onclick=run(()=>desk.internal());
    $('retryServer').onclick=()=>{s.blocked=false;sync(s)};
@@ -73,14 +114,32 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
     await api({op:'logout'});if($('signOut'))settings()
    });return
   }
-  body.innerHTML='<form class="internalForm" id="pimLogin"><label>Адрес сервера<input required name="address" placeholder="http://192.168.1.10:8940"></label><label>Логин<input required name="user" autocomplete="off"></label><label>Пароль<input required name="password" type="password" autocomplete="off"></label><label class="personCheck"><input type="checkbox" name="remember">Запомнить и подключаться автоматически</label><button class="primary">Войти</button><p role="alert"></p></form>';
+  body.innerHTML='<form class="internalForm" id="pimLogin"><label>Адрес сервера<input required name="address" placeholder="https://pim.example.ru:8941"></label><label>Профиль подключения PIM<input type="file" id="pimProfile" accept=".json,.pim"></label><small id="pimTrust" style="overflow-wrap:anywhere"></small><button type="button" id="clearPimProfile" hidden>Сбросить профиль</button><label>Логин<input required name="user" autocomplete="off"></label><label>Пароль<input required name="password" type="password" autocomplete="off"></label><label class="personCheck"><input type="checkbox" name="remember">Запомнить и подключаться автоматически</label><button class="primary">Войти</button><p role="alert"></p></form>';
   const form=body.firstChild;
+  let ca='';
+  $('clearPimProfile').onclick=()=>{ca='';form.elements.address.readOnly=false;form.elements.address.value='';$('pimProfile').value='';$('pimTrust').textContent='';$('clearPimProfile').hidden=true;form.elements.password.value=''};
+  $('pimProfile').onchange=async e=>{
+    const f=e.target.files[0];if(!f)return;
+    form.inert=true;
+    try{
+     if(f.size>16384)throw Error();
+     const p=JSON.parse(await f.text());
+     if(!/^[a-z0-9.-]+$/i.test(p.host)||!Number.isInteger(p.port)||p.port<1||p.port>65535||typeof p.ca!=='string')throw Error();
+     const label=await trustText(p.ca);
+     form.elements.password.value='';
+     form.elements.address.value='https://'+p.host+':'+p.port;
+     form.elements.address.readOnly=true;ca=p.ca;
+     $('clearPimProfile').hidden=false;
+     $('pimTrust').textContent=label+' · Перед входом сверьте с панелью сервера';
+    }catch{form.querySelector('p').textContent='Не удалось импортировать профиль PIM'}
+    finally{form.inert=false}
+  };
   form.onsubmit=e=>{
    e.preventDefault();if(form.inert||connecting||session)return;
    const address=form.elements.address.value.trim(),user=form.elements.user.value.trim(),remember=form.elements.remember.checked;
    connecting=form.inert=true;
-   api({op:'login',address,user,password:form.elements.password.value,remember}).then(()=>{
-    const s=session=account(address,user,remember);s.online=true;
+   api({op:'login',address,user,ca,password:form.elements.password.value,remember}).then(()=>{
+    const s=session=account(address,user,remember);s.ca=ca;s.online=true;
     updateState(s);sync(s);if($('pimLogin'))settings();
     status('Выполнен вход на сервер PIM')
    }).catch(err=>form.querySelector('p').textContent=String(err)==='AUTH'?'Проверьте логин и пароль':String(err)).finally(()=>{connecting=form.inert=false;form.elements.password.value=''})
@@ -109,6 +168,8 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
     const merged=new Map([...s.rows,...extra].filter(m=>rooms.has(channel(s,m))).map(m=>[m.seq,m]));
     s.rows=[...merged.values()].sort((a,b)=>a.seq-b.seq)
    }
+   // Старые серверы не сообщают присутствие. Не считаем весь справочник активным.
+   s.present=new Set(r.online||[]);
    s.membership=r.membership;s.invites=r.invitations;s.accounts=r.accounts;
    s.rows.push(...r.messages);s.rooms=rooms;s.cursor=r.cursor;s.read=r.read;s.again||=r.more;s.error='';s.online=true;
    if(visible()){
@@ -125,9 +186,13 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
    }
   }catch(err){
    s.online=false;s.again=false;
+   if(session===s&&$('internalList'))contacts(s,s.counts);
    // После перезапуска сервера старый ключ недействителен. Один раз
    // обновляем его, а при отказе пароля прекращаем автоматические входы.
-   if(String(err)==='AUTH'){
+   if(String(err)==='REVOKED'){
+    s.blocked=true;s.error='Сеанс отозван администратором. Войдите заново.';
+    if(s.remember){await api({op:'forget'});s.remember=false}
+   }else if(String(err)==='AUTH'){
     if(s.remember&&!s.resume){s.resume=true;s.again=true;s.error=''}
     else{s.blocked=true;s.error=s.remember?authMessage:'Сеанс завершён. Выйдите и войдите снова.'}
    }else s.error=String(err)
@@ -150,50 +215,46 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   s.counts=counts;
   if($('internalList'))contacts(s,counts);
  }
- // Содержимое загружаем по требованию. Исполняемые файлы и HTML не открываем.
- async function attachment(s,m,button,preview){
+ // Сервер возвращает имя и размер вместе с данными. Проверяем их до просмотра и сохранения.
+ async function chatBytes(s,m){
+  const reply=await api({op:'chatfile',seq:m.seq});
+  if(session!==s||reply.name!==m.file.name)throw Error('Вложение недоступно');
+  const bytes=decodeChatBytes(reply.bytes);
+  if(bytes.length!==m.file.size)throw Error('Вложение изменилось');
+  return bytes
+ }
+ async function attachment(s,m,button){
   button.disabled=true;
   try{
-   const reply=await api({op:'chatfile',seq:m.seq});
-   if(session!==s||!button.isConnected)return;
-   const binary=atob(reply.bytes);
-   if(binary.length!==m.file.size||reply.name!==m.file.name)throw Error('Вложение изменилось');
-   const bytes=new Uint8Array(binary.length);
-   for(let i=0;i<bytes.length;i++)bytes[i]=binary.charCodeAt(i);
-   const type=preview?'image/'+m.file.name.split('.').pop().toLowerCase().replace(/^jpg$/,'jpeg'):'application/octet-stream';
-   const url=URL.createObjectURL(new Blob([bytes],{type}));
-   if(preview){
-    const img=new Image();
-    img.alt=m.file.name;
-    img.onload=()=>URL.revokeObjectURL(url);
-    img.onerror=()=>{URL.revokeObjectURL(url);img.remove();button.hidden=false;status('Изображение не читается',true)};
-    img.src=url;button.after(img);button.hidden=true
-   }else{
-    const a=document.createElement('a');
-    a.download=m.file.name.replace(/[\\/:*?"<>|\u202a-\u202e]/g,'_');a.href=url;a.click();
-    setTimeout(()=>URL.revokeObjectURL(url),60000)
-   }
+   const bytes=await chatBytes(s,m);
+   if(!button.isConnected)return;
+   const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
+   const a=document.createElement('a');
+   a.download=m.file.name.replace(/[\\/:*?"<>|\u202a-\u202e]/g,'_');a.href=url;a.click();
+   setTimeout(()=>URL.revokeObjectURL(url),60000)
   }catch(err){status(String(err),true)}
   finally{button.disabled=false}
  }
  function history(s,first=false){
   const el=$('messages'),end=first||el.scrollHeight-el.scrollTop-el.clientHeight<45;
   const rows=s.rows.filter(m=>channel(s,m)===s.to);
+  // При новом сообщении сохраняем уже загруженные картинки этого диалога.
+  const files=new Map([...el.querySelectorAll('[data-chat-file]')].map(b=>[b.dataset.chatFile,b]));
   el.innerHTML=rows.map(m=>`<article class="${m.from===s.user?'outgoing':'incoming'}"><small>${esc(m.from)} · ${stamp(m.at)}</small>${m.task?'<button data-reply="'+esc(m.seq)+'">↩ Задача · '+esc(m.task.title)+'</button>':''}<div>${esc(m.text)}</div></article>`).join('')||'<p class="sub">Здесь пока нет сообщений</p>';
   rows.forEach((m,index)=>{
    if(!m.file)return;
-   const article=el.children[index];
-   for(const preview of [false,true]){
-    if(preview&&!/\.(jpe?g|png|gif|webp)$/i.test(m.file.name))continue;
-    const button=document.createElement('button');
-    button.textContent=preview?'Показать изображение':'↓ '+m.file.name+' · '+Math.ceil(m.file.size/1024)+' КБ';
-    button.onclick=()=>attachment(s,m,button,preview);
-    article.append(button)
-   }
+   const cached=files.get(String(m.seq));
+   if(cached){el.children[index].append(cached);return}
+   const button=document.createElement('button');
+   button.dataset.chatFile=m.seq;
+   button.textContent='↓ '+m.file.name+' · '+Math.ceil(m.file.size/1024)+' КБ';
+   button.onclick=()=>attachment(s,m,button);
+   el.children[index].append(button);
+   previewChatImage(button,m.file,()=>chatBytes(s,m))
   });
   body.querySelector('.discussionBar')?.remove();
-  body.querySelector('.channelTabs')?.remove();
-  body.querySelector('.channelTabsPim button:last-child[data-create-contact]')?.remove();
+  $('talkActions').querySelector('.channelTabs')?.remove();
+  $('talkActions').querySelector('[data-create-contact]')?.remove();
   decorate(s,rows,body.querySelector('.internalForm textarea'));
   if(end)el.scrollTop=el.scrollHeight;
   el.onclick=e=>{
@@ -210,6 +271,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
  }
  function conversation(s){
   const to=s.to,g=s.rooms.get(to),task=s.task;
+  $('talkActions').replaceChildren();
   $('hubTitle').textContent=g?.name||'Внутренняя переписка';
   right.innerHTML=g?'<div class="cap">'+(to.startsWith('@')?'Группа':'Личный чат')+'</div><h2>'+esc(g.name)+'</h2><p>'+g.members.map(esc).join(' · ')+'</p>':'';
   if(!g){body.innerHTML=(task?'<h2>Обсудить задачу · '+esc(task.title)+'</h2>':'')+'<p>Выберите получателя слева или создайте группу.</p>';return}
@@ -219,8 +281,11 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   if(task)$('cancelTopic').onclick=()=>{s.task=null;conversation(s)};
   const form=body.lastChild,input=form.firstChild;
   const members=document.createElement('div');members.className='buttons channelTabsPim';
-  members.textContent=to.startsWith('@')?g.members.join(' · '):'PIM · '+to;
-  body.prepend(members);
+  $('talkActions').append(members);
+  if(to.startsWith('@')){
+   const info=document.createElement('span');info.className='groupMembers';
+   info.textContent=g.members.join(' · ')+(g.owner?'':' · Владелец не назначен');body.prepend(info)
+  }
   if(s.membership&&(!to.startsWith('@')||g.owner===s.user)){
    const button=document.createElement('button');button.textContent='+ Участник';
    button.onclick=()=>membership(s,to,g);members.append(button);
@@ -228,7 +293,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
     const remove=document.createElement('button');remove.textContent='Исключить';
     remove.onclick=()=>membership(s,to,g,true);members.append(remove)
    }
-  }else if(!g.owner&&to.startsWith('@'))members.append(' · Владелец не назначен');
+  }
   input.required=false;
   const pick=document.createElement('input'),attach=document.createElement('button');
   pick.type='file';pick.hidden=true;attach.type='button';
@@ -403,6 +468,11 @@ async function testInternal(port,phase){
   return
  }
  await login('one');
+ // Проверяем команды именно в шапке, пока собеседник ещё не добавлен в контакты.
+ if(!phase){
+  if(!$('talkActions').querySelector('[data-create-contact]')||!$('talkActions').querySelector('[data-bind]')||
+     !$('addGroup').previousElementSibling.matches('[data-person="new"]')||$('internalState').textContent)throw Error('PIM chat header')
+ }
  if(phase==='save'){
   const saved=await invoke('messenger',{request:{op:'saved'}});
   if(saved?.user!=='one'||saved.password!==undefined)throw Error('credentials');
