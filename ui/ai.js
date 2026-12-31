@@ -87,8 +87,8 @@ function aiWorkspace(){
    <label>Полный адрес API<input required type="url" name="url" value="${esc(m?.url||presets.OpenAI)}"></label>
    <label>Идентификатор модели<input required name="model" placeholder="Имя модели у провайдера" value="${esc(m?.model||suggested.OpenAI)}"></label>
    ${aiEconomyForm(m?.economy)}
-   <label>Шагов с инструментами<select name="steps">${[8,16,32,64].map(n=>`<option value="${n}" ${n===(m?.steps??32)?'selected':''}>${n}</option>`).join('')}</select></label>
-   <small>Плюс один итоговый запрос. При длинных цепочках растут время и стоимость.</small>
+   <label>Шагов с инструментами за этап<select name="steps">${[8,16,32,64,128,256].map(n=>`<option value="${n}" ${n===(m?.steps??256)?'selected':''}>${n}</option>`).join('')}</select></label>
+   <small>При 256 шагах помощник может автоматически продолжить работу следующим этапом. Бюджет общий. Длинные цепочки увеличивают время и стоимость.</small>
    <label>Контекст модели, токенов<input type="number" required name="contextSize" min="4096" max="2000000" value="${m?.context??32768}"></label>
    <small>Укажите окно вашей модели. PIM оценивает объём до отправки и резервирует часть для ответа.</small>
    <label>Ключ API ${m?.hasKey?'· сохранён, оставьте пустым для сохранения':''}<input name="secret" type="password" autocomplete="new-password"></label>
@@ -108,7 +108,7 @@ function aiWorkspace(){
     if(!chat.messages.length)chat.model=profile.id;
     await save();render();info('Профиль сохранён');
    });
-  form.elements.economy.onchange=()=>{form.elements.steps.value=({classic:32,eco:16,balanced:32,deep:64})[form.elements.economy.value]};
+  // Смена режима экономии не должна незаметно снижать выбранный лимит шагов.
   $('aiChoose').onchange=e=>settings(e.target.value);
   $('aiPreset').onchange=e=>{
    const name=e.target.value;if(!name)return;
@@ -161,7 +161,7 @@ function aiWorkspace(){
   }
   groups['Почта']['Сценарии с 1С']=mailScenarios.map(t=>'<label class="aiCheck"><input type="checkbox" name="'+t.id+'" '+(db.scenarios?.includes(t.id)?'checked':'')+'><span>'+esc(t.title)+'<small>'+esc(t.hint)+'</small></span></label>');
   // Общий заголовок для разделов и вложенных групп, включая сценарии почты.
-  const heading=title=>`${esc(title)} · <span class="toolCount"></span>
+  const heading=title=>`<span class="toolTitle">${esc(title)} · <span class="toolCount"></span></span>
    <button type="button" class="outline" data-set="all">Выбрать все</button>
    <button type="button" class="outline" data-set="none">Отключить все</button>`;
   return Object.entries(groups).map(([name,sections])=>{
@@ -290,7 +290,7 @@ function aiWorkspace(){
   $('aiModel').disabled=!!chat.messages.length;
   $('aiDelete').hidden=!chat.messages.length;
   $('aiSend').disabled=!active();
-  $('aiDestination').textContent=active()?new URL(active().url).host+' · до '+(active().steps??32)+' шагов':'Нет подключения';
+  $('aiDestination').textContent=active()?new URL(active().url).host+' · до '+(active().steps??256)+' шагов за этап':'Нет подключения';
   isolation();
  }
  dictation.attach($('aiInput'),$('aiSend'));
@@ -568,7 +568,7 @@ function aiWorkspace(){
   const template=extras.selected(availableTemplates());
   const prompt=aiQuery($('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':r.files.length?'Проанализируй вложения':''),r.scope,r.mcp);
   const plan=await invoke('ai_preview',{request:{...r,history:[...r.history,{role:'user',content:prompt}]}});
-  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.work_access?'<p>Задачи, календарь и данные профиля · разрешённые инструменты</p>':''}${r.mailbox?'<p>Почта · '+esc(mailBox.selectedOptions[0].textContent)+' · '+esc(r.allowed.filter(k=>k.startsWith('mail_')).join(', '))+'</p>':''}${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
+  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.work_access?'<p>Задачи, календарь и данные профиля · разрешённые инструменты</p>':''}${r.mailbox?'<p>Почта · '+esc(mailBox.selectedOptions[0].textContent)+' · '+esc(r.allowed.filter(k=>k.startsWith('mail_')).join(', '))+'</p>':''}${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов за этап. При лимите 256 возможны дополнительные этапы с общим бюджетом. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
    <div class="aiPlain">${esc([r.rules,...r.history.slice(plan.removed*2).map(t=>t.content),prompt].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${r.direct?esc(d.text):'Только карточка. Текст доступен через разрешённые команды.'}</div>`).join('')}`);
@@ -625,7 +625,7 @@ function aiWorkspace(){
  $('aiClose').onclick=run(close);
  // Индикатор не содержит параметры вызовов или данные базы.
  window.__TAURI__.event.listen('ai-progress',({payload:p})=>{
-  if(busy)info((p.finish?'Итоговый ответ':'Шаг '+p.step+' из '+p.limit)+' · вызовов '+p.calls+' · вход ≈ '+p.estimate+' токенов'+(p.warning?' · близко к бюджету':''));
+  if(busy)info('Этап '+p.stage+' · '+(p.checkpoint?'Подведение итогов этапа':p.finish?'Итоговый ответ':'Шаг '+p.step+' из '+p.limit)+' · вызовов '+p.calls+' · вход ≈ '+p.estimate+' токенов'+(p.warning?' · близко к бюджету':''));
  }).catch(()=>{});
  $('aiStop').onclick=run(()=>invoke('ai_cancel'));
  return {
@@ -705,9 +705,9 @@ function aiWorkspace(){
   settings();if(!$('aiPreset'))throw Error('ai setup');
   const f=modal.firstChild;
   if(aiEconomyRead(f.elements).mode!=='balanced'||!aiReport({messages:[{meter:{steps:[],tokens:5,estimated:0,priced:false}}]}).includes('Вопросов с замерами'))throw Error('AI costs');
-  if(f.elements.steps.value!=='32'||f.elements.contextSize.value!=='32768')throw Error('AI limits');
+  if(f.elements.steps.value!=='256'||f.elements.contextSize.value!=='32768')throw Error('AI limits');
   const plan=await invoke('ai_preview',{request:{...req,model:{id:uid(),model:'test',url:presets.OpenAI},history:[{role:'user',content:'Пример'}]}});
-  if(plan.steps!==32||!plan.estimate)throw Error('AI preview');
+  if(plan.steps!==256||!plan.estimate)throw Error('AI preview');
   const before=tasks.length;
   const demo=await invoke('ai_ask',{request:{...req,work_access:true,allowed:['pim_plan','task_search','task_create','task_create_subtask'],model:{id:uid(),model:'test',url:'https://work-test.invalid/chat/completions'},history:[{role:'user',content:'План'}]}});
   proposal(demo.proposal);
@@ -725,6 +725,16 @@ function aiWorkspace(){
   permissions();if(!modal.querySelector('[name="draft_reply"]'))throw Error('ai permission');
   $('newAiTool').click();
   if(document.querySelectorAll('#aiModal .toolSection').length!==6)throw Error('AI tool groups');
+  // Проверяем положение обеих кнопок, включая заголовки вложенных групп.
+  for(const group of modal.querySelectorAll('details.toolGroup'))group.open=true;
+  for(const heading of modal.querySelectorAll('.toolTitle')){
+   const rect=heading.getBoundingClientRect();
+   for(const button of heading.parentElement.querySelectorAll('button[data-set]')){
+    const b=button.getBoundingClientRect();
+    if(!b.width||b.top>=rect.bottom||b.bottom<=rect.top)throw Error('AI tool row')
+   }
+  }
+  for(const group of modal.querySelectorAll('details.toolGroup'))group.open=false;
   // Проверяем массовое переключение без сохранения прав тестового профиля.
   const mailGroup=modal.querySelector('[name="draft_reply"]').closest('.toolSection');
   const other=modal.querySelector('[name="read"]'),wasChecked=other.checked;

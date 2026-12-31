@@ -482,6 +482,8 @@ async function testInternal(port,phase){
   return
  }
  await login('one');
+ const actions=document.querySelector('#hubLeft .contactActions');
+ if(actions?.children.length!==4||new Set([...actions.children].map(b=>b.offsetTop)).size!==1||actions.scrollWidth>actions.clientWidth+1)throw Error('PIM contact row');
  // Проверяем команды именно в шапке, пока собеседник ещё не добавлен в контакты.
  if(!phase){
   if(!$('talkActions').querySelector('[data-create-contact]')||!$('talkActions').querySelector('[data-bind]')||

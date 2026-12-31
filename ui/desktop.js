@@ -335,7 +335,7 @@ function desktopWorkspace(){
  }
  function renderTalk(internal=false){
   const s=chats.session();
-  left.innerHTML=`<input id="findContact" type="search" placeholder="Поиск контактов" value="${esc(search)}"><div class="buttons"><button data-person="new">+ Контакт</button>${s?'<button id="addGroup">+ Группа</button>':''}<button data-sync title="Получить сообщения">↻</button><button data-person="edit">Изменить</button><button data-person="remove">Удалить</button></div>
+  left.innerHTML=`<div class="contactSearch"><input id="findContact" type="search" placeholder="Поиск контактов" value="${esc(search)}"><button data-sync title="Получить сообщения" aria-label="Получить сообщения">↻</button></div><div class="buttons contactActions"><button data-person="new">+ Контакт</button>${s?'<button id="addGroup">+ Группа</button>':''}<button data-person="edit">Изменить</button><button data-person="remove">Удалить</button></div>
   ${s?'<small id="internalState"></small><div id="requests"></div>':''}
   <div class="peerRow cap"><span>Контакт</span><select id="channelFilter" aria-label="Фильтр каналов"><option value="">Все каналы</option>${options(prefs.channels,filter)}<option value="pim" ${filter==='pim'?'selected':''}>PIM</option></select></div><div id="roster"></div><div id="internalList" data-active="${internal?'yes':'no'}"></div>`;
   if(s)$('addGroup').onclick=()=>chats.group();

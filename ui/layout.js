@@ -49,7 +49,9 @@ function panelLayout(workspace,left,toggle,data=false){
    aiFold.setAttribute('aria-expanded',String(!compact));
    $('hubRight').hidden=bars[1].hidden=compact;
   }
-  const l=size.closed||talk&&width<800&&!compact?0:clamp(size.left??width*(data?.20:.18),188,available-(compact?0:284));
+  // Четыре команды контактов должны помещаться без переноса.
+  const minLeft=talk?322:188;
+  const l=size.closed||talk&&width<800&&!compact?0:clamp(size.left??width*(data?.20:.18),minLeft,available-(compact?0:284));
   const r=compact?0:clamp(size.right??width*(data?.34:.30),284,available-l);
   left.hidden=bars[0].hidden=!l;
   toggle.setAttribute('aria-expanded',String(!!l));
@@ -61,7 +63,7 @@ function panelLayout(workspace,left,toggle,data=false){
   workspace.style.gridTemplateColumns=(l?l+'px ':'')+'minmax(0,1fr) '+r+'px';
   bars.forEach((bar,i)=>{
    bar.style.left=(i?width-r:l)+'px';
-   bar.width=i?r:l;bar.minimum=i?284:188;bar.maximum=available-(i?l:r);
+   bar.width=i?r:l;bar.minimum=i?284:minLeft;bar.maximum=available-(i?l:r);
    for(const [k,v] of Object.entries({now:bar.width,min:bar.minimum,max:bar.maximum}))bar.setAttribute('aria-value'+k,Math.round(v));
   });
  }

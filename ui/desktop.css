@@ -43,7 +43,10 @@ body.aiShown>main,body.aiShown #bin{display:none!important}
 #hubRight .talkAI>.buttons:last-child{flex-wrap:nowrap}
 #hubRight .talkAI>.buttons:last-child button,#sendTalk,#hubBody:has(#messages) .internalForm .primary{min-height:36px;margin-bottom:0}
 .groupMembers{font-size:13px;color:var(--dim)}
-#hubLeft:has(#addGroup)>.buttons button{padding-inline:5px;font-size:13px}
+#hubLeft .contactSearch{display:flex;align-items:center;gap:6px}
+#hubLeft .contactSearch button{width:auto;margin:0;padding:6px 9px}
+#hubLeft .contactActions{flex-wrap:nowrap;gap:3px;overflow-x:auto}
+#hubLeft .contactActions button{flex:1 0 auto;width:auto;white-space:nowrap;margin:0;padding:7px 4px;font-size:12px}
 #hubLeft .peerRow.cap{grid-template-columns:1fr minmax(0,55%)}
 #channelFilter{min-width:0;width:100%;padding:5px;border:1px solid var(--line);border-radius:6px;background:white;font-size:13px}
 .peerOnline{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:50%;background:#20aa58;vertical-align:middle}

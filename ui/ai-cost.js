@@ -62,7 +62,7 @@ async function aiCompare(model,popup,ask=request=>invoke('ai_ask',{request})){
   const selected=[...form.querySelectorAll('[name=control]:checked')].map(e=>cases[+e.value]);
   if(!selected.length){status.textContent='Выберите задания';return}
   const choice=form.elements.mode.value;
-  const target=model.steps||32;
+  const target=model.steps||256;
   const modes=['classic',choice];
   cancelled=false;report.replaceChildren();
   form.querySelectorAll('button,select,input').forEach(e=>e.disabled=e!==halt);halt.hidden=false;

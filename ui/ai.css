@@ -91,3 +91,9 @@ button.recording{background:#a23133;color:white;border-color:#a23133}
 .aiStep textarea{display:block;width:100%;border:1px solid var(--line);border-radius:6px;padding:7px;resize:vertical}
 .aiStep label{margin:5px 0;display:block}
 #aiDecision .aiReview{max-height:48vh}
+/* Заголовок остаётся кнопкой раскрытия, действия группы занимают отдельные колонки. */
+#aiModal .toolGroup>summary,#aiModal .toolGroup>h4{display:flex;align-items:center;gap:6px;overflow-x:auto}
+#aiModal .toolGroup>summary::before{content:"▸";flex:none}
+#aiModal details.toolGroup[open]>summary::before{content:"▾"}
+#aiModal .toolTitle{flex:1 0 auto;white-space:nowrap}
+#aiModal .toolTitle~button[data-set]{width:auto;flex:none;margin:0;display:inline-flex}
