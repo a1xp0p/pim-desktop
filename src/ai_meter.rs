@@ -4,6 +4,8 @@ use super::*;
 #[serde(default)]
 pub(super) struct Options {
     pub mode: String,
+    // Старые профили записывали пустые поля как нули. Только явный выбор допускает бесплатный тариф.
+    pub priced: Option<bool>,
     pub input: f64,
     pub output: f64,
     pub cached: Option<f64>,
@@ -11,6 +13,13 @@ pub(super) struct Options {
     pub money: f64,
 }
 impl Options {
+    fn has_rates(&self) -> bool {
+        self.priced.unwrap_or(self.input > 0. && self.output > 0.)
+    }
+    // До ответа неизвестны объём генерации и попадания в кэш.
+    pub fn forecast(&self, used: usize) -> Option<f64> {
+        self.has_rates().then(|| self.price(used as u64, 0, 0))
+    }
     pub fn settings(&self) -> Result<(usize, usize)> {
         if [
             self.input,
@@ -23,7 +32,7 @@ impl Options {
         {
             return Err("Проверьте тарифы и бюджет".into());
         }
-        if self.money > 0. && (self.input <= 0. || self.output <= 0.) {
+        if self.money > 0. && !self.has_rates() {
             return Err("Для денежного бюджета укажите тарифы входа и выхода".into());
         }
         match self.mode.as_str() {
@@ -66,7 +75,7 @@ impl Meter {
         body: &mut Value,
         responses: bool,
     ) -> bool {
-        self.priced = options.input > 0. && options.output > 0.;
+        self.priced = options.has_rates();
         let mut available = u64::MAX;
         if options.tokens > 0 {
             let projected = self.tokens.saturating_add(used as u64);
@@ -76,8 +85,13 @@ impl Meter {
         if options.money > 0. {
             let projected = self.spend + options.price(used as u64, 0, 0);
             self.warning |= projected >= options.money * 0.8;
-            available =
-                available.min(((options.money - projected) * 1e6 / options.output).floor() as u64);
+            if projected > options.money {
+                return false;
+            }
+            if options.output > 0. {
+                available = available
+                    .min(((options.money - projected) * 1e6 / options.output).floor() as u64);
+            }
         }
         if available < 128 {
             return false;
@@ -115,7 +129,11 @@ impl Meter {
             .as_u64()
             .or_else(|| u["completion_tokens_details"]["reasoning_tokens"].as_u64())
             .unwrap_or(0);
-        let i = input.unwrap_or(used as u64);
+        let total = u["total_tokens"].as_u64();
+        let i = input
+            .or_else(|| total?.checked_sub(output?))
+            .unwrap_or_else(|| total.unwrap_or(u64::MAX).min(used as u64));
+        let cached = cached.min(i);
         let o = output.unwrap_or_else(|| {
             u["total_tokens"]
                 .as_u64()
@@ -124,20 +142,56 @@ impl Meter {
         });
         let approx = input.is_none() || output.is_none();
         self.estimated += usize::from(approx);
-        let price = options.price(i, o, cached);
+        let input_cost = options.price(i, 0, cached);
+        let output_cost = options.price(0, o, 0);
+        let price = input_cost + output_cost;
         self.tokens = self
             .tokens
             .saturating_add(u["total_tokens"].as_u64().unwrap_or(i.saturating_add(o)));
         self.spend += price;
         self.cached += cached;
         self.reasoning += reasoning;
-        self.steps.push(json!({"input":i,"output":o,"estimate":used,"approx":approx,"cached":cached,"reasoning":reasoning,"cost":price,"ms":elapsed,"parts":parts}));
+        self.steps.push(json!({"input":i,"output":o,"estimate":used,"approx":approx,"cached":cached,"reasoning":reasoning,"inputCost":input_cost,"outputCost":output_cost,"cost":price,"ms":elapsed,"parts":parts}));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn separate_rates_and_missing_usage() {
+        let mut o = Options {
+            input: 2.,
+            ..Default::default()
+        };
+        assert_eq!(o.forecast(1000), None);
+        o.priced = Some(true);
+        assert_eq!(o.forecast(1000), Some(0.002));
+        o.money = 0.001;
+        let mut m = Meter::default();
+        assert!(!m.allow(&o, 1000, &mut json!({}), false));
+        assert!(m.allow(&o, 300, &mut json!({}), false));
+        m.record(
+            &o,
+            &json!({"usage":{"prompt_tokens":300,"completion_tokens":12}}),
+            300,
+            json!({}),
+            1,
+        );
+        assert_eq!(m.steps[0]["outputCost"], 0.);
+        o.output = 10.;
+        m.record(
+            &o,
+            &json!({"usage":{"total_tokens":140,"completion_tokens":40}}),
+            120,
+            json!({}),
+            1,
+        );
+        assert_eq!(m.steps[1]["input"], 100);
+        assert_eq!(m.estimated, 1);
+        assert!((m.spend - 0.0012).abs() < 1e-10);
+    }
+
     #[test]
     fn budget_and_rates() {
         let o = Options {

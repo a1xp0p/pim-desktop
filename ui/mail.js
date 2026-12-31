@@ -598,7 +598,7 @@ function mailWorkspace(ui){
    let done=0;
    try{for(const x of items){await makeTask(x,category,{due:a.due});done++}}
    catch(e){throw Error('Создано задач · '+done+'. '+String(e))}
-   return {summary:'Создано задач · '+done}
+   return {summary:'Создано задач · '+done,createdTasks:done}
   }
   if(tool==='mail_link_task'||tool==='mail_update_task'){
    const t=localTask();
@@ -636,8 +636,14 @@ function mailWorkspace(ui){
        !(next.useFrom!==false&&next.from?.trim()||next.useSubject!==false&&next.subject?.trim()))throw Error('Проверьте папку, условие и действие');
     Object.assign(rule,next)
    }else if(tool==='mail_apply_rule'){
-    const matches=a.hits.map(row=>{const x=index.get(row.id);if(!x||x.folder!=='inbox'||!accepts(rule,x))stale();return x});
-    for(const x of matches){if(rule.task!==false)await makeTask(x,rule.cat||category);applyRule(rule,x)}
+    const matches=a.hits.map(row=>{const x=index.get(row.id);if(!x||x.folder!=='inbox'||x.subject!==row.subject||x.from!==row.from||!accepts(rule,x))stale();return x});
+    const moved=[];let createdTasks=0;
+    for(const x of matches){
+     if(rule.task!==false&&await makeTask(x,rule.cat||category))createdTasks++;
+     applyRule(rule,x);if(x.folder!=='inbox')moved.push(x.id)
+    }
+    await commit();
+    return {summary:'Применено правило · совпадений '+matches.length+' · перемещено '+moved.length+' · создано задач '+createdTasks,moved,createdTasks}
    }else stale();
    await commit();return {summary:'Правило · '+tool+(a.hits?' · '+a.hits.length:'')}
   }
@@ -697,7 +703,9 @@ function mailWorkspace(ui){
    }
    done()
   }
-  selectedId='';clearSelection();await commit();return {summary:'Выполнено · '+tool+(items.length?' · '+items.length:'')}
+  selectedId='';clearSelection();await commit();
+  if(tool==='mail_create_folder')return {summary:'Создана папка «'+a.name.trim()+'»',createdFolders:1};
+  return {summary:'Выполнено · '+tool+(items.length?' · '+items.length:'')}
  }
  // Применяем только одноразовое решение Rust. Работаем с живыми объектами,
  // чтобы не затереть письма, полученные во время ответа модели.
@@ -731,15 +739,22 @@ function mailWorkspace(ui){
       x.folder=a.destination;if(selectedId===x.id)selectedId=''
      }
     }
-    done();clearSelection();await commit();return {count:group.length}
+    done();clearSelection();await commit();return {count:group.length,moved:tool==='mail_move_found'?group.map(x=>x.id):[]}
    }
    if(tool==='mail_task'){
     if(m.task)stale();
-    return {kind:'task',item:await makeTask(m,category,a)}
+    return {kind:'task',item:await makeTask(m,category,a),createdTasks:1}
    }
    if(tool==='mail_rule'){
     const rule={id:uuid(),box:a.box,from:a.from?.trim()||'',subject:a.subject?.trim()||'',useFrom:!!a.from?.trim(),useSubject:!!a.subject?.trim(),destination:a.destination||'',task:!!a.task,markRead:!!a.markRead,cat:category};
-    data.rules.push(rule);await commit();return null
+    // Повторный ответ модели не должен добавлять копию уже созданного правила.
+    if(data.rules.some(r=>r.box===rule.box&&r.enabled!==false&&
+      ['from','subject'].every(k=>(r[k]||'').trim().toLowerCase()===rule[k].toLowerCase()&&(!rule[k]||r[k==='from'?'useFrom':'useSubject']!==false))&&
+      (r.destination||'')===rule.destination&&!!r.markRead===rule.markRead&&(r.task!==false)===rule.task&&(!rule.task||r.cat===rule.cat)))throw Error('Такое правило уже действует. Проверьте список правил.');
+    data.rules.push(rule);await commit();
+    const details=[rule.from&&'отправитель содержит «'+rule.from+'»',rule.subject&&'тема содержит «'+rule.subject+'»',
+     a.folder&&'папка «'+a.folder+'»',rule.markRead&&'пометить прочитанным',rule.task&&'создать задачу'].filter(Boolean);
+    return {createdRules:1,summary:'Создано правило для будущих писем · '+details.join(' · ')}
    }
    if(tool==='mail_compose'||tool==='mail_reply'){
     const id=uuid(),draft={id,box:a.box,from:acc.email,to:a.to,mid:id+'@'+acc.email.split('@').pop(),
@@ -754,7 +769,7 @@ function mailWorkspace(ui){
     if(a.destination!=='archive'&&folders[m.folder])m.origin=m.folder;
     m.folder=a.destination;if(selectedId===m.id)selectedId='';clearSelection()
    }else throw Error('Неизвестная команда почты');
-   done();await commit();return {kind:'mail',item:m}
+   done();await commit();return {kind:'mail',item:m,moved:tool==='mail_move'?[m.id]:[]}
   }finally{busy=false}
  }
  // Адаптер переписки работает с единым почтовым хранилищем без второй копии сообщения.

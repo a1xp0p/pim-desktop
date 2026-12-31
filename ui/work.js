@@ -185,7 +185,7 @@ const work=(()=>{
   }).join('');
   return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+(s.ref?" · "+esc(s.ref):"")+(s.needs?.length?" · после "+esc(s.needs.join(", ")):"")+'</p>'+(s.data?dataAI.review(s):'')+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
  }
- async function execute(steps,selected,all,edits){
+ async function execute(steps,selected,all,edits,begin){
   check(await flush(),'Сначала сохраните изменения карточки');
   const report=[],versions=new Map(),outputs=new Map();
   for(const [i,s] of steps.entries()){
@@ -198,7 +198,10 @@ const work=(()=>{
     for(const [k,v] of Object.entries(edits[i]||{}))if(Object.hasOwn(a,k)&&!s.fixed)a[k]=typeof a[k]==='number'?Number(v):v;
     for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
     if(s.meeting)check(stampOf(eventBy(s.meeting))===s.snapshot,'Встреча изменена');
+    // Контрольная точка после проверки версий и правок, до первой записи шага.
+    const finish=await begin?.(s.tool,a);
     const saved=s.data?await dataAI.apply(s,versions):s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(!s.data&&saved?.revision)versions.set(saved.id,saved.revision);
+    await finish?.(s.tool+' · выполнено · '+(saved?.id||saved?.item?.id||a.id||''));
     if(s.ref)outputs.set(s.ref,saved?.id||saved?.item?.id);
     if(s.origin&&saved?.id)await objects.change(s.origin,saved.id,false);
     if(s.meeting&&saved?.id)await objects.change(s.meeting,saved.id,false);

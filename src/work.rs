@@ -237,6 +237,54 @@ pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
         );
     }
     let (name, args) = match step {
+        // Три реальных обращения из интерфейса. Перед каждым предложением
+        // имитатор проверяет уже сохранённое состояние тестового ящика.
+        0 if body["model"] == "mail-flow-test" => (
+            "mail_search",
+            json!({"folder":"Входящие","from":"batch@example.invalid"}),
+        ),
+        1 if body["model"] == "mail-flow-test" => {
+            let messages = body["messages"].as_array().ok_or("Нет истории почты")?;
+            let found: Value = serde_json::from_str(field(messages.last().unwrap(), "content"))
+                .map_err(|_| "Нет результата поиска")?;
+            let question = messages
+                .iter()
+                .rev()
+                .find(|m| m["role"] == "user")
+                .ok_or("Нет вопроса")?;
+            if !field(question, "content").contains("Ничего не удаляй") {
+                return Err("Потеряно исходное ограничение".into());
+            }
+            match found["total"].as_u64() {
+                Some(400)
+                    if !found["folders"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f == "Разбор") =>
+                {
+                    ("mail_create_folder", json!({"name":"Разбор"}))
+                }
+                Some(400)
+                    if messages
+                        .iter()
+                        .any(|m| field(m, "content").contains("Создана папка «Разбор»")) =>
+                {
+                    (
+                        "mail_plan",
+                        json!({"actions":[
+                    {"tool":"mail_rule","args":{"from":"batch@example.invalid","folder":"Разбор"}},
+                    {"tool":"mail_move_found","args":{"folder":"Разбор"}}]}),
+                    )
+                }
+                Some(0) if field(question, "content").contains("перемещено писем — 400") => {
+                    return Ok(
+                        json!({"choices":[{"message":{"role":"assistant","content":"Проверено 400 писем. Остаток 0."}}]}),
+                    );
+                }
+                _ => return Err("Не совпал итог разбора почты".into()),
+            }
+        }
         0 if body["model"] == "data-test" => ("data_search", json!({})),
         0 => ("task_search", json!({})),
         1 => {
