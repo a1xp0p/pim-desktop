@@ -19,15 +19,17 @@ fn property(name: &str) -> Value {
         "sheets" | "unique" | "required" | "recursive" => json!({"type":"boolean"}),
         "methods" => json!({"type":"object","description":"Канал по UUID участника"}),
         "actions" | "records" => json!({"type":"array","maxItems":40,"items":{"type":"object"}}),
-        "star" | "trash" | "done" | "allDay" | "split" | "share" | "workdays" | "enabled" => {
+        "incoming" | "unread" | "attachments" | "awaiting" | "star" | "trash" | "done"
+        | "allDay" | "split" | "share" | "workdays" | "enabled" => {
             json!({"type":"boolean"})
         }
         "state" => {
             json!({"type":"integer","description":"0 новая, 1 неразобрано, 2 в работе, 3 поручено, 4 на контроле, 5 завершено, 6 отменено"})
         }
         "priority" => json!({"type":"integer","description":"0 низкий, 1 обычный, 2 высокий"}),
-        "page" | "member" | "days" | "minutes" | "offset" | "duration" | "progress"
-        | "estimate" | "remaining" | "minimum" | "interval" | "index" | "alarm" | "weeks" => {
+        "position" | "page" | "member" | "days" | "minutes" | "offset" | "duration"
+        | "progress" | "estimate" | "remaining" | "minimum" | "interval" | "index" | "alarm"
+        | "weeks" => {
             json!({"type":"integer"})
         }
         "day" | "due" | "since" | "until" | "source" | "start" => {
@@ -49,10 +51,22 @@ pub(super) fn catalog() -> &'static [Value] {
 pub(super) fn spec(name: &str) -> Option<&'static Value> {
     catalog().iter().find(|t| t["name"] == name)
 }
+// Доступ к рабочему профилю сам по себе не открывает переписку, даже внутри плана.
+pub(super) fn permitted(req: &Ask, name: &str) -> bool {
+    let scope = if name.starts_with("message_") {
+        req.message_access && !req.route.is_empty() && !req.background && req.mcp.is_none()
+    } else {
+        req.work_access
+    };
+    scope
+        && req.allowed.iter().any(|k| k == name)
+        && (name != "message_link_task"
+            || req.work_access && req.allowed.iter().any(|k| k == "task_read"))
+}
 fn enabled(req: &Ask) -> Vec<&'static Value> {
     catalog()
         .iter()
-        .filter(|t| req.work_access && req.allowed.iter().any(|k| t["name"] == *k))
+        .filter(|t| permitted(req, field(t, "name")))
         .collect()
 }
 // Передаём только часть каталога. Список имён оставляет доступ к остальным разрешённым схемам.
@@ -90,7 +104,7 @@ pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {
 }
 pub(super) fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
     let t = spec(name)
-        .filter(|_| req.work_access && req.allowed.iter().any(|k| k == name))
+        .filter(|_| permitted(req, name))
         .ok_or("Команда не разрешена")?;
     let p = &t["parameters"];
     let invalid = "Проверьте параметры команды";
@@ -132,6 +146,26 @@ pub(super) fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
     }
     Ok(t["reading"] == true)
 }
+pub(super) fn message_part(talk: &Value, args: &Value, thread: Option<&Value>) -> Result<Value> {
+    let msg = talk["messages"]
+        .as_array()
+        .and_then(|ms| ms.iter().find(|m| m["id"] == args["id"]))
+        .ok_or("Сообщение недоступно")?;
+    // Для поручения из открытого диалога нельзя прочитать файл из другого адреса по угаданным UUID.
+    if thread.is_some_and(|r| {
+        r.get("room").is_some()
+            || ["contact", "channel", "address"]
+                .iter()
+                .any(|k| !r[*k].is_string() || r[*k] != msg[*k])
+    }) {
+        return Err("Вложение из другого диалога".into());
+    }
+    let part = msg["parts"]
+        .as_array()
+        .and_then(|parts| parts.iter().find(|p| p["id"] == args["part"]))
+        .ok_or("Нет локального вложения у сообщения")?;
+    Ok(json!({"messages":[{"id":msg["id"],"box":Uuid::nil(),"parts":[part]}]}))
+}
 #[tauri::command]
 pub fn ai_work_result(session: State<Session>, id: Uuid, result: Value) -> Result<()> {
     let mut guard = session.4.0.lock().map_err(|_| "Ошибка чтения")?;
@@ -147,31 +181,21 @@ pub(super) async fn call(
     name: &str,
     args: Value,
 ) -> Result<Action> {
-    // Переписка доступна только в текущем диалоге по отдельному флажку, без операций отправки.
-    let reading = if name == "message_search"
-        && req.message_access
-        && !req.route.is_empty()
-        && !req.background
-    {
-        let schema = mission::messages();
-        for (k, v) in args.as_object().ok_or("Проверьте параметры")? {
-            match field(&schema["parameters"]["properties"][k], "type") {
-                "boolean" if v.is_boolean() => (),
-                "integer" if v.as_u64().is_some_and(|x| x <= 10_000_000) => (),
-                "string" if v.as_str().is_some_and(|x| x.len() <= 500) => (),
-                _ => return Err("Проверьте параметры".into()),
-            }
-        }
-        true
-    } else {
-        validate(req, name, &args)?
-    };
+    let reading = validate(req, name, &args)?;
     let mut args = args;
     // Даже при разрешённом плане проверяем права и схему каждого вложенного вызова.
-    if name == "pim_plan" {
+    if matches!(name, "pim_plan" | "message_plan") {
         let mut steps = vec![];
         for item in args["actions"].as_array().ok_or("Нет шагов")? {
             let tool = field(item, "tool");
+            if matches!(tool, "message_plan" | "pim_plan")
+                || (name == "message_plan" && !tool.starts_with("message_"))
+            {
+                return Err(
+                    "План переписки принимает только действия с сообщениями без вложенных планов"
+                        .into(),
+                );
+            }
             let mut params = item["args"].clone();
             let mail = tool.starts_with("mail_");
             if mail {
@@ -190,12 +214,25 @@ pub(super) async fn call(
                     return Err("Ожидалось изменение".into());
                 };
                 params = write.args;
-            } else if tool == "pim_plan" || validate(req, tool, &params)? {
+            } else if validate(req, tool, &params)? {
                 return Err("План принимает только изменения без вложенных планов".into());
             }
             steps.push(json!({"tool":tool,"args":params,"mail":mail,"ref":item["ref"],"depends":item["depends"]}));
         }
         args = json!({"actions":steps});
+    }
+    // Для внешних каналов разрешён только файл, прикреплённый к данному сообщению.
+    // Содержимое открывает общий локальный обработчик, сетевой загрузки нет.
+    if name == "message_read_attachment" {
+        let (dir, mail) = using(app.state(), |p| {
+            let talk = read::<Value>(&p.path.join("talk.json"), &mut p.recovered)?;
+            Ok((
+                p.path.clone(),
+                message_part(&talk, &args, req.message_thread.as_ref())?,
+            ))
+        })?;
+        return mailbox::attachments::call(&dir, &mail, Uuid::nil(), "mail_read_attachment", &args)
+            .map(Action::Data);
     }
     if matches!(name, "task_read_attachment" | "task_analyze_image") {
         // Файлы задач и почты находятся в едином хранилище. Доступ даёт только связь с задачей.
@@ -260,6 +297,37 @@ pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
             .to_string()
             .contains("Продолжи исходное поручение");
     let (name, args) = match step {
+        0 if body["model"] == "message-test" => {
+            let tools = body["tools"].as_array().ok_or("Нет схем")?;
+            if !tools
+                .iter()
+                .any(|t| t["function"]["name"] == "message_search")
+                || tools.len() > 9
+            {
+                return Err("Проверьте схемы переписки".into());
+            }
+            ("message_search", json!({"query":"Тест входящего"}))
+        }
+        1 if body["model"] == "message-test" => {
+            let last = body["messages"].as_array().unwrap().last().unwrap();
+            let found: Value =
+                serde_json::from_str(field(last, "content")).map_err(|_| "Нет ответа переписки")?;
+            if found["total"] != 1
+                || !found["items"][0]["id"].is_string()
+                || !found["items"][0]["thread"].is_null()
+            {
+                return Err("Нарушена изоляция диалога".into());
+            }
+            let id = &found["items"][0]["id"];
+            (
+                "message_plan",
+                json!({"actions":[
+                  {"tool":"message_draft_reply","args":{"id":id,"text":"Проверка черновика"}},
+                  {"tool":"message_task","args":{"id":id,"name":"Задача по сообщению"}},
+                  {"tool":"message_mark_unread","args":{"ids":[id]}}
+                ]}),
+            )
+        }
         0 if verify => (
             "task_search",
             json!({"query":"Проверка поручения по переписке"}),

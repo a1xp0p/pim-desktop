@@ -47,9 +47,9 @@ const work=(()=>{
   check(match,'Команда не найдена');return page(rows.filter(match).map(summary),a)
  }
  async function read(n,a,ctx){
-  if(n==='message_search'){
+  if(n.startsWith('message_')){
    check(aiMessageRows&&$('aiMessages').checked&&aiMessageSession===desk.messageSource(),'Доступ к переписке изменился');
-   return aiReadMessages(aiMessageRows,a)
+   return aiReadMessages(aiMessageRows,a,n)
   }
   if(dataAI.owns(n))return dataAI.read(n,a,ctx);
   if(['task_list_subtasks','task_get_dependencies','task_find_blocked','task_find_critical_path','task_checklist_progress'].includes(n))return graph(n,a);
@@ -189,6 +189,29 @@ const work=(()=>{
   }).join('');
   return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+(s.ref?" · "+esc(s.ref):"")+(s.needs?.length?" · после "+esc(s.needs.join(", ")):"")+'</p>'+(s.data?dataAI.review(s):'')+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
  }
+ // Повторная сверка после сохранения намерения закрывает окно между проверкой и записью.
+ async function applyMessageStep(s){
+  const m=aiCheckMessage(s),a=s.a;
+  const source='Источник · '+s.message.source+' · '+m.id;
+  const body=text=>[text,source].filter(Boolean).join('\n\n');
+  if(['message_task','message_create_tasks'].includes(s.tool)){
+   const fields={name:a.name,description:body(a.description)};
+   if(a.due)fields.due=a.due;if(a.priority!=null)fields.priority=a.priority;
+   const saved=await applyTask(taskStep('task_create',fields,s));
+   try{return await desk.linkMessage(m,saved)}
+   catch{throw Error('Создана задача № '+saved.number+', связь не подтверждена. Проверьте обсуждение перед повтором.')}
+  }
+  if(s.tool==='message_link_task'){
+   return desk.linkMessage(m,task(a.taskId))
+  }
+  if(s.tool==='message_note')return saveNote({category:s.category,a:{title:a.title,text:body(a.text)}});
+  if(s.tool==='message_event'){
+   const fields={title:a.title,day:a.day,text:body(a.text)};
+   if(a.time)fields.time=a.time;if(a.duration!=null)fields.duration=a.duration;
+   return applyEvent(eventStep('calendar_create',fields,s),new Map())
+  }
+  return desk.applyMessage(s.tool,m,a.text)
+ }
  async function execute(steps,selected,all,edits,begin,progress){
   check(await flush(),'Сначала сохраните изменения карточки');
   const report=[],versions=new Map(),outputs=new Map();
@@ -203,8 +226,9 @@ const work=(()=>{
     for(const v of [...(s.extra||[]),...(s.revision?[{id:a.id,revision:s.revision}]:[])])check(task(v.id,true).revision===(versions.get(v.id)??v.revision),'Задача изменилась');
     if(s.meeting)check(stampOf(eventBy(s.meeting))===s.snapshot,'Встреча изменена');
     // Контрольная точка после проверки версий и правок, до первой записи шага.
+    if(s.message)aiCheckMessage(s);
     const finish=await begin?.(s.tool,a);
-    const saved=s.data?await dataAI.apply(s,versions):s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(!s.data&&saved?.revision)versions.set(saved.id,saved.revision);
+    const saved=s.message?await applyMessageStep(s):s.data?await dataAI.apply(s,versions):s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(!s.data&&saved?.revision)versions.set(saved.id,saved.revision);
     await finish?.(s.tool+' · выполнено · '+(saved?.id||saved?.item?.id||a.id||''));
     if(s.ref)outputs.set(s.ref,saved?.id||saved?.item?.id);
     if(s.origin&&saved?.id)await objects.change(s.origin,saved.id,false);
@@ -515,6 +539,15 @@ const work=(()=>{
   for(const e of after)versions.set(e.id,stampOf(e));return after.at(-1)
  }
  function stepsFor(n,a,ctx){
+  if(n.startsWith('message_')){
+   const steps=aiMessageSteps(n,a,ctx);
+   if(n==='message_link_task'){
+    const t=task(a.taskId);
+    steps[0].extra=[{id:t.id,revision:t.revision,name:t.name}];
+    steps[0].label+=' → № '+t.number+' · '+t.name
+   }
+   return steps
+  }
   if(dataAI.owns(n))return dataAI.steps(n,a,ctx);
   if(n==='pim_note')return [{tool:n,a,category:ctx.category,note:true,label:a.title}];
   if(n==='pim_link')return [{tool:n,a,link:true,label:[a.id,a.target].map(id=>id.startsWith('$')?id:objects.catalog().find(x=>x.id===id)?.title||fail('Проверьте связь')).join(' ↔ ')}];
@@ -740,7 +773,7 @@ const work=(()=>{
    await applyTask(taskStep('task_undo',{},ctx));check(!t.work?.checklist?.length,'Откат чек-листа')
   }finally{desk.prefs.planning=old;cal().replaceEvents(saved)}
  }
- async function prepare(n,a,ctx){if(n==="pim_plan")return dataAI.imports(composite(a,ctx));if(n.startsWith('import_'))return dataAI.imports({steps:stepsFor(n,a,ctx)});if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
+ async function prepare(n,a,ctx){if(n==="pim_plan"||n==="message_plan")return dataAI.imports(composite(a,ctx));if(n.startsWith('import_'))return dataAI.imports({steps:stepsFor(n,a,ctx)});if(n.startsWith("planner_"))return plan(n,a,ctx);return {steps:stepsFor(n,a,ctx)}}
  window.__TAURI__.event.listen('pim-work',async({payload:p})=>{
   let result;
   try{result=await (p.reading?read:prepare)(p.name,p.args,p)}

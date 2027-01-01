@@ -463,6 +463,7 @@ function desktopWorkspace(){
    }
   }
   dictation.attach($('talkText'),$('sendTalk'));
+  $('talkText').dataset.route=key;
   $('talkText').oninput=e=>{draft.text=e.target.value;storeSoon()};
   $('attachTalk').onclick=()=>$('talkFiles').click();
   $('talkFiles').onchange=run(async e=>{
@@ -625,6 +626,11 @@ function desktopWorkspace(){
   const incoming={remote:crypto.randomUUID(),peer,at:1,body:'Тест входящего',incoming:true};
   for(let i=0;i<2;i++)await transport.merge({id:'telegram',method:'bot'},'fixture',{rows:[incoming],offset:10});
   if(talk.messages.filter(m=>m.remoteIds?.includes(incoming.remote)&&m.contact===p.id).length!==1)throw Error('duplicate incoming');
+  // Перед применением плана переписка не должна меняться, после — задача связана с исходной строкой.
+  roster();
+  const original=talk.messages.find(m=>m.remoteIds?.includes(incoming.remote));
+  await assistant.testMessages({contact:p.id,channel:'telegram',address:$('toAddress').value,box:'',topic:''},original.id);
+  if($('talkText').value!=='Проверка черновика'||!original.unread||!talk.links.some(l=>l.anchor===original.id))throw Error('AI message draft and link');
   // Проверяем фактическую раскладку WebView, включая общие стили статей и кнопок.
   roster();
   const incomingBox=$('messages').querySelector('.incoming').getBoundingClientRect();
@@ -718,15 +724,54 @@ function desktopWorkspace(){
    const s=chats.session();
    return s?JSON.stringify([new URL(s.address).origin,s.accounts?.[s.user]||s.user]):'local'
   },
-  // Для модели берём только текст уже загруженных сообщений. Чтение не меняет отметки и не вызывает сеть.
+  // Служебные ключи маршрутов остаются в WebView. Чтение не меняет отметки и не вызывает сеть.
   aiMessages(){
-   const rows=talk.messages.map(m=>({id:m.id,thread:JSON.stringify([m.contact,m.channel,m.address]),at:m.at,peer:byId(m.contact)?.name||m.contact,channel:m.channel,incoming:!!m.incoming,queued:!!m.queued,text:m.body||''}));
+   const rows=talk.messages.map(m=>{
+    const key=JSON.stringify({contact:m.contact,channel:m.channel,address:m.address,box:'',topic:''});
+    const draft=talk.drafts?.[key],parts=(m.parts||[]).map(({id,name,size})=>({id,name,size}));
+    if(m.telegramFile)parts.push({name:m.telegramFile.name||'Вложение Telegram',size:m.telegramFile.size});
+    return {id:m.id,ref:JSON.parse(key),anchor:m.id,thread:key,at:m.at,peer:byId(m.contact)?.name||m.contact,channel:m.channel,incoming:!!m.incoming,queued:!!m.queued,text:m.body||'',unread:!!m.unread,parts,hasDraft:!!(draft?.text||draft?.parts?.length)}
+   });
    const s=chats.session();
    if(s)for(const m of s.rows){
     const room=m.to===s.user?m.from:m.to;
-    if(s.rooms.has(room))rows.push({id:'pim-'+m.seq,thread:'pim:'+room,at:m.at,peer:s.rooms.get(room).name||room,author:m.from,channel:'PIM',incoming:m.from!==s.user,text:m.text||''})
+    const key=JSON.stringify([room,m.task?.id]),d=s.drafts.get(key);
+    if(s.rooms.has(room))rows.push({id:'pim-'+m.seq,internal:true,ref:internalRef(s,room),anchor:m.id||String(m.seq),parts:m.file?[{name:m.file.name,size:m.file.size}]:[],thread:key,at:m.at,peer:s.rooms.get(room).name||room,author:m.from,channel:'PIM',incoming:m.from!==s.user,text:m.text||'',unread:m.from!==s.user&&m.seq>(s.read[room]||0),hasDraft:!!(d?.text||d?.file||d?.sending)})
    }
-   return rows
+   const linked=new Set((talk.links||[]).filter(l=>l.anchor&&tasks.some(t=>t.id===l.task&&!t.trash)).map(l=>JSON.stringify([l.key,l.anchor])));
+   return rows.filter(m=>!aiThread||JSON.stringify(m.ref)===aiThread.key).map(m=>({...m,linked:linked.has(JSON.stringify([JSON.stringify(m.ref),m.anchor]))}))
+  },
+  // Используем тот же формат, что у кнопки «К задаче». Для внутренних комнат не сохраняем текст в превью.
+  async linkMessage(m,task){
+   const ref=m.ref,key=JSON.stringify(ref),links=talk.links??=[];
+   if(links.some(l=>l.key===key&&l.task===task.id&&l.anchor===m.anchor))return task;
+   const link={id:crypto.randomUUID(),key,ref,anchor:m.anchor,task:task.id,title:m.peer+' · '+m.channel,preview:m.internal?'Внутренний чат':m.text.slice(0,100),at:m.at};
+   links.push(link);
+   try{await agenda.save('talk',talk)}catch(e){talk.links=links.filter(l=>l!==link);throw e}
+   return task
+  },
+  // Вызывается после решения пользователя. Не вызываем roster: открытие диалога может отправить отметку чтения.
+  async applyMessage(tool,m,text){
+   if(m.internal){
+    if(tool!=='message_draft_reply')throw Error('Для чата PIM доступен только черновик');
+    return chats.putDraft(m.thread,text)
+   }
+   const original=talk.messages.find(x=>x.id===m.id);
+   if(!original?.incoming)throw Error('Входящее сообщение недоступно');
+   if(tool==='message_draft_reply'){
+    const {contact,channel,address}=JSON.parse(m.thread);
+    if(!byId(contact)||!addressesOf(byId(contact),channel).includes(address))throw Error('Адрес больше не доступен у контакта');
+    const d=(talk.drafts??={})[m.thread]??={text:'',parts:[]};
+    if(d.text||d.parts.length)throw Error('Черновик уже занят');
+    d.text=text;
+    try{await agenda.save('talk',talk)}catch(e){if(d.text===text)d.text='';throw e}
+    if($('talkText')?.dataset.route===m.thread)$('talkText').value=d.text
+   }else{
+    if(!['message_mark_read','message_mark_unread'].includes(tool))throw Error('Неизвестная операция');
+    const old=original.unread;original.unread=tool==='message_mark_unread';
+    try{await agenda.save('talk',talk)}catch(e){original.unread=old;throw e}
+   }
+   return {id:m.id}
   },
   discussion:discussion.panel,
   async internal(task){

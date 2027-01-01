@@ -1,23 +1,19 @@
 //! Небольшой набор схем для текущего шага. Каталог для поиска остаётся на компьютере.
 use super::*;
 
-pub(super) fn messages() -> Value {
-    json!({"name":"message_search","description":"Доступная локальная переписка, новые сначала. Без отправки. Даты включительно. query — текст или собеседник, id — одно сообщение, offset из next, position — продолжение длинного текста.","parameters":{"type":"object","properties":{"awaiting":{"type":"boolean","description":"Только последние входящие без последующего отправленного ответа в канале"},"query":{"type":"string"},"since":{"type":"string"},"until":{"type":"string"},"id":{"type":"string"},"offset":{"type":"integer"},"position":{"type":"integer"}},"additionalProperties":false}})
-}
-
 // Переключение страницы не даёт прав ни на работу с профилем, ни на почту.
 fn available(req: &Ask) -> Vec<Value> {
     let mut list = catalog()
         .into_iter()
         .filter(|s| relevant(req, field(s, "name")))
         .collect::<Vec<_>>();
-    if req.work_access {
-        list.extend_from_slice(work::catalog())
-    }
     list.retain(|t| req.allowed.iter().any(|k| t["name"] == *k));
-    if req.message_access {
-        list.push(messages())
-    }
+    list.extend(
+        work::catalog()
+            .iter()
+            .filter(|t| work::permitted(req, field(t, "name")))
+            .cloned(),
+    );
     list
 }
 pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {

@@ -328,6 +328,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   };
   refresh();
   dictation.attach(input,form.querySelector('button.primary'));
+  input.dataset.route=key;
   input.value=draft.text;input.oninput=()=>{draft.text=input.value;draft.id=crypto.randomUUID()};
   form.onsubmit=e=>{
    e.preventDefault();if(dictation.busy(input)||draft.sending||(!draft.text.trim()&&!draft.file))return;
@@ -424,7 +425,18 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   if(!s?.online)return null;
   return {server:new URL(s.address).origin,user:s.user,accounts:s.accounts,displayNames:s.displayNames,users:[...s.rooms.keys()].filter(k=>!k.startsWith('@')).sort()}
  }
- return {settings,show,auto,directory,requests,select,session:()=>session,counts:()=>session?.counts||new Map(),group:()=>session&&createGroup(session),sync:()=>session&&sync(session),active:()=>!!session?.online,visible}
+ // Меняем тот же объект, который использует открытая форма. Отправка остаётся отдельной командой пользователя.
+ function putDraft(key,text){
+  const [room]=JSON.parse(key);
+  if(!session?.rooms.has(room))throw Error('Диалог PIM недоступен');
+  const draft=session.drafts.get(key)||{};
+  if(draft.sending||draft.text||draft.file)throw Error('В чате уже есть черновик');
+  draft.text=text;draft.id=crypto.randomUUID();session.drafts.set(key,draft);
+  const input=body.querySelector('form.internalForm textarea');
+  if(input?.dataset.route===key)input.value=text;
+  return {id:draft.id}
+ }
+ return {settings,show,auto,directory,requests,select,putDraft,session:()=>session,counts:()=>session?.counts||new Map(),group:()=>session&&createGroup(session),sync:()=>session&&sync(session),active:()=>!!session?.online,visible}
 }
 
 // Интеграционная проверка в отдельном профиле с двумя учебными пользователями.

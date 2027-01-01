@@ -43,7 +43,7 @@ function discussions(data,run,navigate,topics,permitted){
   $('talkActions').querySelector('[data-bind]')?.remove();
   $('talkActions').append(bindButton);
   bar.className='buttons discussionBar';host.before(bar);
-  const id=m=>m.mail||m.id;
+  const id=m=>m.mail||m.id||String(m.seq);
   const text=m=>m.body??m.text??'';
   const related=()=>links().filter(l=>l.key===key&&active(tasks.find(t=>t.id===l.task)));
   function refresh(){
@@ -87,7 +87,7 @@ function discussions(data,run,navigate,topics,permitted){
   });
   refresh();
   const ai=$('hubRight').querySelector('.talkAI');
-  if(ai?.chatKey===key)ai.update(rows,editor);else assistantPanel(key,rows,editor)
+  if(ai?.chatKey===key)ai.update(rows,editor);else assistantPanel(key,rows,editor,ref,title)
  }
  function focus(anchor){
   if(!anchor)return;
@@ -96,7 +96,7 @@ function discussions(data,run,navigate,topics,permitted){
   else status('Сообщение пока недоступно',true)
  }
  // Выбор источников локальный. Перед обращением показываем точный текст и получателя.
- function assistantPanel(key,rows,editor){
+ function assistantPanel(key,rows,editor,ref,title){
   const side=$('hubRight'),d=data(),history=(d.assistants??={})[key]??=[];
   const selected=new Map();
   const panel=document.createElement('div');side.replaceChildren(panel);panel.className='talkAI';
@@ -108,6 +108,12 @@ function discussions(data,run,navigate,topics,permitted){
   <textarea rows="3" placeholder="Спросить ИИ">${esc(state.question)}</textarea>
   <small role="status"></small><div class="buttons"><button class="primary" data-ask>Спросить</button><button data-clear>Очистить</button></div>`;
   const q=s=>panel.querySelector(s),field=q('textarea'),select=q('select'),log=q('.aiReplies'),note=q('[role=status]');
+  // Для писем сохраняем существующий выбор ящика. В чатах можно открыть план только по этой переписке.
+  if(!ref.box){
+   const b=document.createElement('button');b.type='button';b.className='outline';b.textContent='Поручение по диалогу';b.dataset.mission='';
+   b.onclick=run(async e=>{e.stopPropagation();if(!pending.has(key))await assistant.forDiscussion(ref,title,field.value.trim(),models[+select.value]?.id)});
+   log.before(b)
+  }
   let models=[];
   assistant.talkModels().then(res=>{
    models=res.models;select.innerHTML=models.map((m,i)=>`<option value="${i}" ${m.id===(state.model||res.last)?'selected':''}>${esc(m.model)}</option>`).join('')||'<option>Настройте модель ИИ</option>';

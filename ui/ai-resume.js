@@ -44,6 +44,8 @@ function aiResumeText(chat,job,text){
 // писем в одном наборе не должны превращать повтор в новую операцию.
 async function aiActionKey(tool,args){
  const a={...args};
+ // Одиночная и групповая команды не должны повторно создавать задачу по тому же сообщению.
+ if(['message_task','message_create_tasks'].includes(tool))return aiActionKey('task_from_message',{id:a.id,account:aiMessageSession});
  if(tool.startsWith('mail_')){
   for(const field of ['targets','batch'])if(Array.isArray(a[field]))a[field]=a[field].map(x=>x.id??x).sort();
   for(const field of ['original','prior','filters','total'])delete a[field];
