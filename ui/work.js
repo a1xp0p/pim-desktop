@@ -47,6 +47,10 @@ const work=(()=>{
   check(match,'Команда не найдена');return page(rows.filter(match).map(summary),a)
  }
  async function read(n,a,ctx){
+  if(n==='message_search'){
+   check(aiMessageRows&&$('aiMessages').checked&&aiMessageSession===desk.messageSource(),'Доступ к переписке изменился');
+   return aiReadMessages(aiMessageRows,a)
+  }
   if(dataAI.owns(n))return dataAI.read(n,a,ctx);
   if(['task_list_subtasks','task_get_dependencies','task_find_blocked','task_find_critical_path','task_checklist_progress'].includes(n))return graph(n,a);
   if(n.startsWith('meeting_'))return meetingRead(n,a);
@@ -185,7 +189,7 @@ const work=(()=>{
   }).join('');
   return '<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"><strong>'+(i+1)+'. '+esc(s.label||title)+'</strong></label><p>'+esc(title)+(s.ref?" · "+esc(s.ref):"")+(s.needs?.length?" · после "+esc(s.needs.join(", ")):"")+'</p>'+(s.data?dataAI.review(s):'')+(s.shared?'<p class="late">Общая задача · общие поля попадут в очередь сервера.</p>':'')+(s.extra?'<p>'+esc(s.extra.map(v=>v.name).join(', '))+'</p>':'')+rows+'</div>'
  }
- async function execute(steps,selected,all,edits,begin){
+ async function execute(steps,selected,all,edits,begin,progress){
   check(await flush(),'Сначала сохраните изменения карточки');
   const report=[],versions=new Map(),outputs=new Map();
   for(const [i,s] of steps.entries()){
@@ -205,6 +209,7 @@ const work=(()=>{
     if(s.ref)outputs.set(s.ref,saved?.id||saved?.item?.id);
     if(s.origin&&saved?.id)await objects.change(s.origin,saved.id,false);
     if(s.meeting&&saved?.id)await objects.change(s.meeting,saved.id,false);
+    if(progress)progress.completed++;
     report.push((i+1)+' · '+s.tool+' · выполнено'+(saved?.id?' · '+saved.id:''))
    }catch(e){await dataAI.failed(s,e).catch(err=>status(String(err),true));report.push((i+1)+' · '+String(e))}
   }

@@ -88,9 +88,13 @@ function aiWorkspace(){
   return true;
  }
  function blank(){return {id:uid(),title:'Новый диалог',messages:[],model:db.last||db.models[0]?.id||'',events:[]}}
+ let missionList=false,pausing=false;
  function history(){
+  $('aiDialogs').setAttribute('aria-pressed',String(!missionList));
+  $('aiAssignments').setAttribute('aria-pressed',String(missionList));
+  $('aiNew').textContent=missionList?'＋ Новое поручение':'＋ Новый диалог';
   const q=$('aiFilter').value.toLowerCase();
-  $('aiHistory').innerHTML=db.chats.filter(c=>[c.title,...c.messages.map(m=>m.content)].some(t=>t.toLowerCase().includes(q))).map(c=>`<button data-chat="${c.id}" class="${chat.id===c.id?'active':''}">${jobs.queue.has(c.id)?'● ':''}${esc(c.title)}<small>${stamp(c.at)}</small></button>`).join('')||'<small>Диалогов пока нет</small>';
+  $('aiHistory').innerHTML=db.chats.filter(c=>!missionList||c.assignment?.plan).filter(c=>[c.title,c.assignment?.goal||"",...c.messages.map(m=>m.content)].some(t=>t.toLowerCase().includes(q))).map(c=>`<button data-chat="${c.id}" class="${chat.id===c.id?'active':''}">${jobs.queue.has(c.id)?'● ':''}${esc(c.title)}<small>${stamp(c.at)}${missionList?' · '+esc(c.assignment.phase)+' · '+aiSpent(c,c.assignment).tokens+' ток.':''}</small></button>`).join('')||(missionList?'<small>Создайте поручение и выберите доступные разделы.</small>':'<small>Диалогов пока нет</small>');
  }
  function popup(title,html,fn,action='Сохранить'){
   modal.innerHTML=`<form><h2>${esc(title)}</h2>${html}<p class="late" id="aiError"></p><div class="aiButtons"><button type="button" id="aiBack">${fn?'Отмена':'Закрыть'}</button>${fn?`<button class="primary">${action}</button>`:''}</div></form>`;
@@ -312,7 +316,7 @@ function aiWorkspace(){
   area.innerHTML=chat.messages.map((m,i)=>{
    const events=chat.events.filter(e=>e.index===i),user=m.role==='user';
    const origin=!m.source?'Старая история':m.source==='mixed'?'Сравнение':m.source==='pim'?'PIM':
-    m.source.startsWith('work:')?'Планирование':m.source.startsWith('mail:')?'Почта':m.source===mcpSelection()?.id?'1С':'Прежнее подключение 1С';
+    m.source.startsWith('messages:')?'Переписка':m.source.startsWith('work:')?'Планирование':m.source.startsWith('mail:')?'Почта':m.source===mcpSelection()?.id?'1С':'Прежнее подключение 1С';
    const body=user||m.failed?esc(m.content):aiMarkdown(m.content,new Set(events.map(e=>e.id).filter(Boolean)));
    return `<article class="${user?'aiUser':'aiAnswer'}"><b>${user?(m.auto?'PIM · Продолжение':'Вы · '+esc(origin)):m.failed?'Ошибка PIM':esc(active()?.name||'ИИ')}</b><div>${body}</div>${m.meter?`<small>${esc(aiBreakdown(m.meter))}</small>`:''}</article>`+traceView(m.trace,i)+localIssues(m.local)+
     events.map(e=>`<small class="aiLog">${esc(e.label)} ${e.id?`<button data-open="${esc(e.id)}">Открыть →</button>`:''}</small>`).join('')
@@ -368,7 +372,13 @@ function aiWorkspace(){
        await save();conversation()
       },'Разрешить повторное предложение')
      };
-     row.append(verify)
+     row.append(verify);
+     const done=document.createElement('button');done.type='button';done.textContent='Уже выполнено';
+     done.onclick=()=>popup('Результат проверен?', '<p>Подтвердите, что действие уже выполнено. Повтор останется заблокирован.</p>',async()=>{
+      if(busy||pending||chat.assignment!==job)return;
+      a.done=true;a.receipt='Выполнение проверено пользователем · '+a.tool;await save();conversation()
+     },'Подтвердить выполнение');
+     row.append(done)
     }
    }
    const resume=document.createElement('button');resume.type='button';resume.className='outline';resume.textContent='Подготовить продолжение';
@@ -378,9 +388,45 @@ function aiWorkspace(){
     if(input.value.trim()&&input.value.trim()!==job.goal&&!aiContinue(input.value))return info('Сначала завершите ввод сообщения.',true);
     input.value='Продолжай';input.focus();info('Проверьте предпросмотр. Продолжение расходует бюджет нового запроса.')
    };
-   box.append(resume);area.append(box)
+   if(!job.plan)box.append(resume);
+   area.append(box);
+   if(job.plan){
+    const board=aiBoard(chat,job),buttons=document.createElement('div');buttons.className='buttons';
+    const action=(title,fn)=>{
+     const b=document.createElement('button');b.type='button';b.textContent=title;b.className='outline';
+     b.onclick=run(async()=>{if(!busy&&!pending&&chat.assignment===job)await fn()});buttons.append(b);return b
+    };
+    if(!job.cancelled){
+     if(!unknown.length)action('Продолжить',async()=>{
+      const field=$('aiInput'),text=field.value.trim();
+      // Уточнение становится частью той же цели. Набор разрешений и бюджет сохраняются.
+      if(text&&!aiContinue(text)&&text!==job.goal&&!/^продолжай с уточнением — /iu.test(text))field.value='Продолжай с уточнением — '+text;
+      else if(!text)field.value='Продолжай';
+      await send()
+     }).className='primary';
+     if(job.phase!=='Приостановлено')action('Приостановить',()=>changePhase(job,false));
+     action('Отменить поручение',()=>changePhase(job,true))
+    }
+    if(!job.cancelled&&!unknown.length){
+     const hint=document.createElement('small');hint.textContent='Чтобы уточнить поручение, введите текст в поле сообщения и нажмите «Продолжить».';
+     board.append(hint)
+    }
+    board.append(buttons);area.append(board)
+   }
   }
   area.scrollTop=area.scrollHeight;
+ }
+ // Отмена не откатывает подтверждённые операции и не стирает квитанции.
+ async function changePhase(job,cancel){
+  if(!job||busy)return;
+  if(pending){
+   await invoke('ai_decide',{token:pending.token,approve:false});
+   pending=null;lockDecision(false);
+   chat.messages.at(-1).outcome='Предложение снято без применения'
+  }
+  job.cancelled=cancel;job.phase=cancel?'Отменено':'Приостановлено';
+  job.log.push(job.phase+' · выполненные действия сохранены');
+  await save();render()
  }
  function render(){
   history();context();conversation();
@@ -398,7 +444,7 @@ function aiWorkspace(){
  // Сохраняем только выбор пользователя. Список разрешённых команд берём заново при каждом запросе.
  function rememberAccess(){
   const mailbox=agenda.mail.boxes().find(b=>b.id===mailBox.value);
-  chat.access={mailbox,work:$('aiWork').checked,direct:$('aiDirect').checked,category:$('aiCategory').value,scope:[...scope]};
+  chat.access={mailbox,planned:$('aiMission').checked,messages:aiMessageSession,work:$('aiWork').checked,direct:$('aiDirect').checked,category:$('aiCategory').value,scope:[...scope]};
   // Черновик до первого вопроса живёт в памяти, пустых строк в истории не создаём.
   if(db.chats.includes(chat))void save().catch(()=>{}); // Ошибку показывает очередь save.
  }
@@ -408,14 +454,23 @@ function aiWorkspace(){
   mailBox.value=box?.id&&agenda.mail.accountExists(box.id,box.email)?box.id:'';
   $('aiMailHint').hidden=!mailBox.value;
   $('aiWork').checked=a.work===true;
+  $('aiMission').checked=a.planned===true||!!chat.assignment?.plan||(!chat.messages.length&&missionList);
+  aiMessageSession=a.messages&&a.messages===desk.messageSource()?a.messages:'';
+  $('aiMessages').checked=!!aiMessageSession;
   $('aiDirect').checked=a.direct!==false;
   $('aiCategory').innerHTML=catOptions(a.category);
   scope=Array.isArray(a.scope)?[...new Set(a.scope)].filter(entry).slice(0,20):[];
   $('aiCross').checked=false;
  }
  $('aiCategory').onchange=rememberAccess;
+ $('aiMission').onchange=rememberAccess;
+ $('aiMessages').onchange=()=>{
+  aiMessageSession=$('aiMessages').checked?desk.messageSource():'';
+  if(aiMessageSession){$('aiMission').checked=true;$('aiCross').checked=false}
+  rememberAccess();isolation()
+ };
  $('aiWork').onchange=()=>{rememberAccess();$('aiCross').checked=false;isolation();if($('aiWork').checked&&!db.allowed.some(n=>dataAI.owns(n)||/^(task|calendar|control|planner|meeting|reminder)_/.test(n)))permissions()};
- const sourceKey=mcp=>($('aiWork').checked?'work:':'')+(mailBox.value?'mail:'+mailBox.value+':':'')+(mcp?.id||'pim');
+ const sourceKey=mcp=>(aiMessageSession?'messages:'+aiMessageSession+':':'')+($('aiWork').checked?'work:':'')+(mailBox.value?'mail:'+mailBox.value+':':'')+(mcp?.id||'pim');
  mailBox.onchange=()=>{
   rememberAccess();
   mailSession=uid();
@@ -546,13 +601,19 @@ function aiWorkspace(){
    buttons.before(hint);
    if(!resume.exhausted){
     card.querySelector('#aiApprove').textContent=button+' и продолжить';
-    if(p.tool==='mail_plan')card.onchange=()=>{
+    if(p.tool==='mail_plan'||p.args?.steps)card.onchange=()=>{
      const partial=!!card.querySelector('.aiStep input:not(:checked)');
      card.querySelector('#aiApprove').textContent=partial?'Применить выбранное и остановиться':button+' и продолжить'
     };
     const once=document.createElement('button');once.type='button';once.className='outline';
     once.textContent=p.tool==='mail_plan'?'Только выбранное':'Только этот шаг';
     once.onclick=run(()=>decide(true,false,false,false));buttons.append(once)
+   }
+  }
+  if(chat.assignment?.plan){
+   for(const [label,cancel] of [['Приостановить',false],['Отменить поручение',true]]){
+    const control=document.createElement('button');control.type='button';control.className='outline';control.textContent=label;
+    control.onclick=run(()=>changePhase(chat.assignment,cancel));card.querySelector('.aiButtons').append(control)
    }
   }
   if(p.args?.steps)work.preview(card,p.args.steps);
@@ -626,7 +687,12 @@ function aiWorkspace(){
    if(result?.kind==='work'){
     if(!db.allowed.includes(result.tool)||result.args.steps.some(s=>s.permission&&!db.allowed.includes(s.permission)))throw Error('Разрешение отозвано');
     const edits=[...$('aiDecision').querySelectorAll('.aiStep')].map(row=>({...Object.fromEntries([...row.querySelectorAll('[data-param]')].map(el=>[el.dataset.param,el.value])),mapping:Object.fromEntries([...row.querySelectorAll('[data-map]')].map(el=>[el.dataset.map,el.value]))}));
-    answer.outcome=await work.execute(result.args.steps,selected,all,edits,begin);
+    const progress={completed:0};
+    answer.outcome=await work.execute(result.args.steps,selected,all,edits,begin,progress);
+    // Даже при одном пропущенном или неудачном шаге продолжение только вручную.
+    if(progress.completed!==result.args.steps.length){
+     if(job?.plan)job.partial=true;
+    }else if(p.resume?.universal&&proceed&&!p.resume.exhausted)next=p.resume;
     collect();record(answer.outcome);info('Результаты подтверждённых действий показаны под ответом.');return
    }
    if(result?.kind==='mail_action'){
@@ -637,6 +703,7 @@ function aiWorkspace(){
     if(result?.summary||flow){
      list();collect();if(agenda.mailActive())agenda.mail.render();
      const summary=p.tool==='mail_plan'?result.summary:mailReceipt(p,result,flow?.counts);
+     if(job?.plan&&result?.complete===false)job.partial=true;
      if(job&&flow?.counts)job.mail={...flow.counts,moved:[...flow.counts.moved]};
      answer.outcome=summary+(flow?.counts?'\n'+mailProgress(flow.counts):'');
      record(answer.outcome,result?.item?result:null);
@@ -658,6 +725,7 @@ function aiWorkspace(){
     record(answer.outcome,result);info(label);return
    }
    if(approve&&result){
+    if(p.resume?.universal&&proceed&&!p.resume.exhausted)next=p.resume;
     const id=result.uuid||result.item?.id;
     answer.outcome=(p.tool==='draft_reply'?'Черновик сохранён, письмо не отправлено':'Выполнено')+' · '+p.tool+(id?' · '+id:'');
    }
@@ -685,6 +753,11 @@ function aiWorkspace(){
    // До успешной записи истории повторный запрос недопустим. Не разблокируем
    // переключатель диалогов в промежутке между подтверждением и продолжением.
    if(job&&approve)job.phase=applied?'Итог подтверждения сохранён':'Проверьте результат действия';
+   if(job?.plan){
+    if(job.partial||job.actions.some(a=>!a.done)){job.phase='Проверьте результат шага';next=null}
+    job.partial=false;
+    job.log.push(job.phase+' · '+String(answer.outcome).slice(0,350))
+   }
    try{
     if(applied&&finishAction)await finishAction(answer.outcome);
     else await save()
@@ -695,11 +768,12 @@ function aiWorkspace(){
  }
  function requestHeader(sending=false){
   const compare=$('aiCross').checked,mcp=mcpSelection(sending),source=sourceKey(mcp);
+  if(aiMessageSession&&(compare||mcp||aiMessageSession!==desk.messageSource()))throw Error('Для переписки нужен исходный аккаунт без сравнения и 1С.');
   const {history,previous_skills}=aiTurns(chat.messages,source,compare);
   if(sending)$('aiCross').checked=false;
   const mail_onec=!!extras.selected(availableTemplates())?.id.startsWith('mail-onec-');
   if(mail_onec&&(!mcp||!mailBox.value))throw Error('Для сверки выберите ящик и включите доступ к 1С.');
-  return {work_access:$('aiWork').checked,mail_onec,mail_session:mailBox.value?mailSession:null,mailbox:mailBox.value||null,model:active(),history,previous_skills,source:compare?'mixed':source,scope:scope.map(id=>({id})),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(availableTemplates())].filter(Boolean).join("\n"),files:extras.names().map(name=>({name})),allowed:db.allowed,skill:'auto',mcp};
+  return {message_access:!!aiMessageSession,work_access:$('aiWork').checked,mail_onec,mail_session:mailBox.value?mailSession:null,mailbox:mailBox.value||null,model:active(),history,previous_skills,source:compare?'mixed':source,scope:scope.map(id=>({id})),direct:$('aiDirect').checked,day:date(),category:$('aiCategory').value,rules:[db.rules,extras.rules(availableTemplates())].filter(Boolean).join("\n"),files:extras.names().map(name=>({name})),allowed:db.allowed,skill:'auto',mcp};
  }
  async function loadMaterials(req){
   req.scope=await documents();
@@ -712,11 +786,11 @@ function aiWorkspace(){
  // Определяем режим только по исходному поручению. Письма и ответы модели не меняют права.
  function prepareQuestion(req,content,flow){
   const prepared=prepareAssignment(req,content,flow);
-  const goal=prepared.job?.goal||content;
+  const goal=[prepared.job?.goal||content,...(prepared.additions||[])].join('\n');
   // Явный запрет действует и вне компактного режима, включая вложенные команды планов.
   if(req.mailbox&&/(?:не\s+удаля|без\s+удален)/iu.test(goal))
    req.allowed=req.allowed.filter(k=>!['mail_trash','mail_delete_rule','mail_undo'].includes(k));
-  if(req.mailbox&&!req.mcp&&!req.files.length&&!req.scope.length&&req.source!=='mixed'&&
+  if(req.mailbox&&!req.message_access&&!req.mcp&&!req.files.length&&!req.scope.length&&req.source!=='mixed'&&
      /(?:обработай|разбери|рассортируй|разложи|отсортируй|наведи порядок)/iu.test(goal)&&
      /(?:почт|входящ|письм|ящик)/iu.test(goal)&&/(?:папк|перенос|перемест|сортир)/iu.test(goal)&&
      !/(?:отправь|ответь|вложени|календар|черновик)/iu.test(goal)){
@@ -735,34 +809,48 @@ function aiWorkspace(){
     req.history=[];
    }
   }
+  const job=prepared.job;
+  if(job?.cancelled)throw Error('Поручение отменено. Создайте новое.');
+  if(job&&!req.mcp&&(job.plan||req.message_access||$('aiMission').checked||
+    req.work_access&&/(?:разбери|проанализируй|обработай|составь план|проверь|запланируй|найди дубл)/iu.test(goal))){
+   // Предпросмотр не меняет сохранённые указания до фактической отправки.
+   const projected={...job,clarifications:prepared.additions||job.clarifications,plan:job.plan&&structuredClone(job.plan)};
+   aiPlan(req,projected,chat);
+   prepared.planned=projected
+  }
   return prepared
  }
  function prepareAssignment(req,content,flow){
   const job=chat.assignment;
-  const resume=flow||aiContinue(content)||job?.goal===content||
+  const extra=job?.plan&&content.match(/^продолжай с уточнением — ([\s\S]+)/iu)?.[1]?.trim();
+  const resume=flow||extra||aiContinue(content)||job?.goal===content||
    (job&&['Да, подтверждаю.','Нет, отклоняю. Не выполняй действие.'].includes(content));
   if(!resume)return {job:req.source==='mixed'?null:aiAssignment(chat,req,content)};
   const restored=aiRestoreAssignment(chat,req);
   if(restored.email&&!agenda.mail.accountExists(req.mailbox,restored.email))
    throw Error('Адрес почтового ящика изменился. Проверьте подключение.');
   if(flow){
-   req.model=flow.model;req.rules=flow.rules;
+   if(!flow.universal)req.model=flow.model;
+   req.rules=flow.rules;
    req.allowed=req.allowed.filter(k=>flow.allowed.includes(k)&&!['mail_trash','mail_delete_rule','mail_undo','mail_schedule_send'].includes(k))
   }
   if(content==='Нет, отклоняю. Не выполняй действие.')return {job:restored,prompt:content};
-  return {job:restored,prompt:aiResumeText(chat,restored,content)}
+  const additions=[...(restored.clarifications||[])];
+  if(extra&&additions.at(-1)!==extra)additions.push(extra);
+  const prompt=aiResumeText(chat,restored,extra?'Продолжай':content)+(additions.length?'\nУточнения пользователя:\n'+additions.join('\n'):'');
+  return {job:restored,prompt,additions}
  }
  async function send(flow=null){
   if(dictation.busy($('aiInput')))return;
   if(jobs.busy())return info('Выполняется фоновое задание',true);
   if(!active()||pending||busy)return;
   const template=extras.selected(availableTemplates());
-  const content=flow?'Продолжение после шага '+flow.round+'. '+mailProgress(flow.counts):
+  const content=flow?'Продолжение после шага '+flow.round+'. '+(flow.counts?mailProgress(flow.counts):'Проверь результат и продолжи план.'):
    $('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':extras.names().length?'Проанализируй вложения':'');if(!content)return;
-  if(flow&&(flow.box!==mailBox.value||flow.session!==mailSession||flow.source!==sourceKey(mcpSelection())||
+  if(flow&&(flow.box!==mailBox.value||flow.session&&flow.session!==mailSession||flow.source!==sourceKey(mcpSelection())||
    flow.category!==$('aiCategory').value||flow.model.id!==active().id||$('aiCross').checked||
    extras.names().length||$('aiInput').value.trim()))return info('Контекст изменился. Продолжение остановлено.',true);
-  busy=true;$('aiWorkspace').inert=true;info('Ожидание ответа…');
+  pausing=false;busy=true;$('aiWorkspace').inert=true;info('Ожидание ответа…');
   try{
    let req,reply,prepared;
    const start=performance.now();
@@ -773,7 +861,14 @@ function aiWorkspace(){
    const job=prepared.job;
    if(job){
     // Даже при завершении процесса до ответа остаётся вопрос без фиктивной пары сообщений.
+    // У каждого плана свой журнал и бюджет. Новая цель не перезаписывает предыдущий план.
+    if(chat.assignment!==job&&chat.messages.length&&(prepared.planned||chat.assignment?.plan)){
+     chat={...blank(),model:chat.model,access:chat.access};
+     job.start=0;if(prepared.planned)prepared.planned.start=0
+    }
+    if(prepared.planned)Object.assign(job,prepared.planned);
     chat.assignment=job;job.phase='Запрос начат';
+    if(job.plan){aiCarry(job);job.report=false;job.log??=[];rememberAccess()}
     if(req.mailbox)job.email=agenda.mail.boxes().find(b=>b.id===req.mailbox)?.email;
     if(!chat.messages.length)chat.title=Array.from(job.goal).slice(0,55).join('');
     chat.at=Math.floor(Date.now()/1000);
@@ -782,7 +877,10 @@ function aiWorkspace(){
    }
    try{
     await loadMaterials(req);
-    req.history.push({role:'user',content:prepared.prompt??aiQuery(content,req.scope,req.mcp)});
+    // Снимок исключает сдвиг страниц при поступлении новых сообщений. В профиль его не пишем.
+    if(req.message_access)aiMessageRows=desk.aiMessages();
+    const brief=await aiBrief(req,job);
+    req.history.push({role:'user',content:(prepared.prompt??aiQuery(content,req.scope,req.mcp))+brief});
     $('aiStop').hidden=false;
     reply=await invoke('ai_ask',{request:req,diagnostics:true});
    }catch(e){
@@ -790,9 +888,24 @@ function aiWorkspace(){
     const phase=$('aiStop').hidden?'Подготовка материалов':'Обмен с PIM';
     reply={error:String(e),trace:{issues:1,dropped:0,rows:['+'+Math.round(performance.now()-start)+' мс · 0.0 · '+phase+' · Ошибка · подробности доступны только локально']}};
    }
+   if(pausing&&reply.result?.proposal){
+    await invoke('ai_decide',{token:reply.result.proposal.token,approve:false});
+    delete reply.result.proposal;reply.result.text='Запрос приостановлен. Предложение снято.'
+   }
    const {result,error,trace,local}=reply;
    if(job){
     job.phase=!result?'Ошибка':result.proposal?'Предложение без подтверждения':result.usage.stop||'Получен ответ';
+    if(job.plan){
+     if(result)delete job.running;else aiCarry(job);
+     job.round=(job.round||0)+1;
+     job.report=!!result&&!result.proposal&&!result.partial&&!result.usage.stop&&!pausing;
+     if(pausing)job.phase='Приостановлено';
+     const names=result?.log||[];
+     const tests={'Задачи':/^(task|control)_/,'Почта':/^mail_/,'Переписка':/^message_/,'Календарь':/^(calendar|planner|meeting|reminder)_/,'Данные':/^(note|record|data|service|file|knowledge)_/,'Подборка':/^(search|read)$/};
+     job.plan.checked=[...new Set([...(job.plan.checked||[]),...job.plan.sections.filter(s=>names.some(n=>tests[s]?.test(n)))])];
+     job.log.push('Этап '+job.round+' · '+job.phase+' · команд '+names.length+' · исправлений '+(result?.usage.corrections||0)+' · замечаний '+(trace?.issues||0));
+     if(error&&!pausing)job.log.push(String(error).slice(0,200));
+    }
     // Причину можно посмотреть локально в сообщении. В запрос попадёт только место остановки.
     if(!result)job.step=trace.rows.findLast(row=>row.includes(' · Ошибка · '))?.split(' · Ошибка · ')[0]||job.step
    }
@@ -803,7 +916,8 @@ function aiWorkspace(){
     chat.messages.push({role:'user',source,content,auto:flow?true:undefined},{role:'assistant',source,content:error||'Запрос прерван',failed:true,trace,local});
     chat.at=Math.floor(Date.now()/1000);
     db.chats=[chat,...db.chats.filter(c=>c!==chat)];
-    render();info(flow?'Продолжение остановлено. Предыдущие изменения сохранены.':'Запрос остановлен. Текст оставлен для исправления и повтора.',true);
+    if(pausing)$('aiInput').value='';
+    render();info(pausing?'Приостановлено. Прогресс сохранён.':flow?'Продолжение остановлено. Предыдущие изменения сохранены.':'Запрос остановлен. Текст оставлен для исправления и повтора.',true);
     await save();return
    }
    chat.stats={...result.usage,model:req.model.model,ms:performance.now()-start,calls:result.log.filter(k=>!k.startsWith('skill/')).length,items:scope.length,files:req.files.length};
@@ -811,8 +925,8 @@ function aiWorkspace(){
    const source=req.source,skills=result.log.filter(k=>k.startsWith('skill/')).map(k=>k.slice(6));
    chat.messages.push({role:'user',content,source,auto:flow?true:undefined},{role:'assistant',source,skills,trace,local,meter:result.usage.meter,content:result.text||'Подготовлено предложение для проверки.',outcome:result.proposal?'Предложение не подтверждено · '+result.proposal.tool:undefined});
    if(flow){
-    trace.rows.unshift('Продолжение после подтверждения · шаг '+flow.round+' · '+mailProgress(flow.counts));
-    if(!result.proposal)record('По подтверждённым действиям · '+mailProgress(flow.counts))
+    trace.rows.unshift('Продолжение после подтверждения · шаг '+flow.round+' · '+(flow.counts?mailProgress(flow.counts):'Проверка результата'));
+    if(!result.proposal&&flow.counts)record('По подтверждённым действиям · '+mailProgress(flow.counts))
    }
    if(result.usage.stop)record('Завершение · '+result.usage.stop);
    for(const id of scope)record(labels[entry(id).kind]+' · '+entry(id).title,{kind:entry(id).kind,item:entry(id)});
@@ -823,12 +937,12 @@ function aiWorkspace(){
    db.chats=[chat,...db.chats.filter(c=>c!==chat)];db.last=chat.model;
    $('aiInput').value='';info('');render();
    if(result.proposal){
-    const next=mailNextStep(req,result.proposal,result.usage.meter,flow);
+    const next=aiNext(req,result.proposal,result.usage.meter,flow,job);
     if(next?.counts&&job?.mail&&!flow)next.counts={...job.mail,moved:new Set(job.mail.moved)};
     proposal(result.proposal,next)
    }
    await save();
-  }finally{$('aiStop').hidden=true;busy=false;isolation();$('aiWorkspace').inert=false;if(!pending)$('aiInput').focus()}
+  }finally{aiMessageRows=null;$('aiStop').hidden=true;busy=false;isolation();$('aiWorkspace').inert=false;if(!pending)$('aiInput').focus()}
  }
  async function close(){
   if(await finish()){hide()}
@@ -837,6 +951,8 @@ function aiWorkspace(){
  $('aiNav').onclick=launch();
  $('aiPermissions').onclick=$('aiCatalog').onclick=permissions;
  $('aiEdit').onclick=$('aiProfiles').onclick=()=>settings(chat.model);
+ $('aiDialogs').onclick=()=>{missionList=false;history()};
+ $('aiAssignments').onclick=()=>{missionList=true;history()};
  $('aiNew').onclick=()=>reset();
  $('aiFilter').oninput=history;
  $('aiHistory').onclick=e=>{const b=e.target.closest('button');if(b)reset(db.chats.find(c=>c.id===b.dataset.chat))};
@@ -856,9 +972,10 @@ function aiWorkspace(){
   if(!r.model)throw Error('Выберите профиль модели');
   const template=extras.selected(availableTemplates());
   const content=$('aiInput').value.trim()||(template?'Примени инструмент «'+template.title+'»':r.files.length?'Проанализируй вложения':'');
-  const prompt=prepareQuestion(r,content).prompt??aiQuery(content,r.scope,r.mcp);
+  const prepared=prepareQuestion(r,content);
+  const prompt=(prepared.prompt??aiQuery(content,r.scope,r.mcp))+await aiBrief(r,prepared.planned||prepared.job);
   const plan=await invoke('ai_preview',{request:{...r,history:[...r.history,{role:'user',content:prompt}]}});
-  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.work_access?'<p>Задачи, календарь и данные профиля · разрешённые инструменты</p>':''}${r.mailbox?'<p>Почта · '+esc(mailBox.selectedOptions[0].textContent)+' · '+esc(r.allowed.filter(k=>k.startsWith('mail_')).join(', '))+'</p>':''}${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · ${esc(aiForecast(plan))} · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов за этап. При лимите 256 возможны дополнительные этапы с общим бюджетом. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
+  popup('Что получит модель',`<p>${esc(r.model?.url||'Модель не выбрана')}</p>${r.work_access?'<p>Задачи, календарь и данные профиля · разрешённые инструменты</p>':''}${r.mailbox?'<p>Почта · '+esc(mailBox.selectedOptions[0].textContent)+' · '+esc(r.allowed.filter(k=>k.startsWith('mail_')).join(', '))+'</p>':''}${r.mcp?'<p>1С · '+esc($('aiMcpInfo').textContent)+'</p>':''}${r.message_access?'<p>Переписка · поиск и чтение загруженных сообщений</p>':''}${r.route?'<p>Начальные команды · '+esc(r.route.slice(0,8).join(', '))+'</p>':''}<p>Оценка входа ≈ ${plan.estimate} из ${plan.budget} токенов · ${esc(aiForecast(plan))} · схемы и оболочка ≈ ${plan.schemas} · до ${plan.steps} шагов за этап. При лимите 256 возможны дополнительные этапы с общим бюджетом. Исключено старых пар по размеру — ${plan.removed}. ${esc(aiParts(plan.parts))}. ${esc(plan.skills.join(', '))} ${esc($('aiHint').textContent)}</p>
    <div class="aiPlain">${esc([r.rules,...r.history.slice(plan.removed*2).map(t=>t.content),prompt].filter(Boolean).join('\n\n'))}</div>
    ${r.files.map(f=>'<p>Файл · '+esc(f.name)+'</p>').join('')}
    ${r.scope.map(d=>`<h3>${esc(d.title)}</h3><div class="aiPlain">${r.direct?esc(d.text):'Только карточка. Текст доступен через разрешённые команды.'}</div>`).join('')}`);
@@ -918,6 +1035,19 @@ function aiWorkspace(){
  panel.oncancel=e=>{e.preventDefault();run(close)()};
  $('aiClose').onclick=run(close);
  // Индикатор не содержит параметры вызовов или данные базы.
+ // Сохраняем только измерения и номера страниц. Параметры поиска и тексты не дублируем.
+ window.__TAURI__.event.listen('ai-meter-checkpoint',({payload:p})=>{
+  const job=chat?.assignment;
+  if(busy&&job?.plan&&job.phase==='Запрос начат')job.running=p
+ }).catch(()=>{});
+ window.__TAURI__.event.listen('ai-read-checkpoint',({payload:p})=>{
+  const job=chat?.assignment;
+  if(!busy||!job?.plan||job.phase!=='Запрос начат')return;
+  job.plan.pages=[...(job.plan.pages||[]),p].slice(-12);
+  if(!job.readAt||Date.now()-job.readAt>5000){
+   job.readAt=Date.now();void save().catch(()=>{})
+  }
+ }).catch(()=>{});
  window.__TAURI__.event.listen('ai-progress',({payload:p})=>{
   if(busy)info('Этап '+p.stage+' · '+(p.checkpoint?'Подведение итогов этапа':p.finish?'Итоговый ответ':'Шаг '+p.step+' из '+p.limit)+' · вызовов '+p.calls+' · вход ≈ '+p.estimate+' токенов · '+aiForecast(p)+(p.priced&&p.spent?' · уже потрачено '+aiMoney(p):'')+(p.warning?' · близко к бюджету':''));
  }).catch(()=>{});
@@ -934,7 +1064,7 @@ function aiWorkspace(){
    info('Этап '+p.stage+' · шаг '+p.step+' · выполняется '+p.tool)
   }
  }).catch(()=>{});
- $('aiStop').onclick=run(()=>invoke('ai_cancel'));
+ $('aiStop').onclick=run(async()=>{pausing=true;await invoke('ai_cancel')});
  return {
   // Помощник переписки получает только явную подборку. Состояние основного чата не меняем.
   async talkModels(){
@@ -949,7 +1079,7 @@ function aiWorkspace(){
    if(!$('aiInput').value.trim())reset();
    $('aiKind').value=entry(id).kind;add(id);$('aiInput').focus()
   },
-  async find(q){await init();return db.chats.filter(c=>[c.title,...c.messages.map(m=>m.content)].join(' ').toLowerCase().includes(q))},
+  async find(q){await init();return db.chats.filter(c=>!missionList||c.assignment?.plan).filter(c=>[c.title,c.assignment?.goal||"",...c.messages.map(m=>m.content)].join(' ').toLowerCase().includes(q))},
   async jump(c){if(!await finish())return;if(panel.hidden)await open();if(!panel.hidden)reset(c)},
   allowed:n=>db?.allowed?.includes(n),arrival:jobs.arrival,active:()=>!panel.hidden,hide,configure,detach,finish,async test(){
   await open();await dictation.test($('aiInput'));if(panel.hidden||!tools.some(t=>t.name==='mail_search_advanced'))throw Error('ai tools');
@@ -962,7 +1092,7 @@ function aiWorkspace(){
   const interrupted=db.chats.find(c=>c.assignment?.goal==='Проверка перезапуска PIM');
   if(interrupted){
    reset(interrupted);
-   if(chat.assignment.phase!=='Ошибка'||!chat.messages.at(-1)?.failed)throw Error('AI restart state');
+   if(!chat.assignment.plan||chat.assignment.phase!=='Ошибка'||!chat.messages.at(-1)?.failed)throw Error('AI restart state');
    active().economy.tokens=0; $('aiInput').value='продолжай';await send();
    if(chat.messages.at(-1).content!=='Уточню время доставки.'||chat.assignment.goal!=='Проверка перезапуска PIM')throw Error('AI cold restart');
    db.chats=db.chats.filter(c=>c!==interrupted);db.models=db.models.filter(m=>m.id!==interrupted.model);
@@ -1147,13 +1277,46 @@ function aiWorkspace(){
   if(restored.mailbox!==box||!restored.work_access||restored.category!==chosen||restored.direct||restored.scope[0]?.id!==first.id||restored.mail_session===budget.mail_session)throw Error('AI saved access');
   const changed=structuredClone(chat);changed.access.mailbox.email='other@example.invalid';reset(changed);
   if(mailBox.value)throw Error('AI replaced mailbox');
+  // На тестовом профиле проходим все разделы, исправление, согласование и сверку результата.
+  $('aiAssignments').click();$('aiNew').click();
+  const agent={...model,id:uid(),model:'mission-test',economy:{mode:'eco',tokens:200000}};
+  db.models.push(agent);chat.model=agent.id;
+  db.allowed=tools.map(t=>t.name);
+  $('aiWork').click();$('aiMessages').click();mailBox.value=box;mailBox.onchange();render();
+  const examples=[{id:'one',thread:'x',incoming:true,text:'A'.repeat(500),at:1},{id:'two',thread:'x',queued:true,text:'B',at:2},{id:'three',thread:'y',incoming:true,text:'C',at:1},{id:'four',thread:'y',text:'D',at:2}];
+  const waiting=aiReadMessages(examples,{awaiting:true});
+  if(waiting.total!==1||waiting.items[0].id!=='one'||waiting.items[0].thread||waiting.items[0].nextPosition!==240)throw Error('AI awaiting');
+  const oldCount=tasks.length;
+  input.value='Проверь переписку, почту, календарь и данные. Создай задачу. Ничего не удаляй.';
+  await send();
+  if(pending?.tool!=='task_create'||tasks.length!==oldCount||!pending.resume?.universal||chat.assignment.plan.sections.length!==5)
+   throw Error('AI mission offer · '+chat.messages.at(-1)?.content+' · '+$('aiInfo').textContent);
+  await decide(true,false,true);
+  if(pending||tasks.length!==oldCount+1||!chat.assignment.actions[0]?.done||!chat.messages.at(-1)?.content.includes('повторным чтением'))
+   throw Error('AI mission verify · '+chat.messages.at(-1)?.content+' · '+$('aiInfo').textContent);
+  const mid=chat.id;
+  await changePhase(chat.assignment,false);db=await invoke('ai_load');reset(db.chats.find(c=>c.id===mid));
+  if(chat.assignment.phase!=='Приостановлено'||!$('aiMessages').checked||!$('aiHistory').querySelector('[data-chat]')||!$('aiConversation').querySelector('.aiBoard'))throw Error('AI mission restart');
+  const clarification=prepareQuestion(requestHeader(),'Продолжай с уточнением — только за неделю');
+  if(!clarification.prompt.includes('только за неделю')||clarification.job!==chat.assignment||chat.assignment.clarifications?.length)throw Error('AI clarification');
+  const limited=aiLimit(chat,chat.assignment,agent);
+  if(limited.economy.tokens>=agent.economy.tokens||!chat.assignment.plan.pages?.some(p=>p.name==='message_search'))throw Error('AI mission budget or pages');
+  const draft={running:{tokens:30,spend:0.01,priced:true},start:0};
+  aiCarry(draft);aiCarry(draft);
+  if(aiSpent({messages:[]},draft).tokens!==30)throw Error('AI interrupted cost');
+  await changePhase(chat.assignment,true);
+  let cancelled=false;
+  try{prepareQuestion(requestHeader(),'Продолжай')}catch{cancelled=true}
+  if(!cancelled)throw Error('AI cancelled mission');
+  $('aiDialogs').click();
   agenda.mail.init(savedMail);await agenda.mail.commit();db=savedDb;reset();collect();
   await save();await close();await assistant.forObject(first.id);
   if(!$('aiSelected').querySelector('[data-goto]')||(await request()).scope[0]?.id!==first.id)throw Error('AI object link');
   // Оставляем заведомо прерванный запрос для следующего запуска тестового профиля.
   reset();
   const restartModel={id:uid(),name:'Тест перезапуска',model:'talk-test',url:'https://work-test.invalid/chat/completions',economy:{tokens:1}};
-  db.models.push(restartModel);chat.model=restartModel.id;
+  restartModel.economy.tokens=200;
+  db.models.push(restartModel);chat.model=restartModel.id;$('aiMission').checked=true;
   input.value='Проверка перезапуска PIM';await send();
   if(chat.assignment?.phase!=='Ошибка')throw Error('AI cold restart fixture');
   await close();

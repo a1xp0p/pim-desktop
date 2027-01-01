@@ -58,9 +58,9 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
 <aside id="agendaRight"></aside></main>
 <dialog id="agendaDialog"></dialog><dialog id="alarm"></dialog>
 <main id="hubView" hidden><aside id="hubLeft"></aside><section><div class="head"><button id="hubFold">«</button><h2 id="hubTitle"></h2><div class="buttons" id="talkActions"></div></div><div id="hubBody"></div></section><aside id="hubRight"></aside></main>
-<div id="aiPanel" hidden><button id="aiStop" hidden>Остановить запрос</button>
+<div id="aiPanel" hidden><button id="aiStop" hidden>Приостановить</button>
  <main id="aiWorkspace">
-  <aside id="aiLeft"><div class="cap">Помощник PIM</div><h2>Диалоги</h2>
+  <aside id="aiLeft"><div class="cap">Помощник PIM</div><div class="aiTabs"><button id="aiDialogs" aria-pressed="true">Диалоги</button><button id="aiAssignments" aria-pressed="false">Поручения ИИ</button></div>
    <button id="aiNew" class="primary">＋ Новый диалог</button>
    <input type="search" id="aiFilter" placeholder="Поиск по истории"><div id="aiHistory"></div>
    <div id="aiLinks"><button id="aiProfiles">Настройки ИИ</button><button id="aiPermissions">Инструменты ИИ</button></div>
@@ -79,6 +79,9 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
    <input type="search" id="aiSearch" placeholder="Найти по названию или тексту"><div id="aiList"></div>
    <label id="aiMode"><input type="checkbox" id="aiDirect" checked> Передавать текст сразу</label>
    <small id="aiHint"></small>
+   <label class="aiCheck"><input type="checkbox" id="aiMission"> Выполнять по плану</label>
+   <label class="aiCheck"><input type="checkbox" id="aiMessages"> Переписка в «Коммуникациях»</label>
+   <small>Разрешает поиск и передачу модели текста загруженных сообщений всех контактов и чатов PIM в этом диалоге. Без отправки.</small>
    <label class="aiCheck"><input type="checkbox" id="aiWork"> Задачи, календарь и данные профиля</label>
    <small>Выбор сохраняется в этом диалоге. Поставщик ИИ может получить данные через разрешённые команды.</small>
    <label>Доступ ИИ к почте<select id="aiMailbox"><option value="">Без доступа к ящику</option></select></label>
@@ -110,4 +113,4 @@ a{color:inherit}aside hr{margin:16px 0}.item time{min-width:65px}
 <div class="columnActions"><button type="button" id="defaultColumns">Сбросить</button><button type="button" id="cancelColumns">Отмена</button><button class="primary">Применить</button></div>
 </form>
 </dialog>
-<dialog id="kanban"></dialog><dialog id="newTask"></dialog><script src="forms.js"></script><script src="shared-tasks.js"></script><script src="task-form.js"></script><script src="rich.js"></script><script src="columns.js"></script><script src="layout.js"></script><script src="files.js"></script><script src="data-table.js"></script><script src="notes.js"></script><script src="calendar.js"></script><script src="mail.js"></script><script src="agenda.js"></script><script src="voice.js"></script><script src="ai-format.js"></script><script src="ai-cost.js"></script><script src="documents-ai.js"></script><script src="data-ai.js"></script><script src="work.js"></script><script src="ai-jobs.js"></script><script src="ai-resume.js"></script><script src="ai.js"></script><script src="mcp.js"></script><script src="discussion.js"></script><script src="communications.js"></script><link rel="stylesheet" href="calls.css"><script src="calls.js"></script><script src="messenger.js"></script><script src="desktop.js"></script><script src="records.js"></script><script src="profile.js"></script><script src="services.js"></script><script src="global.js"></script><script src="objects.js"></script><script src="assistant-tools.js"></script><script src="telegram-routes.js"></script><script src="kanban.js"></script><script src="bitrix.js"></script><script src="connectors.js"></script><script src="app.js"></script></html>
+<dialog id="kanban"></dialog><dialog id="newTask"></dialog><script src="forms.js"></script><script src="shared-tasks.js"></script><script src="task-form.js"></script><script src="rich.js"></script><script src="columns.js"></script><script src="layout.js"></script><script src="files.js"></script><script src="data-table.js"></script><script src="notes.js"></script><script src="calendar.js"></script><script src="mail.js"></script><script src="agenda.js"></script><script src="voice.js"></script><script src="ai-format.js"></script><script src="ai-cost.js"></script><script src="documents-ai.js"></script><script src="data-ai.js"></script><script src="work.js"></script><script src="ai-jobs.js"></script><script src="ai-resume.js"></script><script src="ai-mission.js"></script><script src="ai.js"></script><script src="mcp.js"></script><script src="discussion.js"></script><script src="communications.js"></script><link rel="stylesheet" href="calls.css"><script src="calls.js"></script><script src="messenger.js"></script><script src="desktop.js"></script><script src="records.js"></script><script src="profile.js"></script><script src="services.js"></script><script src="global.js"></script><script src="objects.js"></script><script src="assistant-tools.js"></script><script src="telegram-routes.js"></script><script src="kanban.js"></script><script src="bitrix.js"></script><script src="connectors.js"></script><script src="app.js"></script></html>

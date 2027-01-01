@@ -713,6 +713,21 @@ function desktopWorkspace(){
  }
  return {
   async finishDraft(){if(delay){clearTimeout(delay);delay=null;await agenda.save('talk',talk)}},
+  // В ключе доступа нет пароля. Смена сервера или пользователя исключает старую историю.
+  messageSource(){
+   const s=chats.session();
+   return s?JSON.stringify([new URL(s.address).origin,s.accounts?.[s.user]||s.user]):'local'
+  },
+  // Для модели берём только текст уже загруженных сообщений. Чтение не меняет отметки и не вызывает сеть.
+  aiMessages(){
+   const rows=talk.messages.map(m=>({id:m.id,thread:JSON.stringify([m.contact,m.channel,m.address]),at:m.at,peer:byId(m.contact)?.name||m.contact,channel:m.channel,incoming:!!m.incoming,queued:!!m.queued,text:m.body||''}));
+   const s=chats.session();
+   if(s)for(const m of s.rows){
+    const room=m.to===s.user?m.from:m.to;
+    if(s.rooms.has(room))rows.push({id:'pim-'+m.seq,thread:'pim:'+room,at:m.at,peer:s.rooms.get(room).name||room,author:m.from,channel:'PIM',incoming:m.from!==s.user,text:m.text||''})
+   }
+   return rows
+  },
   discussion:discussion.panel,
   async internal(task){
    if(!chats.active()){page='profile';return open('settings')}

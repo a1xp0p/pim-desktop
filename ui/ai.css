@@ -101,3 +101,10 @@ button.recording{background:#a23133;color:white;border-color:#a23133}
 #aiModal details.toolGroup[open]>summary::before{content:"▾"}
 #aiModal .toolTitle{flex:1 0 auto;white-space:nowrap}
 #aiModal .toolTitle~button[data-set]{width:auto;flex:none;margin:0;display:inline-flex}
+.aiTabs{display:flex;gap:3px;margin:6px 0 12px;flex-wrap:wrap}
+#aiWorkspace .aiTabs button{font-size:13px;padding:6px 8px}
+.aiTabs [aria-pressed=true]{background:var(--ink,#193548);color:white}
+.aiBoard{border-left:3px solid #498673;padding:10px 14px;background:#edf5f2;color:#1b3c39;border-radius:6px;margin:10px 0}
+.aiBoard ol{margin:8px 0;padding-left:22px}
+.aiBoard .buttons{flex-wrap:wrap;margin-top:8px}
+#aiHistory small{white-space:normal}

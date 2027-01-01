@@ -432,7 +432,10 @@ async function smoke(){
   // Проверяем отдельно новую задачу из письма и прежние сценарии работы с задачами.
   const fromMail=tasks.filter(t=>t.name==='Задача из письма');
   check(fromMail.length&&fromMail.every(t=>!t.trash&&t.state===0&&t.description.endsWith('Проверить ответ')),'mail task restart');
-  check(tasks.filter(t=>!fromMail.includes(t)&&!t.bitrixId).every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
+  // Задача из нового сценария подтверждается через общий план и должна пережить перезапуск.
+  const fromMission=tasks.filter(t=>t.name==='Проверка поручения по переписке');
+  check(fromMission.length&&fromMission.every(t=>!t.trash&&t.state===0&&cats.some(c=>c.id===t.cat)),'mission task restart');
+  check(tasks.filter(t=>!fromMission.includes(t)&&!fromMail.includes(t)&&!t.bitrixId).every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
  }
  $('titleInput').value='Tauri <test>';
 

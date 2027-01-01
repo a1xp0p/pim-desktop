@@ -147,7 +147,25 @@ pub(super) async fn call(
     name: &str,
     args: Value,
 ) -> Result<Action> {
-    let reading = validate(req, name, &args)?;
+    // Переписка доступна только в текущем диалоге по отдельному флажку, без операций отправки.
+    let reading = if name == "message_search"
+        && req.message_access
+        && !req.route.is_empty()
+        && !req.background
+    {
+        let schema = mission::messages();
+        for (k, v) in args.as_object().ok_or("Проверьте параметры")? {
+            match field(&schema["parameters"]["properties"][k], "type") {
+                "boolean" if v.is_boolean() => (),
+                "integer" if v.as_u64().is_some_and(|x| x <= 10_000_000) => (),
+                "string" if v.as_str().is_some_and(|x| x.len() <= 500) => (),
+                _ => return Err("Проверьте параметры".into()),
+            }
+        }
+        true
+    } else {
+        validate(req, name, &args)?
+    };
     let mut args = args;
     // Даже при разрешённом плане проверяем права и схему каждого вложенного вызова.
     if name == "pim_plan" {
@@ -236,7 +254,60 @@ pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
             json!({"choices":[{"message":{"role":"assistant","content":"Уточню время доставки."}}]}),
         );
     }
+    // Сквозной тест рабочего плана с повторным чтением после фактического подтверждения.
+    let verify = body["model"] == "mission-test"
+        && body["messages"]
+            .to_string()
+            .contains("Продолжи исходное поручение");
     let (name, args) = match step {
+        0 if verify => (
+            "task_search",
+            json!({"query":"Проверка поручения по переписке"}),
+        ),
+        1 if verify => {
+            let last = body["messages"].as_array().unwrap().last().unwrap();
+            let data: Value =
+                serde_json::from_str(field(last, "content")).map_err(|_| "Нет ответа проверки")?;
+            if data["total"].as_u64().unwrap_or_default() == 0 {
+                return Err("Задача не сохранилась".into());
+            }
+            return Ok(
+                json!({"choices":[{"message":{"role":"assistant","content":"Задача проверена повторным чтением."}}]}),
+            );
+        }
+        0 if body["model"] == "mission-test" => {
+            let tools = body["tools"].as_array().ok_or("Нет схем")?;
+            if tools.len() > 9
+                || !tools
+                    .iter()
+                    .any(|t| t["function"]["name"] == "message_search")
+                || tools.iter().any(|t| t["function"]["name"] == "task_trash")
+            {
+                return Err("Проверьте права поручения".into());
+            }
+            ("message_search", json!({}))
+        }
+        1 if body["model"] == "mission-test" => (
+            "pim_select",
+            json!({"names":["calendar_search","task_create","data_search","mail_search"]}),
+        ),
+        2 if body["model"] == "mission-test" => ("calendar_search", json!({})),
+        3 if body["model"] == "mission-test" => ("data_search", json!({})),
+        4 if body["model"] == "mission-test" => ("mail_search", json!({"folder":"Входящие"})),
+        5 if body["model"] == "mission-test" => ("task_create", json!({})),
+        6 if body["model"] == "mission-test" => {
+            if !body["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("error")
+            {
+                return Err("Нет исправления".into());
+            }
+            (
+                "task_create",
+                json!({"name":"Проверка поручения по переписке"}),
+            )
+        }
         // Три реальных обращения из интерфейса. Перед каждым предложением
         // имитатор проверяет уже сохранённое состояние тестового ящика.
         0 | 1 if body["model"] == "inbox-test" => {
