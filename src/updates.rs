@@ -274,6 +274,17 @@ pub fn replace() -> Result<()> {
     for _ in 0..120 {
         std::thread::sleep(Duration::from_millis(250));
         if fs::rename(&next, &dest).is_ok() {
+            // Путь не меняется. Просим Проводник перечитать значок после замены EXE.
+            #[cfg(windows)]
+            {
+                use std::os::windows::ffi::OsStrExt;
+                use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_UPDATEITEM, SHCNF_PATHW};
+                let path: Vec<u16> = dest.as_os_str().encode_wide().chain([0]).collect();
+                // Буфер с завершающим нулём живёт до возврата из SHChangeNotify.
+                unsafe {
+                    SHChangeNotify(SHCNE_UPDATEITEM as i32, SHCNF_PATHW, path.as_ptr().cast(), std::ptr::null());
+                }
+            }
             if Command::new(&dest).spawn().is_err() {
                 fs::rename(old, &dest).map_err(|_| WRITE)?;
                 Command::new(dest).spawn().map_err(|_| WRITE)?;

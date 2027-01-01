@@ -339,6 +339,15 @@ function desktopWorkspace(){
   left.innerHTML=`<div class="contactSearch"><input id="findContact" type="search" placeholder="Поиск контактов" value="${esc(search)}"><button data-sync title="Получить сообщения" aria-label="Получить сообщения">↻</button></div><div class="buttons contactActions"><button data-person="new">+ Контакт</button>${s?'<button id="addGroup">+ Группа</button>':''}<button data-person="edit">Изменить</button><button data-person="remove">Удалить</button></div>
   ${s?'<small id="internalState"></small><div id="requests"></div>':''}
   <div class="peerRow cap"><span>Контакт</span><select id="channelFilter" aria-label="Фильтр каналов"><option value="">Все каналы</option>${options(prefs.channels,filter)}<option value="pim" ${filter==='pim'?'selected':''}>PIM</option></select></div><div id="roster"></div><div id="internalList" data-active="${internal?'yes':'no'}"></div>`;
+  // Справочник звонков доступен и без открытой переписки.
+  const dial=document.createElement('button');
+  dial.type='button';dial.id='pimDial';dial.textContent='Звонки';
+  dial.onclick=run(async()=>{
+   if(chats.session())return chats.dial();
+   page='profile';await open('settings')
+  });
+  if(!s)dial.textContent='Звонки · подключить PIM';
+  left.querySelector('.contactSearch').after(dial);
   if(s)$('addGroup').onclick=()=>chats.group();
   $('roster').onclick=e=>{
    const d=e.target.closest('[data-pim-peer]')?.dataset;

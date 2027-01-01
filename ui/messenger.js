@@ -251,7 +251,8 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
    }
    const r=await api({op:'sync',after:s.cursor});
    if(session!==s)return;
-   s.hasCalls=Array.isArray(r.calls);calls.update(s,r.calls);
+   const callsChanged=s.hasCalls!==Array.isArray(r.calls);
+   s.hasCalls=Array.isArray(r.calls);
    const extra=await previousMessages(s,r,api);
    if(session!==s)return;
    const rooms=new Map();
@@ -268,10 +269,11 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
    s.present=new Set(r.online||[]);
    s.membership=r.membership;s.invites=r.invitations;s.accounts=r.accounts;
    s.rows.push(...r.messages);s.rooms=rooms;s.cursor=r.cursor;s.read=r.read;s.again||=r.more;s.error='';s.online=true;
+   calls.update(s,r.calls);
    if(visible()){
     if(s.newGroup&&rooms.has(s.newGroup)){s.to=s.newGroup;s.newGroup=null;conversation(s)}
     else if(!s.to&&rooms.size&&!s.task){s.to=rooms.keys().next().value;conversation(s)}
-    else if(changed)conversation(s);
+    else if(changed||callsChanged)conversation(s);
     else if(r.messages.some(m=>channel(s,m)===s.to))history(s);
    }
    roster(s);
@@ -520,7 +522,17 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
   if(input?.dataset.route===key)input.value=text;
   return {id:draft.id}
  }
- return {settings,show,auto,directory,requests,select,putDraft,session:()=>session,counts:()=>session?.counts||new Map(),group:()=>session&&createGroup(session),sync:()=>session&&sync(session),active:()=>!!session?.online,visible}
+ function dial(){
+  const s=session;
+  if(!s?.online){status('Нет связи с PIM Server. Проверьте подключение в настройках профиля.',true);return}
+  if(!s.hasCalls){status('Для звонков нужен PIM Server версии 2.0 или новее.',true);return}
+  calls.dial(s,()=>{
+   // После создания группы синхронизация откроет её в переписке PIM.
+   if(!visible())show();
+   createGroup(s)
+  })
+ }
+ return {settings,show,auto,directory,requests,select,putDraft,dial,session:()=>session,counts:()=>session?.counts||new Map(),group:()=>session&&createGroup(session),sync:()=>session&&sync(session),active:()=>!!session?.online,visible}
 }
 
 // Интеграционная проверка в отдельном профиле с двумя учебными пользователями.

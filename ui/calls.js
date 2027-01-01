@@ -1,6 +1,6 @@
 // Общее ядро звонков PIM Desktop и Android. Сеанс остаётся в штатном транспорте чата.
 function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) {
- let active=null, incoming=null, enabled=false, owner=null;
+ let active=null, incoming=null, enabled=false, owner=null, picker=null;
  const box=document.createElement('section');
  box.className='pimCall';box.hidden=true;host.append(box);
  box.innerHTML='<div class="pcTop"><strong></strong><button type="button" data-do="mini">Свернуть</button></div><div class="pcInfo" role="status"></div><div class="pcGrid"></div><div class="pcUsers"></div><div class="pcControls"></div>';
@@ -28,7 +28,7 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
   if(!active)reset()
  }
  function close(){
-  enabled=false;owner=null;dismiss();stop(active)
+  picker?.close();enabled=false;owner=null;dismiss();stop(active)
  }
  async function leave(c){
   stop(c);
@@ -41,8 +41,8 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
   const r=list?.find(r=>r.slot===null&&r.people.length<r.limit);
   if(!r){if(incoming)dismiss();return}
   if(incoming?.id===r.id)return;
-  dismiss();incoming={id:r.id};box.hidden=false;title('Входящий вызов · '+r.from);
-  info(r.to.startsWith('@')?'Групповая конференция':r.video?'Видеозвонок':'Аудиозвонок');
+  picker?.close();dismiss();incoming={id:r.id};box.hidden=false;title('Входящий вызов · '+person(s,r.from));
+  info(r.to.startsWith('@')?(r.video?'Видеоконференция':'Аудиоконференция')+' · '+(s.rooms?.get(r.to)?.name||'Группа'):r.video?'Видеозвонок':'Аудиозвонок');
   button(controls,'Ответить',()=>begin(s,null,false,r),'pcYes');
   if(r.video)button(controls,'С камерой',()=>begin(s,null,true,r));
   button(controls,'Отклонить',async()=>{dismiss();await send(s,{action:'decline',id:r.id})},'pcEnd');
@@ -54,10 +54,55 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
    ring();incoming.ring=setInterval(ring,2600);incoming.timeout=setTimeout(()=>{if(incoming?.id===r.id)clearInterval(incoming.ring)},45000)
   }catch{}
  }
+ // Имя может совпадать у нескольких людей. Для маршрутизации используем только логин.
+ function person(s,id){
+  const name=s.displayNames?.get(id);
+  return name&&name!==id?name+' ('+id+')':id
+ }
+ function reveal(){
+  box.classList.remove('pcMini');el('[data-do]').textContent='Свернуть'
+ }
+ // Выбор адресата не открывает чат и не меняет текущий черновик.
+ function dial(s,createGroup){
+  if(active||incoming)return reveal();
+  if(!enabled||owner!==s||picker)return;
+  const dialog=picker=document.createElement('dialog');
+  dialog.className='pcDial';
+  dialog.innerHTML='<h2>Звонки PIM</h2><input type="search" aria-label="Поиск" placeholder="Имя, логин или группа" autofocus><select aria-label="Кому позвонить" size="8"></select><p role="status"></p><div class="buttons"></div>';
+  const [query,list,hint,actions]=dialog.querySelectorAll('input,select,p,div');
+  function start(video){
+   if(!s.rooms.has(list.value)||owner!==s)return;
+   dialog.close();return begin(s,list.value,video)
+  }
+  const audio=button(actions,'',()=>start(false),'primary'),video=button(actions,'',()=>start(true));
+  button(actions,'+ Группа',()=>{dialog.close();createGroup()});
+  button(actions,'Закрыть',()=>dialog.close());
+  function describe(){
+   const id=list.value,g=s.rooms.get(id),group=id.startsWith('@');
+   audio.textContent=group?'Аудиоконференция':'Позвонить';
+   video.textContent=group?'Видеоконференция':'Видеозвонок';
+   audio.disabled=video.disabled=!g||group&&g.members.length<2;
+   hint.textContent=!g?'Нет совпадений':group?'Вызов получат все участники группы. До 6 человек одновременно. Состав группы · '+g.members.map(k=>person(s,k)).join(', '):s.present?.has(id)?'В сети PIM':'Нет отметки о присутствии в сети'
+  }
+  function filter(){
+   const term=query.value.trim().toLowerCase(),previous=list.value;
+   list.replaceChildren();
+   for(const [id,g] of s.rooms){
+    const label=id.startsWith('@')?'Группа · '+g.name:person(s,id);
+    if(label.toLowerCase().includes(term))list.add(new Option(label,id,false,id===previous))
+   }
+   if(list.selectedIndex<0&&list.length)list.selectedIndex=0;
+   describe()
+  }
+  query.oninput=filter;list.onchange=describe;filter();
+  dialog.onclose=()=>{dialog.remove();if(picker===dialog)picker=null};
+  document.body.append(dialog);dialog.showModal()
+ }
  function buttons(parent,s,to){
   if(!enabled||!s)return;
-  button(parent,'Позвонить',()=>begin(s,to,false));
-  button(parent,'Видео',()=>begin(s,to,true))
+  const group=to.startsWith('@');
+  button(parent,group?'Аудиоконференция':'Позвонить',()=>begin(s,to,false));
+  button(parent,group?'Видеоконференция':'Видеозвонок',()=>begin(s,to,true))
  }
  function media(tag,stream,muted=false){
   const v=document.createElement(tag);v.autoplay=true;v.playsInline=true;v.muted=muted;v.srcObject=stream;
@@ -67,12 +112,12 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
  }
  function draw(c){
   const r=c.room;
-  title((r.to.startsWith('@')?'Конференция':r.from===c.s.user?r.to:r.from)+' · '+r.people.length);
+  title((r.to.startsWith('@')?'Конференция · '+(c.s.rooms?.get(r.to)?.name||'Группа'):person(c.s,r.from===c.s.user?r.to:r.from))+' · '+r.people.length);
   const key=JSON.stringify(r.people);
   if(c.peopleKey===key)return;c.peopleKey=key;
   users.replaceChildren();
   for(const p of r.people){
-   const badge=document.createElement('span');badge.textContent=p.name+(p.muted?' · без звука':'')+(p.screen?' · экран':'');
+   const badge=document.createElement('span');badge.textContent=person(c.s,p.name)+(p.muted?' · без звука':'')+(p.screen?' · экран':'');
    users.append(badge);
    if(r.from===c.s.user&&p.slot!==r.slot)button(badge,'Исключить',()=>send(c.s,{action:'remove',id:r.id,target:p.name}))
   }
@@ -109,7 +154,22 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
  }
  async function connect(c){
   c.pc?.close();grid.replaceChildren();c.tiles.clear();c.applied=null;c.previous=new Map();
-  const pc=c.pc=new RTCPeerConnection({bundlePolicy:'max-bundle',iceServers:[]});
+  // Сервер отдаёт временный пароль только при входе в комнату. При повторном
+  // offer сохраняем его в объекте звонка. ICE проверяет UDP и резервные пути.
+  c.iceServers??=c.room.iceServers||[];
+  c.route='';
+  const options={bundlePolicy:'max-bundle',iceServers:c.iceServers};
+  try{c.pc=new RTCPeerConnection(options)}
+  catch(e){
+   // Ошибка разбора резервного адреса в старом WebView не должна отключать прямые звонки.
+   if(!c.iceServers.length)throw e;
+   c.pc=new RTCPeerConnection({...options,iceServers:[]})
+  }
+  const pc=c.pc;
+  c.relayReady=false;
+  pc.addEventListener('icecandidate',e=>{
+   if(pc===c.pc&&e.candidate?.type==='relay')c.relayReady=true
+  });
   c.connectAt=Date.now();
   const room=c.room;
   pc.ontrack=e=>{
@@ -141,9 +201,13 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
  // Резкое снижение и медленное повышение качества защищают речь при колебаниях полосы.
  async function adapt(c){
   const stats=await c.pc.getStats();if(active!==c)return;
+  // При смене сети в статистике могут оставаться несколько номинированных пар.
+  const selected=[...stats.values()].find(v=>v.type==='transport'&&v.selectedCandidatePairId)?.selectedCandidatePairId;
   let loss=0,rtt=0,jitter=0,kbps=0;
   for(const v of stats.values()){
-   if(v.type==='candidate-pair'&&v.state==='succeeded'&&v.nominated){
+   if(v.type==='candidate-pair'&&v.state==='succeeded'&&(selected?v.id===selected:v.nominated)){
+    const local=stats.get(v.localCandidateId);
+    if(local)c.route=local.candidateType==='relay'?(local.relayProtocol==='tls'||local.url?.startsWith('turns:')?'TURN TLS':'TURN TCP'):'UDP';
     rtt=Math.round((v.currentRoundTripTime||0)*1000);kbps=(v.availableOutgoingBitrate||0)/1000
    }
    if(v.type==='remote-inbound-rtp')loss=Math.max(loss,v.fractionLost||0);
@@ -162,7 +226,7 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
   const state=c.pc.connectionState;
   const seconds=c.room.answered?Math.max(0,Math.floor(Date.now()/1000)-c.room.answered):0;
   const duration=Math.floor(seconds/60)+' мин '+seconds%60+' с';
-  info((state!=='connected'?'Соединение…':!c.room.answered?'Вызов…':duration)+' · '+(q>=2&&!c.picture&&!c.room.people.some(p=>p.video)?'Голос':['Экономия','Голос','Видео 240p','Видео HD'][q])+' · RTT '+rtt+' мс · потери '+Math.round(loss*100)+'% · джиттер '+jitter+' мс'+(kbps?' · '+Math.round(kbps)+' Кбит/с':''));
+  info((state!=='connected'?'Соединение…':!c.room.answered?'Вызов…':duration)+' · '+(q>=2&&!c.picture&&!c.room.people.some(p=>p.video)?'Голос':['Экономия','Голос','Видео 240p','Видео HD'][q])+(c.route?' · '+c.route:'')+(c.route==='UDP'&&c.iceServers.length?(c.relayReady?' · резерв TURN доступен':c.pc.iceGatheringState==='complete'?' · нет резерва TURN':''):'')+' · RTT '+rtt+' мс · потери '+Math.round(loss*100)+'% · джиттер '+jitter+' мс'+(kbps?' · '+Math.round(kbps)+' Кбит/с':''));
   if(c.applied===q)return;
   for(const sender of [c.audio,c.video]){
    const p=sender.getParameters(),e=p.encodings?.[0];if(!e)continue;
@@ -185,7 +249,7 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
    c.last=Date.now();c.room=r;draw(c);
    if(c.pc.connectionState==='connected'){c.connectAt=Date.now();c.retry=0;await adapt(c)}
    else if(Date.now()-c.connectAt>8500){
-    if(++c.retry>3){await leave(c);failed('Не удалось установить медиасвязь. Проверьте UDP и VPN.');return}
+    if(++c.retry>3){await leave(c);failed('Не удалось установить медиасвязь. Проверьте доступность UDP или TURN на сервере.');return}
     info('Восстанавливаем соединение…');await connect(c)
    }
   }catch(e){
@@ -197,7 +261,8 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
  }
  function failed(e){reset();box.hidden=false;title('Звонок PIM');info(String(e));button(controls,'Закрыть',reset)}
  async function begin(s,to,video,r=null){
-  if(active||owner!==s)return;
+  if(active||incoming&&!r)return reveal();
+  if(owner!==s||!enabled)return;
   dismiss();reset();box.hidden=false;title('Подключение');info('Проверяем микрофон…');
   const c=active={s,tiles:new Map(),quality:2,auto:2,good:0,retry:0,last:Date.now()};
   button(controls,'Завершить',()=>leave(c),'pcEnd');
@@ -233,5 +298,5 @@ function pimCalls(send, native = async()=>{}, host=document.body, mobile=false) 
   if(document.hidden&&active?.picture)picture(active,null).catch(()=>stop(active))
  });
  window.addEventListener('pagehide',close);
- return {update,buttons,close,begin,leave:()=>active&&leave(active),state:()=>active}
+ return {update,buttons,dial,close,begin,leave:()=>active&&leave(active),state:()=>active}
 }

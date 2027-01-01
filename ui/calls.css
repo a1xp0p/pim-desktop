@@ -1,4 +1,12 @@
 /* Независимое окно не прерывает работу с задачами и сообщениями. */
+#hubLeft #pimDial{width:100%;margin:8px 0;background:#17665b;color:white;border:0}
+.pcDial{max-width:90vw;max-height:88dvh;overflow:auto;box-sizing:border-box}
+.pcDial h2{margin:0 0 14px}
+.pcDial input,.pcDial select{display:block;width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:10px;font:inherit}
+.pcDial select{height:auto;padding:4px}
+.pcDial option{padding:6px;border-radius:4px}
+.pcDial p{font-size:13px;color:var(--dim);overflow-wrap:anywhere;max-height:18dvh;overflow:auto}
+.pcDial .buttons{display:flex;flex-wrap:wrap;gap:6px}
 .pimCall[hidden],.pimCall [hidden]{display:none!important}
 .pimCall{position:fixed;z-index:10000;right:16px;bottom:18px;width:min(670px,calc(100vw - 32px));max-height:88dvh;overflow:auto;box-sizing:border-box;border:1px solid #345461;background:#112c36;color:#f6fafb;border-radius:20px;box-shadow:0 12px 45px #001a2840;padding:18px;font:14px/1.45 system-ui;text-align:left;overflow-wrap:anywhere}
 .pimCall .pcTop,.pcControls,.pcUsers{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

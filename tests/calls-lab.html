@@ -1,6 +1,8 @@
 <!doctype html><meta charset="utf-8"><body><script>
 /*client*/
 // Локальный тест с искусственными камерой и микрофоном Chromium, независимые сеансы PIM.
+let switching=false;
+let expected='';/*route*/
 let ports=[],count=3;/*ports*/
 const wait=ms=>new Promise(r=>setTimeout(r,ms)), log=[];
 async function run(){
@@ -11,18 +13,42 @@ async function run(){
  const clients=[],voice=ports.length>0;
  for(const user of (voice?['alice','bob']:['alice','bob','eve','dave','irene','fred'].slice(0,count))){
   const s={user,...await api('login',{user,password:'lab'})},port=ports[clients.length];
-  const calls=pimCalls(async(s,command)=>{
+  // Для голоса и обрыва UDP инициируем вызов именно кнопкой мобильного чата.
+  const mobile=user===(voice||switching?'alice':'bob')&&typeof pimMobileCalls==='function';
+  const calls=(mobile?pimMobileCalls:pimCalls)(async(s,command)=>{
    const reply=await api('call',{token:s.token,command});
    if(port&&reply.sdp)reply.sdp=reply.sdp.replaceAll('127.0.0.1 '+location.port+' typ','127.0.0.1 '+port+' typ');
-   return reply
-  });
+   // В режиме обрыва оставляем Алисе временно работающий UDP-прокси.
+  if(expected&&(!switching||user==='alice')&&reply.sdp){
+   reply.sdp=reply.sdp.split('\r\n').filter(line=>!line.startsWith('a=candidate:')||!line.includes('127.0.0.1 '+location.port+' typ')).join('\r\n')
+  }
+  return reply
+  },async()=>{},document.body,mobile);
   calls.update(s,[]);clients.push({s,calls})
  }
  const id=crypto.randomUUID();
- if(!voice)await api('group',{token:clients[0].s.token,id,name:'Test',members:clients.slice(1).map(x=>x.s.user)});
+ const group=!voice&&count>2;
+ if(group)await api('group',{token:clients[0].s.token,id,name:'Test',members:clients.slice(1).map(x=>x.s.user)});
  for(const {s,calls} of clients){
   const [room]=(await api('sync',{token:s.token,after:0})).calls;
-  await calls.begin(s,voice?'bob':'@'+id,!voice,room);
+  if(!room&&s.user==='alice'&&!calls.dial){
+   const actions=document.createElement('div');document.body.append(actions);
+   calls.buttons(actions,s,group?'@'+id:'bob');
+   await actions.querySelectorAll('button')[voice?0:1].onclick()
+  }else if(!room&&s.user==='alice'){
+   s.rooms=new Map([['bob',{name:'Bob'}],['@'+id,{name:'Test',members:['alice','bob','eve']}]]);
+   calls.dial(s);
+   const dialog=document.querySelector('.pcDial'),query=dialog.querySelector('input');
+   query.value=group?'Test':'bob';query.dispatchEvent(new Event('input'));
+   const button=dialog.querySelectorAll('button')[voice?0:1];
+   if(button.textContent!==(voice?'Позвонить':group?'Видеоконференция':'Видеозвонок'))throw Error('Выбор адресата');
+   await button.onclick()
+  }else{
+   if(!room)throw Error('Нет приглашения');
+   calls.update(s,[room]);
+   const answer=[...document.querySelectorAll('.pcControls button')].find(b=>b.textContent===(voice?'Ответить':'С камерой'));
+   await answer.onclick()
+  }
   if(!calls.state())throw Error(document.body.innerText);
   if(voice)calls.state().mode.value=0
  }
@@ -31,19 +57,27 @@ async function run(){
   await wait(5500);
   for(const client of clients)client.before=(await snapshot(client.calls.state())).find(x=>x.kind==='audio')
  }
+ if(switching){
+  await wait(4000);
+  const a=clients[0].calls.state();
+  if(a.route!=='UDP'||!(await snapshot(a)).some(x=>x.kind==='audio'&&x.bytesReceived))throw Error('Нет прямого UDP до обрыва');
+  log.push('UDP');
+  await wait(22000)
+ }
  await wait(10000);
  for(const {s,calls,before} of clients){
   const c=calls.state(),stats=await snapshot(c);
+  if(expected&&(!switching||s.user==='alice')&&c.route!==expected)throw Error('Маршрут '+c.route+', ожидался '+expected);
   const media=stats.map(x=>[x.kind,x.bytesReceived,x.framesDecoded??x.totalSamplesReceived]);
   if(voice){
    const a=stats.find(x=>x.kind==='audio');
    if(!a||!before||a.packetsReceived<=before.packetsReceived)throw Error('После ограничения звук не поступает');
    log.push([s.user,c.pc.connectionState,media,{packets:a.packetsReceived-before.packetsReceived,lost:a.packetsLost-before.packetsLost,concealed:Math.round(1000*(a.concealedSamples-before.concealedSamples)/(a.totalSamplesReceived-before.totalSamplesReceived))/10}])
-  }else log.push([s.user,c.pc.connectionState,media])
+  }else log.push([s.user,c.pc.connectionState,media,c.route])
  }
  // В большой группе SFU намеренно ограничивает подписки на слабом канале.
- if(log.some(([,state,m])=>state!=='connected'||(count<=3||voice?
-  m.length!==(voice?1:4)||m.some(x=>!x[1]||!x[2]):
+ if(log.filter(Array.isArray).some(([,state,m])=>state!=='connected'||(count<=3||voice?
+  m.length!==(voice?1:2*(count-1))||m.some(x=>!x[1]||!x[2]):
   !m.some(x=>x[0]==='audio'&&x[2])||!m.some(x=>x[0]==='video'&&x[2]))))throw Error('Проверка потоков');
  if(!voice&&count===3){
   const a=clients[0].calls.state();

@@ -1,7 +1,7 @@
 *{box-sizing:border-box}body{margin:0;color:#193548;background:#fcfbf7;font:15px/1.5 "Segoe UI",sans-serif;--line:#dedbd1;--gold:#92662f;--soft:#f5ecdb;--dim:#60717a}
 header,nav,footer,.row,button,.brand,.head{display:flex;align-items:center;gap:10px}
 header{height:60px;background:#142f40;color:white;padding:0 20px;gap:3vw}
-.brand{font:29px Georgia;letter-spacing:1px}.brand svg{width:34px;height:36px;color:#edcc92}
+.brand img{flex:none}.brand{font:29px Georgia;letter-spacing:1px}.brand svg{width:34px;height:36px;color:#edcc92}
 nav{height:100%;gap:0}button,input{font:inherit;color:inherit;border:0;background:transparent}button{cursor:pointer;padding:9px 12px;border-radius:7px;text-align:left;font-weight:500}button:hover,button.active{background:var(--soft);color:#835823}nav button{height:100%;border-radius:0;padding:0 1.1vw;color:#dce7ea}nav button:hover,nav button.active{background:#234454;color:#ffdda5;box-shadow:inset 0 -3px #dbb573}
 svg{width:18px;height:18px;flex:none}header small{margin-left:auto;color:#c1d9d5;white-space:nowrap}
 main{display:grid;grid-template-columns:clamp(222px,20vw,310px) minmax(0,1fr) clamp(260px,23vw,355px);height:calc(100vh - 93px)}
@@ -68,7 +68,7 @@ main.dragging{user-select:none;cursor:col-resize}
 .split::after{content:'';position:absolute;left:4px;top:44%;height:12%;width:3px;background:#d2cabe;border-radius:4px}
 .split:is(:hover,:focus-visible,.moving)::after{top:0;height:100%;background:#c49956}
 @media(max-width:1180px){header{gap:9px;padding-inline:12px}nav button{padding-inline:7px;font-size:14px}section{padding-inline:15px}}
-@media(max-width:1020px){header .brand svg{display:none}}
+@media(max-width:1020px){header .brand svg{display:none}.brand img{width:26px;height:26px}}
 section{container-type:inline-size}
 @container(max-width:440px){
  .head{flex-wrap:wrap}

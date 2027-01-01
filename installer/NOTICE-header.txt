@@ -1,5 +1,5 @@
-PIM Desktop 2.0.14 (Windows x64)
-Исходный код и инструкции сборки — https://github.com/a1xp0p/pim-desktop/tree/v2.0.14
+PIM Desktop 2.0.17 (Windows x64)
+Исходный код и инструкции сборки — https://github.com/a1xp0p/pim-desktop/tree/v2.0.17
 Собирайте с подмодулями. В комплекте tinyASR и модели en-ru-uk и Silero VAD.
 https://github.com/dkaraush/tinyasr · GPL-3.0-or-later
 Внешний процесс pim-1c-mcp 2.9.2, исходники и уведомления о сторонних компонентах
