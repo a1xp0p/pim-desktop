@@ -51,10 +51,91 @@ async function previousMessages(s,r,request){
  s.joins=new Map(Object.entries(r.groups).map(([id,g])=>[id,g.changes?.findLast(c=>c.guest===s.user)?.id]));
  return extra
 }
+// Разрешение живёт в сеансе конкретного аккаунта. Не переносим его с экспортом профиля.
+function mobileAssistant(api,current) {
+ const remote=command=>api({op:'assistant',command});
+ const owned=s=>s===current()&&!s.leaving&&!s.blocked&&s.agent&&s.agent.owner===s.accounts?.[s.user];
+ function report(s,text){
+  s.agentStatus=text;
+  if(current()===s&&$('mobileStatus'))$('mobileStatus').textContent=text
+ }
+ async function settings(s,body){
+  const area=document.createElement('section');
+  area.innerHTML='<h3>Мобильный ИИ</h3><p>Запросы с вашего аккаунта выполняются на этом ПК до выхода или закрытия PIM. Модель может читать разрешённые задачи, календарь и данные. Ответы сохраняются на сервере. Возможны расходы на ИИ.</p><select aria-label="Модель мобильного ИИ"></select> <button type="button" disabled></button><p id="mobileStatus" role="status"></p>';
+  body.append(area);
+  const select=area.querySelector('select'),button=area.querySelector('button');
+  function paint(){
+   select.disabled=!!s.agent;
+   button.textContent=s.agent?'Отключить':'Включить';
+   button.disabled=!s.agent&&!select.value;
+   report(s,s.agentStatus||'Отключено')
+  }
+  paint();
+  if(!s.address.startsWith('https://'))return report(s,'Требуется подключение по HTTPS');
+  button.onclick=()=>{
+   if(s.agent){
+    s.agent=null;
+    report(s,'Отключено. Уже принятое задание может завершиться.')
+   }else{
+    const owner=s.accounts?.[s.user];
+    if(!owner||!s.online)return report(s,'Дождитесь подключения к серверу и повторите');
+    s.agent={owner,model:select.value};
+    report(s,'Ожидание запросов');
+    poll(s)
+   }
+   paint()
+  };
+  try{
+   const db=await invoke('ai_load');
+   if(current()!==s||!area.isConnected)return;
+   for(const m of db?.models||[])select.add(new Option(m.name+' · '+m.model,m.id));
+   const model=s.agent?.model||db?.last;
+   if(model&&[...select.options].some(o=>o.value===model))select.value=model;
+   if(!select.value)report(s,'Сначала настройте подключение ИИ');
+   paint()
+  }catch{report(s,'Не удалось загрузить настройки ИИ')}
+ }
+ // Работа модели не задерживает обычную синхронизацию. После обрыва повторяем только доставку ответа.
+ async function poll(s){
+  if(!owned(s)||s.agentBusy||!ready||profileBusy||!cats.length||testingMode)return;
+  const agent=s.agent;
+  if(!agent.outbox&&assistant.mobileBusy())return;
+  s.agentBusy=true;
+  try{
+   if(!agent.outbox){
+    // До подтверждения выдачи сохраняем билет. После запуска модели повторяем только finish.
+    const ticket=(agent.ticket??=crypto.randomUUID());
+    const job=await remote({action:'take',owner:agent.owner,ticket});
+    agent.ticket=null;
+    agent.deadline=Date.now()+900000;
+    if(!owned(s)||agent!==s.agent)return;
+    if(!job.id)return report(s,'Включено · ожидание запросов');
+    report(s,'Готовлю ответ…');
+    let answer,failed=false;
+    try{
+     answer=await invoke('ai_mobile',{job,model:agent.model,category:cats[0].id,day:date()})
+    }catch{
+     failed=true;
+     answer='Desktop не смог выполнить запрос. Проверьте подключение ИИ и занятость модели.'
+    }
+    agent.outbox={action:'finish',id:job.id,ticket,answer,failed};
+   }
+   if(!owned(s)||agent!==s.agent)return;
+   if(Date.now()>agent.deadline){agent.outbox=null;return report(s,'Время доставки ответа истекло')}
+   await remote(agent.outbox);
+   agent.outbox=null;
+   if(owned(s)&&s.agent===agent)report(s,'Ответ доставлен')
+  }catch{
+   if(owned(s)&&s.agent===agent)report(s,agent.outbox?'Повторю доставку ответа':'Проверьте связь и версию PIM Server')
+  }finally{s.agentBusy=false}
+ }
+ return {settings,poll}
+}
 function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorate){
  const period=()=>Number.isInteger(prefs.pollSeconds)&&prefs.pollSeconds>=1&&prefs.pollSeconds<=3600?prefs.pollSeconds:3;
  let session=null,connecting=false;
  const api=request=>invoke('messenger',{request});
+ const mobile=mobileAssistant(api,()=>session);
  const calls=pimCalls((s,command)=>session===s?api({op:'call',command}):Promise.reject('AUTH'));
  // Долгий интервал синхронизации задач не должен скрывать короткий входящий звонок.
  setInterval(async()=>{
@@ -113,6 +194,7 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
    if(s.address.startsWith('https://'))trustText(s.ca).then(t=>trust.textContent='HTTPS · '+t);
    else trust.textContent='HTTP без шифрования';
    updateState(s);
+   mobile.settings(s,body);
    $('toChats').onclick=run(()=>desk.internal());
    $('retryServer').onclick=()=>{s.blocked=false;sync(s)};
    $('signOut').onclick=run(async()=>{
@@ -194,6 +276,8 @@ function internalMessenger(left,body,right,run,local,prefs,save,contacts,decorat
    }
    roster(s);
    s.accounts=r.accounts;
+   if(s.agent&&s.agent.owner!==s.accounts?.[s.user])s.agent=null;
+   mobile.poll(s);
    if(r.tasks&&r.accounts){
     try{await sharedTasks.sync(directory(),r.tasks,api,()=>session===s&&!s.leaving)}
     catch(err){if(String(err)==='AUTH')throw err;status('Обмен задачами · '+err,true)}

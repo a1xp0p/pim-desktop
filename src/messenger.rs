@@ -224,6 +224,25 @@ pub async fn messenger(
         return Ok(Value::Null);
     }
     let mut s = s.ok_or("AUTH")?;
+    if op == "assistant" && s.url.scheme() != "https" {
+        return Err("Для мобильного ИИ нужен HTTPS".into());
+    }
+    // Адрес берём из текущего сеанса, код выдаём только по защищённому каналу.
+    if matches!(op, "itpair" | "ithistory") {
+        if s.url.scheme() != "https" {
+            return Err("Для ИТ-агента требуется HTTPS".into());
+        }
+        let mut reply = post(
+            &s.client,
+            s.url.clone(),
+            json!({"op":op,"id":request["id"],"token":s.token}),
+        )
+        .await?;
+        if op == "itpair" {
+            reply["address"] = json!(s.url.origin().ascii_serialization());
+        }
+        return Ok(reply);
+    }
     // Клиент обращается к файлам только по локальным UUID. Серверное имя
     // не становится путём на диске и не заменяет существующее вложение.
     if matches!(op, "upload" | "download") {

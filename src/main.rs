@@ -766,6 +766,16 @@ fn category(
     using(store, |p| p.edit_category(id, name, parent, remove))
 }
 #[tauri::command]
+fn test_inventory_code(store: State<Store>, code: Uuid) -> Result<()> {
+    // Только изолированный тестовый профиль. Путь задаёт приложение, не WebView.
+    using(store, |p| {
+        if !p.self_test || !std::env::var("PIM_TEST_PHASE").unwrap_or_default().starts_with("inventory:send:") {
+            return Err("Не запущен тест ИТ-агента".into());
+        }
+        fs::write(p.path.join("inventory-test.code"), code.to_string()).map_err(io)
+    })
+}
+#[tauri::command]
 fn finish_test(app: tauri::AppHandle, store: State<Store>, message: String) -> Result<()> {
     using(store, |p| {
         if !p.self_test {
@@ -874,9 +884,11 @@ fn main() {
             voice::dictate,
             load,
             messenger::messenger,
+            ai::mobile::ai_mobile,
             connectors::channel_request,
             data::change_selection,
             data::remove_branch,
+            transfer::choose_profile_folder,
             transfer::profile_transfer,
             write_task,
             mcp::mcp_access,
@@ -897,6 +909,7 @@ fn main() {
             mail::mail_part,
             mail::open_part,
             mail::get_part,
+            mail::imap_folders,
             mail::receive_mail,
             mail::send_mail,
             files::file_list,
@@ -924,6 +937,7 @@ fn main() {
             notes::load_image,
             person,
             category,
+            test_inventory_code,
             finish_test
         ])
         .run(tauri::generate_context!())

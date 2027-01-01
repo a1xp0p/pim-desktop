@@ -119,7 +119,60 @@ fn copy(src: &Path, dst: &Path, key: &str) -> Result<String> {
     }
     Ok(hash)
 }
-fn export(p: &Profile, parent: &Path) -> Result<PathBuf> {
+// Синхронная команда выполняется в потоке окна, где WebView2 уже инициализировал COM.
+#[tauri::command]
+pub(super) fn choose_profile_folder(
+    window: tauri::WebviewWindow,
+    field: String,
+) -> Result<Option<String>> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::{ERROR_CANCELLED, HWND},
+            System::Com::*,
+            UI::Shell::*,
+        };
+        use windows::core::HSTRING;
+        let title = match field.as_str() {
+            "exportDir" => "Куда сохранить копию профиля",
+            "importDir" => "Выберите папку с pim-profile.json",
+            "workDir" => "Выберите рабочую папку с файлами",
+            _ => return Err("Неизвестное поле".into()),
+        };
+        let owner = window.hwnd().map_err(|e| e.to_string())?;
+        // Диалог принадлежит окну PIM. Отмена сохраняет прежнее значение поля.
+        let choose = || unsafe {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetTitle(&HSTRING::from(title))?;
+            dialog.SetOptions(
+                dialog.GetOptions()?
+                    | FOS_PICKFOLDERS
+                    | FOS_FORCEFILESYSTEM
+                    | FOS_PATHMUSTEXIST
+                    | FOS_DONTADDTORECENT,
+            )?;
+            if let Err(e) = dialog.Show(Some(HWND(owner.0))) {
+                if e.code() == ERROR_CANCELLED.to_hresult() {
+                    return Ok(None);
+                }
+                return Err(e);
+            }
+            let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let value = path.to_string();
+            CoTaskMemFree(Some(path.0.cast()));
+            Ok(Some(value?))
+        };
+        choose().map_err(|e| format!("Не удалось выбрать папку: {e}"))
+    }
+    #[cfg(not(windows))]
+    Err("Введите путь вручную".into())
+}
+
+type Progress<'a> = dyn FnMut(&'static str, usize, usize) + 'a;
+
+fn export(p: &Profile, parent: &Path, progress: &mut Progress<'_>) -> Result<PathBuf> {
+    progress("Подготовка списка файлов", 0, 0);
     local(parent)?;
     let dest = fs::canonicalize(parent).map_err(io)?;
     for forbidden in [&p.path, &p.storage.root] {
@@ -132,17 +185,11 @@ fn export(p: &Profile, parent: &Path) -> Result<PathBuf> {
     }
     let dir = parent.join(format!("PIM-{}-{}", now(), Uuid::new_v4().simple()));
     fs::create_dir(&dir).map_err(io)?;
-    let mut files = BTreeMap::new();
+    let mut keys = Vec::new();
     for &name in ROOT {
         if p.path.join(name).try_exists().map_err(io)? {
-            files.insert(name.into(), copy(&p.path, &dir, name)?);
+            keys.push(name.to_owned());
         }
-    }
-    // У нового профиля единственный контакт «Я» ещё может быть только в памяти.
-    if !files.contains_key("people.json") {
-        let path = dir.join("people.json");
-        save(&path, &p.people)?;
-        files.insert("people.json".into(), digest(input(&path)?, None)?);
     }
     for &(name, ext) in DIRS {
         let folder = p.path.join(name);
@@ -161,10 +208,27 @@ fn export(p: &Profile, parent: &Path) -> Result<PathBuf> {
             }
             let key = format!("{name}/{leaf}");
             if allowed(&key) {
-                files.insert(key.clone(), copy(&p.path, &dir, &key)?);
+                keys.push(key);
             }
         }
     }
+    let mut files = BTreeMap::new();
+    // У нового профиля единственный контакт «Я» ещё может быть только в памяти.
+    let new_people = !keys.iter().any(|k| k == "people.json");
+    let total = keys.len() + usize::from(new_people);
+    progress(COPY_STAGE, 0, total);
+    if new_people {
+        let path = dir.join("people.json");
+        save(&path, &p.people)?;
+        files.insert("people.json".into(), digest(input(&path)?, None)?);
+        progress(COPY_STAGE, files.len(), total);
+    }
+    for key in keys {
+        let hash = copy(&p.path, &dir, &key)?;
+        files.insert(key, hash);
+        progress(COPY_STAGE, files.len(), total);
+    }
+    progress("Сохранение описания копии", total, total);
     // Незаконченный экспорт без манифеста нельзя принять за готовую копию.
     let manifest = Manifest {
         format: 1,
@@ -199,7 +263,8 @@ pub(super) fn active(base: &Path) -> Result<PathBuf> {
 }
 // Проверяем независимую копию до переключения. Путь хранилища из чужого
 // storage.json никогда не используем: берём каталог, выбранный на этом ПК.
-fn import(p: &Profile, src: &Path, work: &Path) -> Result<Uuid> {
+fn import(p: &Profile, src: &Path, work: &Path, progress: &mut Progress<'_>) -> Result<Uuid> {
+    progress("Чтение описания копии", 0, 0);
     local(src)?;
     let m: Manifest = parse(&src.join("pim-profile.json"))?;
     if m.format != 1 || ROOT[..3].iter().any(|k| !m.files.contains_key(*k)) {
@@ -208,13 +273,17 @@ fn import(p: &Profile, src: &Path, work: &Path) -> Result<Uuid> {
     let id = Uuid::new_v4();
     let dir = folder(p.path.parent().ok_or("Нет папки профиля")?, id);
     fs::create_dir(&dir).map_err(io)?;
-    for (key, expected) in m.files {
+    let total = m.files.len();
+    progress(COPY_STAGE, 0, total);
+    for (i, (key, expected)) in m.files.into_iter().enumerate() {
         if copy(src, &dir, &key)? != expected {
             return Err(format!(
                 "Не совпадает SHA-256: {key}. Профиль не переключён"
             ));
         }
+        progress(COPY_STAGE, i + 1, total);
     }
+    progress("Проверка настроек и данных профиля", total, total);
     let index = dir.join("storage.json");
     let mut storage: files::Storage = parse(&index)?;
     storage.root = if work.as_os_str().is_empty() {
@@ -263,6 +332,8 @@ fn import(p: &Profile, src: &Path, work: &Path) -> Result<Uuid> {
     }
     Ok(id)
 }
+const COPY_STAGE: &str = "Копирование и проверка файлов";
+
 #[tauri::command]
 pub(super) async fn profile_transfer(
     app: tauri::AppHandle,
@@ -270,43 +341,56 @@ pub(super) async fn profile_transfer(
     path: String,
     work: String,
     layout: Value,
+    progress: tauri::ipc::Channel<(&'static str, usize, usize)>,
 ) -> Result<Value> {
-    let restart = action == "import" || action == "previous";
-    let result = using(app.state(), |p| {
-        let base = p.path.parent().ok_or("Нет каталога приложения")?;
-        let (current, previous) = selection(base)?;
-        if p.self_test || folder(base, current) != p.path {
-            return Err("Профиль изменён. Перезапустите PIM".into());
-        }
-        if restart || action == "export" {
-            save(&p.path.join("layout.json"), &layout)?;
-        }
-        match action.as_str() {
-            "info" => Ok(
-                json!({"path":p.path,"work":p.storage.root,"previous":previous.map(|id|folder(base,id))}),
-            ),
-            "export" => Ok(json!(export(p, Path::new(&path))?)),
-            "import" | "previous" => {
-                let id = if action == "import" {
-                    import(p, Path::new(&path), Path::new(&work))?
-                } else {
-                    let id = previous.ok_or("Нет предыдущего профиля")?;
-                    let dir = folder(base, id);
-                    files::check_dir(&dir)?;
-                    input(&dir.join("categories.json"))?;
-                    Profile::open(dir)?;
-                    id
-                };
-                save(&base.join("active-profile.json"), &(id, Some(current)))?;
-                Ok(Value::Null)
+    // Дисковые операции и ожидание блокировки профиля не занимают поток интерфейса.
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut last = std::time::Instant::now();
+        let mut report = |stage, done, total| {
+            // Для тысяч мелких файлов ограничиваем частоту сообщений, сохраняя границы этапов.
+            if done == 0 || done == total || last.elapsed().as_millis() >= 100 {
+                let _ = progress.send((stage, done, total));
+                last = std::time::Instant::now();
             }
-            _ => Err("Неизвестная операция".into()),
+        };
+        let restart = action == "import" || action == "previous";
+        let result = using(app.state(), |p| {
+            let base = p.path.parent().ok_or("Нет каталога приложения")?;
+            let (current, previous) = selection(base)?;
+            if p.self_test || folder(base, current) != p.path {
+                return Err("Профиль изменён. Перезапустите PIM".into());
+            }
+            if restart || action == "export" {
+                save(&p.path.join("layout.json"), &layout)?;
+            }
+            match action.as_str() {
+                "info" => Ok(
+                    json!({"path":p.path,"work":p.storage.root,"previous":previous.map(|id|folder(base,id))}),
+                ),
+                "export" => Ok(json!(export(p, Path::new(&path), &mut report)?)),
+                "import" | "previous" => {
+                    let id = if action == "import" {
+                        import(p, Path::new(&path), Path::new(&work), &mut report)?
+                    } else {
+                        let id = previous.ok_or("Нет предыдущего профиля")?;
+                        let dir = folder(base, id);
+                        files::check_dir(&dir)?;
+                        input(&dir.join("categories.json"))?;
+                        Profile::open(dir)?;
+                        id
+                    };
+                    report("Переключение профиля и перезапуск PIM", 0, 0);
+                    save(&base.join("active-profile.json"), &(id, Some(current)))?;
+                    Ok(Value::Null)
+                }
+                _ => Err("Неизвестная операция".into()),
+            }
+        })?;
+        if restart {
+            app.restart()
         }
-    })?;
-    if restart {
-        app.restart()
-    }
-    Ok(result)
+        Ok(result)
+    }).await.map_err(|e| e.to_string())?
 }
 // Геометрия применяется один раз при смене профиля, а не при каждом запуске.
 pub(super) fn with_layout(p: &Profile) -> Result<Value> {
@@ -400,7 +484,7 @@ mod tests {
             ),
             (
                 "mail.json",
-                json!({"accounts":[],"messages":[{"flag":true,"category":Uuid::nil(),"recipients":["a@example.invalid"],"trackUntil":"2027-01-02","parts":[{"id":part,"name":"Пример.txt"}]}],"templates":[{"name":"Ответ","subject":"Тема","text":"Да"}],"rules":[{"enabled":false,"useFrom":true,"useSubject":false},{"markRead":true,"destination":"archive","task":false}]}),
+                json!({"accounts":[{"id":"demo","imapFolders":[{"raw":"Group/Test","name":"Group / Test","enabled":true,"id":"imap-demo"}]}],"messages":[{"remote":"imap:42:1","hash":"sample","sources":[{"remote":"folder:Group/Test:42:3","folder":"imap-demo"}],"flag":true,"category":Uuid::nil(),"recipients":["a@example.invalid"],"trackUntil":"2027-01-02","parts":[{"id":part,"name":"Пример.txt"}]}],"templates":[{"name":"Ответ","subject":"Тема","text":"Да"}],"rules":[{"enabled":false,"useFrom":true,"useSubject":false},{"markRead":true,"destination":"archive","task":false}]}),
             ),
             (
                 "layout.json",
@@ -468,12 +552,31 @@ mod tests {
             {"channel":"telegram","remoteIds":["32"],"telegramFile":{"name":"photo.jpg","size":123},"parts":[]}
         ],"links":[{"task":task.id,"key":"test"}],"assistants":{"test":[{"role":"user","content":"Вопрос"}]},"drafts":{"test":{"text":"Текст","parts":[{"id":part,"name":"a.txt","size":3}]}}});
         save(&p.path.join("talk.json"), &discussion).unwrap();
-        let snapshot = export(&p, &base).unwrap();
+        let mut exported = Vec::new();
+        let snapshot = export(&p, &base, &mut |stage, done, total| {
+            if stage == COPY_STAGE {
+                exported.push((done, total))
+            }
+        })
+        .unwrap();
+        let manifest: Manifest = parse(&snapshot.join("pim-profile.json")).unwrap();
+        let count = manifest.files.len();
+        assert_eq!(
+            exported,
+            (0..=count).map(|i| (i, count)).collect::<Vec<_>>()
+        );
         assert!(!snapshot.join(local_log.file_name().unwrap()).exists());
         assert!(!snapshot.join(local_mcp.file_name().unwrap()).exists());
         assert!(!snapshot.join("Файлы").exists());
         assert!(!snapshot.join("profile.lock").exists());
-        let id = import(&p, &snapshot, Path::new("")).unwrap();
+        let mut imported = Vec::new();
+        let id = import(&p, &snapshot, Path::new(""), &mut |stage, done, total| {
+            if stage == COPY_STAGE {
+                imported.push((done, total))
+            }
+        })
+        .unwrap();
+        assert_eq!(imported, exported);
         let restored = folder(&base, id);
         let contacts: Vec<Person> = parse(&restored.join("people.json")).unwrap();
         assert_eq!(contacts[0].fields[0].value, "box@example.invalid");
@@ -554,7 +657,7 @@ mod tests {
         let blank: Value = parse(&restored.join("storage.json")).unwrap();
         assert_eq!(blank["files"], original["files"]);
         assert_eq!(blank["files"][0]["label"], "Метка");
-        let connected = import(&p, &snapshot, &p.storage.root).unwrap();
+        let connected = import(&p, &snapshot, &p.storage.root, &mut |_, _, _| {}).unwrap();
         let attached: Value = parse(&folder(&base, connected).join("storage.json")).unwrap();
         assert_eq!(attached, original);
         save(
@@ -569,7 +672,7 @@ mod tests {
         )
         .unwrap();
         fs::write(snapshot.join("records.json"), b"{}").unwrap();
-        assert!(import(&p, &snapshot, Path::new("")).is_err());
+        assert!(import(&p, &snapshot, Path::new(""), &mut |_, _, _| {}).is_err());
         assert_eq!(active(&base).unwrap(), p.path);
         assert_eq!(fs::read(sentinel).unwrap(), b"private");
         assert!(!allowed("tasks/../../people.json"));

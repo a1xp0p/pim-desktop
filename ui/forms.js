@@ -22,6 +22,7 @@ document.addEventListener('keydown',e=>{
  }
  if(el.matches('.renameCat'))return el.blur();
  if(el.closest('#quick'))return $('quick').requestSubmit();
+ if(el.closest('#detail')&&kanban?.draft)return $('detail').querySelector(':scope > .row .primary').click();
  if(el.closest('#detail')){el.blur();flush().then(ok=>{if(ok){selected=null;list(true);card()}});return}
  if(el.closest('#agendaRight')&&$('mailCompose'))return agenda.mail.closeDraft();
  if(el.closest('#noteRight,#dataView')){if($('fileApply')?.offsetWidth)return $('fileApply').click();if($('doneNote').offsetWidth)return $('doneNote').click()}

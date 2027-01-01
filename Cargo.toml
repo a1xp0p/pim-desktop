@@ -1,6 +1,6 @@
 [package]
 name = "pim"
-version = "2.0.12"
+version = "2.0.14"
 edition = "2024"
 publish = false
 
@@ -34,7 +34,7 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 quick-xml = "0.43.0"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Media_Ocr","Graphics_Imaging","Storage_Streams","Data_Pdf","Globalization"] }
+windows = { version = "0.62", features = ["Media_Ocr","Graphics_Imaging","Storage_Streams","Data_Pdf","Globalization","Win32_System_Com","Win32_UI_Shell","Win32_Foundation"] }
 keyring = { version = "3", features = ["windows-native"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug","Win32_Security_Cryptography","Win32_Storage_FileSystem","Win32_Foundation","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
 

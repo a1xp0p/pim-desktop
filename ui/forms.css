@@ -41,11 +41,14 @@
 .libraryDialog{width:min(900px,90vw);max-height:85vh;overflow:auto}.libraryDialog td,.libraryDialog th{padding:7px;text-align:left;border-bottom:1px solid #8796ab60}.libraryDialog meter{width:160px}.libraryDialog [data-close]{float:right}
 
 /* Колонки прокручиваются независимо, заголовок и счётчик остаются на месте. */
-#kanban{width:96vw;height:90vh;padding:18px}
-#kanban[open]{display:flex;flex-direction:column}
+#kanban{min-height:0;padding:16px;gap:12px}
+#kanban .row{flex-wrap:wrap;gap:8px}
+#kanban .sub{margin:0}
+#kanban .lane button[aria-pressed=true]{background:#e2f4ee;box-shadow:inset 0 0 0 2px #357666}
+#kanban .lane b{min-width:0;white-space:normal}
 #kanban h2{margin:0 auto 0 0}
 #kanban .row label{display:flex;align-items:center;gap:6px}
-#kanban input[type=search]{width:260px}
+#kanban input[type=search]{flex:1 1 190px;min-width:130px;border:1px solid var(--line);border-radius:6px;padding:7px}
 #kanban .lanes{display:flex;gap:12px;overflow:auto;flex:1}
 #kanban .lane{flex:0 0 255px;padding:0 9px 10px;background:#edf1ef;border-radius:10px;overflow:auto;overflow-wrap:anywhere}
 #kanban .lane.target{background:#d4ebe4;box-shadow:inset 0 0 0 2px #468677}

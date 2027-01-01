@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Проверка истории IMAP</title>
+<output id="result">Проверка</output>
+<div id="agenda"><div id="agendaLeft"></div><div id="agendaTop"></div><div id="agendaBody"></div><div id="agendaRight"></div></div>
+<dialog id="agendaDialog"></dialog><button id="calendarNav"></button><button id="mailNav"></button>
+<script src="../ui/agenda.js"></script>
+<script src="../ui/mail.js"></script>
+<script>
+// Используем настоящие панели, форму и очередь сохранения с вымышленным сервером.
+const $=id=>document.getElementById(id),esc=String,stamp=String,desk={prefs:{lines:2}},cats=[];
+const calendarWorkspace=()=>({}),panelLayout=()=>({});
+let localFilter='',notice='',stop=true,saved,requests=[];
+const status=text=>notice=text;
+const tick=()=>new Promise(resolve=>setTimeout(resolve,10));
+async function invoke(cmd,args){
+ if(cmd==='agenda_save'){saved=args.data;return}
+ if(cmd==='imap_folders')return [{raw:'INBOX',name:'Входящие',depth:0},{raw:'A/B',name:'A / B',depth:1}];
+ if(cmd!=='receive_mail')throw Error(cmd);
+ const {page,known}=args;
+ requests.push(page.raw);
+ const messages=[],progress={links:[],remaining:0,validity:7};
+ if(page.raw==='INBOX'){
+  if(!known.includes('imap:7:2')){
+   messages.push({id:'m2',remote:'imap:7:2',hash:'two',parts:[],body:'test',subject:'test'});
+   progress.remaining=1;progress.before=2;
+   if(stop)document.querySelector('dialog section button').click();
+  }else if(!known.includes('imap:7:1')){
+   messages.push({id:'m1',remote:'imap:7:1',hash:'one',parts:[],body:'body',subject:'old'});
+  }
+ }else if(page.hashes.includes('two')&&!known.includes('folder:A/B:7:3')){
+  progress.links.push({remote:'folder:A/B:7:3',hash:'two'});
+ }
+ return {messages,progress,skipped:0}
+}
+async function test(){
+ const mail=agendaWorkspace().mail;
+ mail.init({accounts:[{id:'a',protocol:'IMAP',email:'demo@example.invalid'}],messages:[],rules:[]});
+ mail.render();
+ const click=async selector=>{document.querySelector(selector).click();await tick()};
+ await click('[data-act=imap]');
+ const choices=document.querySelectorAll('.imapChoices input');
+ if(!choices[0].checked||choices[1].checked)throw Error('Выбор по умолчанию');
+ await click('[data-all]');await click('[data-history]');
+ if(saved.messages.length!==1||!notice.includes('Остановлено'))throw Error('Остановка '+notice);
+ stop=false;mail.init(structuredClone(saved));mail.render();
+ await click('[data-act=imap]');await click('[data-history]');
+ if(saved.messages.length!==2||requests.join()!=='INBOX,INBOX,A/B')throw Error('Продолжение '+notice);
+ await click('[data-folder^=imap-]');
+ if(document.querySelectorAll('.mailRow').length!==1)throw Error('Ярлык');
+ await click('[data-act=imap]');await click('[data-none]');await click('.imapChoices input');await click('dialog .primary');
+ await click('[data-act=receive]');
+ if(requests.join()!=='INBOX,INBOX,A/B,INBOX'||saved.messages.length!==2)throw Error('Отключение папки');
+ $('result').textContent='PASS';
+}
+test().catch(e=>$('result').textContent=e.stack+' '+notice);
+</script>

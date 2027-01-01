@@ -1,6 +1,8 @@
 use super::*;
 #[path = "ai_cases.rs"]
 mod cases;
+#[path = "ai_mobile.rs"]
+pub mod mobile;
 #[path = "ai_trace.rs"]
 mod trace;
 use trace::Trace;

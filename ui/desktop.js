@@ -3,7 +3,7 @@
 // В маршрутах храним постоянный ключ канала, поэтому переименование не разрывает связи.
 function desktopWorkspace(){
  const hub=$('hubView'),left=$('hubLeft'),body=$('hubBody'),right=$('hubRight'),layout=panelLayout(hub,left,$('hubFold'));
- const pages={profile:'Профиль',tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',automation:'Автоматизация ИИ',planning:'Интеллектуальное планирование',updates:'Обновления'};
+ const pages={profile:'Профиль',tasks:'Задачи',calendar:'Календарь',mail:'Почта',talk:'Коммуникации',data:'Данные',categories:'Категории',ai:'Настройки ИИ',tools:'Инструменты ИИ',automation:'Автоматизация ИИ',planning:'Интеллектуальное планирование',itAgent:'ИТ-агент',updates:'Обновления'};
  const prefs={first:8,last:19,lines:3,signature:'',period:5,channels:['E-Mail','Telegram','Bitrix','MAX','Телефон'].map((name,i)=>({name,id:['email','telegram','bitrix','max','phone'][i],method:i?'queue':'email'}))};
  let section='',page='profile',talk={messages:[]},who='',channel='',filter='',search='',readOnly=false;
  const run=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(String(e),true));
@@ -202,6 +202,7 @@ function desktopWorkspace(){
   };
   $('hubTitle').textContent=pages[key];
   right.innerHTML='<div class="cap">Настройки</div><h2>'+pages[key]+'</h2>';
+  if(key==='itAgent')return itSettings(body,right);
   if(key==='planning')return work.settings(body,save);
 
   if(key==='updates'){updates.mount(body,right);return}

@@ -186,7 +186,7 @@ function mailWorkspace(ui){
   const batch=data.messages.filter(m=>inBox(m)&&m.folder==='trash');
   modal('Очистить «Удалённые»?',`Локальных писем для удаления: ${batch.length}. Восстановление через интерфейс будет невозможно.`,async()=>{
    // Помним UID даже после очистки, иначе сервер вернёт удалённые письма при следующем приёме.
-   const next={...data,messages:data.messages.filter(m=>!batch.includes(m)),removed:[...data.removed,...batch.filter(m=>m.remote).map(m=>({box:m.box,remote:m.remote}))]};
+   const next={...data,messages:data.messages.filter(m=>!batch.includes(m)),removed:[...data.removed,...batch.filter(m=>m.remote).map(m=>({box:m.box,remote:m.remote,hash:m.hash,sources:m.sources}))]};
    await ui.save('mail',next);data=next;switchFolder('trash');
   },'Очистить')
  }
@@ -251,32 +251,143 @@ function mailWorkspace(ui){
   if(r.markRead)m.read=true;
   if(r.destination==='archive'||data.folders.some(f=>f.box===m.box&&f.id===r.destination))m.folder=r.destination;
  }
- async function receive(auto=false){
+ // У старых ящиков сохраняем прежний режим, пока пользователь сам не выберет папки.
+ const sources=a=>a?.protocol==='IMAP'&&a.imapFolders?a.imapFolders:[{raw:'INBOX',id:'inbox',name:'Входящие',enabled:true}];
+ const serverFolders=()=>sources(account()).filter(f=>f.id!=='inbox'&&(f.enabled||data.messages.some(m=>inBox(m)&&(m.folder===f.id||m.previous===f.id||m.sources?.some(x=>x.folder===f.id)))));
+ // Ярлыки показывают одно письмо в нескольких местах до локального перемещения.
+ const inFolder=(m,id)=>m.folder===id||((m.folder==='inbox'||m.folder?.startsWith('imap-'))&&m.sources?.some(x=>x.folder===id));
+ async function chooseFolders(a){
+  if(polling)throw Error('Дождитесь окончания получения почты');
+  status('Получаю список папок · '+a.email);
+  const items=await invoke('imap_folders',{account:a});
+  const old=sources(a),available=new Set(items.map(x=>x.raw));
+  const rows=items.map(x=>{
+   const prev=old.find(y=>y.raw===x.raw);
+   return {...x,id:prev?.id||'imap-'+uuid(),enabled:!!prev?.enabled}
+  }).sort((x,y)=>Number(y.id==='inbox')-Number(x.id==='inbox')||x.name.localeCompare(y.name,'ru'));
+  const form=modal('Папки сервера',`<p>${esc(a.email)}</p>
+   <p class="sub">Отметьте папки для получения почты. Снятие отметки сохраняет загруженные письма. На сервере ничего не изменится.</p>
+   <div class="row"><button type="button" data-all>Выбрать все</button><button type="button" data-none>Снять все</button></div>
+   <div class="imapChoices">${rows.map(f=>`<label style="padding-left:${Math.min(6,f.depth)*12}px"><input type="checkbox" ${f.enabled?'checked':''}>${esc(f.name)}</label>`).join('')}</div>
+   <p class="sub">«Получить» загружает до 30 писем за раз из каждой папки. Вся история загружается порциями без создания задач по правилам. Письма больше 25 МиБ пропускаются.</p>
+   <button type="button" data-history>Сохранить и загрузить всю историю</button>`,async()=>{
+    if(polling)throw Error('Дождитесь окончания получения почты');
+    const previous=a.imapFolders;
+    const selected=rows.map((f,i)=>({...f,enabled:checks[i].checked}));
+    if(!selected.some(f=>f.enabled))throw Error('Выберите хотя бы одну папку');
+    // Исчезнувшая с сервера папка остаётся доступной в локальной истории.
+    a.imapFolders=selected.concat(old.filter(f=>!available.has(f.raw)).map(f=>({...f,enabled:false})));
+    try{await commit()}catch(e){a.imapFolders=previous;throw e}
+    render();
+    if(!history)return status('Папки сохранены. Нажмите «Получить» для загрузки писем.');
+    const dialog=form.parentElement;
+    const panel=document.createElement('section');
+    panel.innerHTML='<h2>Загрузка истории</h2><p></p><progress style="width:100%"></progress><p class="sub">Остановка после текущей порции. Уже сохранённые письма останутся в PIM.</p><button type="button">Остановить</button>';
+    form.hidden=true;form.style.display='none';dialog.append(panel);
+    const stop=panel.querySelector('button'),bar=panel.querySelector('progress');
+    const control={stop:false,update(text,done,total){
+     panel.querySelector('p').textContent=text;
+     if(total){bar.max=total;bar.value=done}else bar.removeAttribute('value');
+    }};
+    stop.onclick=()=>{control.stop=true;stop.disabled=true;stop.textContent='Останавливаю…'};
+    busy=true;
+    try{await receive(false,control)}finally{busy=false;panel.remove();form.hidden=false;form.style.display=''}
+   });
+  let history=false;
+  const checks=[...form.querySelectorAll('.imapChoices input')];
+  form.querySelector('[data-all]').onclick=()=>checks.forEach(c=>c.checked=true);
+  form.querySelector('[data-none]').onclick=()=>checks.forEach(c=>c.checked=false);
+  form.querySelector('[data-history]').onclick=()=>{history=true;form.requestSubmit()};
+  form.querySelector('.primary').onclick=()=>{history=false};
+  status('Выберите папки для получения почты');
+ }
+
+ // Идентификаторы всех ярлыков, включая удалённые локально письма, не даём
+ // загрузить повторно. В старом профиле у письма есть только ключ INBOX.
+ function mailIndex(a){
+  const known=new Set(),hashes=new Map(),legacy=new Map();
+  for(const m of [...data.messages,...data.removed]){
+   if(m.box!==a.id||!m.remote)continue;
+   known.add(m.remote);
+   for(const link of m.sources||[])known.add(link.remote);
+   if(m.hash)hashes.set(m.hash,m);
+   else if(m.mid&&m.remote.startsWith('imap:'))legacy.set(m.mid,m);
+  }
+  return {known,hashes,legacy}
+ }
+ function mergePage(a,f,result,index,history){
+  const {known,hashes,legacy}=index,fresh=[];
+  const attach=(m,remote)=>{
+   if(!m.sources)m.sources=[{remote:m.remote,folder:'inbox'}];
+   m.sources.push({remote,folder:f.id});known.add(remote);
+  };
+  for(const m of result.messages){
+   if(known.has(m.remote))continue;
+   const prior=legacy.get(m.mid);
+   // До появления хеша сверяем также содержимое, чтобы не объединять разные письма с одним Message-ID.
+   if(m.hash&&prior&&prior.from===m.from&&prior.subject===m.subject&&prior.body===m.body&&prior.html===m.html&&prior.at===m.at&&
+      JSON.stringify(prior.parts.map(p=>[p.name,p.size]))===JSON.stringify(m.parts.map(p=>[p.name,p.size]))){
+    prior.hash=m.hash;legacy.delete(m.mid);hashes.set(m.hash,prior);attach(prior,m.remote);continue;
+   }
+   Object.assign(m,{box:a.id,to:m.recipients?.join(', ')||a.email,folder:f.id,read:!!m.read});
+   if(m.hash){m.sources=[{remote:m.remote,folder:f.id}];hashes.set(m.hash,m)}
+   known.add(m.remote);
+   if(!history&&f.id==='inbox'){const r=matchRule(m);if(r)applyRule(r,m)}
+   fresh.push(m);
+  }
+  for(const link of result.progress?.links||[]){
+   const m=hashes.get(link.hash);
+   if(m&&!known.has(link.remote))attach(m,link.remote);
+  }
+  data.messages.unshift(...fresh);
+  return fresh
+ }
+ async function receive(auto=false,history=null){
   if(polling)return;
-  polling=true;let received=0,skipped=0;const errors=[];
+  polling=true;let received=0,skipped=0,linked=0;const errors=[];
   try{
    for(const a of data.accounts.filter(a=>auto||!box||box===a.id)){
-    try{
-     if(!auto)status('Получение писем · '+a.email);
-     const known=[...data.messages,...data.removed].filter(m=>m.box===a.id&&m.remote).map(m=>m.remote);
-     const result=await invoke('receive_mail',{account:a,known});
-     const fresh=result.messages.filter(m=>!known.includes(m.remote)).map(m=>({...m,box:a.id,to:a.email,read:false}));
-     received+=fresh.length;skipped+=result.skipped;
-     for(const m of fresh){
-      const r=matchRule(m);
-      if(r)applyRule(r,m);
+    const index=mailIndex(a),chosen=sources(a).filter(f=>f.enabled);
+    for(const [i,f] of chosen.entries()){
+     if(history?.stop)break;
+     let cursor={},total=0;
+     const title=`${i+1}/${chosen.length} · ${f.name}`;
+     if(!auto)status('Получение писем · '+a.email+' · '+title);
+     history?.update(title+' · Проверка папки');
+     try{
+      do{
+       const page=a.protocol==='IMAP'?{raw:f.raw,hashes:[...index.hashes.keys()],...cursor}:null;
+       const result=await invoke('receive_mail',{account:a,known:[...index.known],page});
+       const p=result.progress;
+       const fresh=mergePage(a,f,result,index,history);
+       skipped+=result.skipped;linked+=p?.links.length||0;
+       if(result.messages.length||p?.links.length)await commit();
+       received+=fresh.length;
+       if(!history&&f.id==='inbox'&&fresh.length){
+        assistant.arrival(a.id,fresh.map(x=>x.id));
+        for(const m of fresh){const r=matchRule(m);if(r&&r.task!==false)await makeTask(m,cats.some(c=>c.id===r.cat)?r.cat:cats[0].id)}
+       }
+       if(!p)break;
+       // Крупные письма в начале папки не должны навсегда перекрыть получение остальных.
+       if(!history&&(result.messages.length||p.links.length||!p.remaining))break;
+       total||=p.remaining+result.messages.length+p.links.length+result.skipped;
+       history?.update(`${title} · Проверено ${total-p.remaining} из ${total} · Получено ${received} · Пропущено ${skipped}`,total-p.remaining,total);
+       if(!p.remaining)break;
+       cursor={before:p.before,validity:p.validity};
+      }while(!history?.stop);
+     }catch(e){
+      if(dirty)throw e;
+      errors.push(a.email+' · '+f.name+' · '+String(e))
      }
-     data.messages.unshift(...fresh);if(fresh.length){await commit();assistant.arrival(a.id,fresh.map(x=>x.id))}
-     for(const m of fresh){const r=matchRule(m);if(r&&r.task!==false)await makeTask(m,cats.some(c=>c.id===r.cat)?r.cat:cats[0].id)}
-    }catch(e){errors.push(a.email+' · '+String(e))}
+    }
    }
-   if(!auto)switchFolder('inbox');
-   else if(received){
+   if(!auto)switchFolder(folder);
+   else if(received||linked){
     if(activeMail()&&active()?.folder!=='draft'&&!busy)render();
     if(desk.active()==='talk'&&!desk.busy())desk.refreshMessages();
     if(!$('tasksView').hidden&&ready)list(true);
    }
-   if(!auto||received||errors.length)status(`Получено ${received} · Пропущено ${skipped} ${errors.join(' · ')}`,!!errors.length);
+   if(!auto||received||errors.length)status(`${history?.stop?'Остановлено · ':''}Получено ${received} · Пропущено ${skipped} ${errors.join(' · ')}`,!!errors.length);
   }finally{polling=false}
  }
  function schedule(){
@@ -440,28 +551,29 @@ function mailWorkspace(ui){
  function list(){
   body.oncontextmenu=letterMenu;
   const q=query();
-  const rows=(q?matches(q):data.messages.filter(m=>inBox(m)&&m.folder===folder&&(!onlyUnread||!m.read))).sort((a,b)=>b.at-a.at);
+  const rows=(q?matches(q):data.messages.filter(m=>inBox(m)&&inFolder(m,folder)&&(!onlyUnread||!m.read))).sort((a,b)=>b.at-a.at);
   const visible=new Set(rows.map(m=>m.id));
   for(const id of picked)if(!visible.has(id))picked.delete(id);
   if(picked.size){
    top.innerHTML=`<strong>Выбрано: ${picked.size}</strong>`+groupCommands(selectedLetters()).map(([act,label,enabled])=>
     `<button data-act="${act}" ${enabled?'':'disabled'}>${label}</button>`).join('')+'<button data-act="cancelSelection">Снять выделение</button>';
   }
-  body.innerHTML=`<div class="listTitle"><h2>${q?'Поиск по ящикам':esc(folders[folder]||custom().find(f=>f.id===folder)?.name||'')}</h2><span>${rows.length}</span>${folder==='trash'&&!q?'<button data-act="clear">Очистить</button>':''}</div>`+
+  body.innerHTML=`<div class="listTitle"><h2>${q?'Поиск по ящикам':esc(folders[folder]||[...custom(),...serverFolders()].find(f=>f.id===folder)?.name||'')}</h2><span>${rows.length}</span>${folder==='trash'&&!q?'<button data-act="clear">Очистить</button>':''}</div>`+
    (rows.map(m=>`<button draggable="${!['outbox','draft','trash'].includes(m.folder)}" class="mailRow ${picked.has(m.id)?'picked':m.id===selectedId?'active':''} ${m.read?'':'unread'}" data-msg="${m.id}">
    <div>${desk.prefs.lines===2?'':`<time>${stamp(m.at)}</time>`}${esc(peer(m))}</div><b>${m.flag?'🚩 ':''}${m.category&&cats.some(c=>c.id===m.category)?'['+esc(catName(m.category))+'] ':''}${m.parts.length?'📎 ':''}${esc(subject(m))}</b>${desk.prefs.lines===2?'':`<small>${esc(m.body.slice(0,180))}</small>`}</button>`).join('')||
    `<div class="vacant"><h3>${q?'Совпадений нет':'Здесь пока нет писем'}</h3>${!q&&folder==='inbox'?'<button data-act="receive" class="outline">Получить с сервера</button>':''}</div>`)
  }
  function render(id){
   const target=data.messages.find(m=>m.id===id);
-  if(target){clearSelection();if(box||!folders[target.folder])box=target.box;folder=target.folder;selectedId=id;onlyUnread=false;if(!target.read){target.read=true;dirty=true;run(commit)()}}
+  if(target){clearSelection();if(box||!folders[target.folder])box=target.box;if(!inFolder(target,folder))folder=target.folder;selectedId=id;onlyUnread=false;if(!target.read){target.read=true;dirty=true;run(commit)()}}
   const a=account(),any=data.accounts.length;
   left.onclick=body.onclick=top.onclick=right.onclick=click;body.scrollTop=right.scrollTop=0;
   const unread=new Map();
-  for(const m of data.messages)if(m.folder==='inbox'&&!m.read)unread.set(m.box,(unread.get(m.box)||0)+1);
+  for(const m of data.messages)if(inFolder(m,'inbox')&&!m.read)unread.set(m.box,(unread.get(m.box)||0)+1);
   left.innerHTML=`<div class="mailActions"><button data-act="addBox">＋ Ящик</button><button data-folder="rules">Правила</button><button data-act="settings" ${a?'':'disabled'}>Настройка ящика</button><button data-act="deleteBox" ${a?'':'disabled'}>Удалить ящик</button></div>
    <div class="cap">Ящики</div><button data-box="" class="${!box?'active':''}">Все</button>${data.accounts.map(o=>`<button class="${o.id===box?'active':''}" data-box="${o.id}">${esc(o.email)} (${unread.get(o.id)||0})</button>`).join('')}
-   ${any?'<hr>'+Object.entries(folders).map(([k,v])=>`<button ${['archive','trash'].includes(k)?`data-drop="${k}"`:''} data-folder="${k}" class="${folder===k?'active':''}">${v}<span>${data.messages.filter(m=>inBox(m)&&m.folder===k&&(k!=='inbox'||!m.read)).length||''}</span></button>`).join(''):''}
+   ${any?'<hr>'+Object.entries(folders).map(([k,v])=>`<button ${['archive','trash'].includes(k)?`data-drop="${k}"`:''} data-folder="${k}" class="${folder===k?'active':''}">${v}<span>${data.messages.filter(m=>inBox(m)&&inFolder(m,k)&&(k!=='inbox'||!m.read)).length||''}</span></button>`).join(''):''}
+   ${a?.protocol==='IMAP'?`<hr><div class="cap">Сервер</div><button data-act="imap">Папки сервера</button>${serverFolders().map(f=>`<button data-folder="${esc(f.id)}" style="padding-left:${10+Math.min(5,f.depth||0)*10}px" class="${folder===f.id?'active':''}" title="${esc(f.name)}${f.enabled?'':' · загрузка отключена'}">${esc(f.name)}${f.enabled?'':' · локально'}<span>${data.messages.filter(m=>inBox(m)&&inFolder(m,f.id)).length||''}</span></button>`).join('')}` :''}
    ${a?`<hr><div class="cap">Мои папки</div>${custom().map(f=>`<div class="customFolder" data-drop="${f.id}"><button data-folder="${f.id}" class="${folder===f.id?'active':''}">${esc(f.name)}<span>${data.messages.filter(m=>m.folder===f.id).length||''}</span></button><button data-rename="${f.id}" title="Переименовать">✎</button><button data-delete="${f.id}" title="Удалить папку">×</button></div>`).join('')}<button data-act="newFolder">＋ Папка</button>`:''}`;
   body.ondragstart=e=>{const b=e.target.closest('[data-msg]');if(!b)return;
    // Фиксируем состав перетаскиваемой группы в момент начала жеста.
@@ -528,11 +640,12 @@ function mailWorkspace(ui){
    if(d.edit||d.act==='addItem'){const r=items.find(x=>x.id===d.edit);if(r)box=r.box;return rule(r)}
    switch(d.act){
     case 'readAll':
-     for(const item of data.messages)if(inBox(item)&&item.folder===folder)item.read=true;
+     for(const item of data.messages)if(inBox(item)&&inFolder(item,folder))item.read=true;
      await commit();return render();
     case 'fromLetter':return rule(null,m);
     case 'addBox':return settings();
     case 'settings':return settings(a);
+    case 'imap':return chooseFolders(a);
     case 'clear':return clearTrash();
     case 'deleteBox':return removeBox(a);
     case 'newFolder':return folderForm();

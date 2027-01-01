@@ -109,3 +109,8 @@
 #agenda .mailRow{user-select:none}
 #agenda .mailRow.picked{background:#dcefeb;color:#164e49;box-shadow:inset 4px 0 #287969}
 #agenda .mailRow.picked:hover{background:#c9e6df}
+
+/* Длинные пути IMAP остаются читаемыми и не вытесняют кнопки за край окна. */
+#agendaDialog .imapChoices{max-height:34vh;overflow:auto;margin:8px 0}
+#agendaDialog .imapChoices label{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere;min-height:30px}
+#agendaDialog .imapChoices input{width:auto;flex:none}

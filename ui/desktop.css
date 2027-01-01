@@ -196,6 +196,11 @@ body.aiShown nav button.active{background:none;box-shadow:none;color:#dce7ea}
 .typeLine{border-bottom:1px solid var(--line);justify-content:space-between;margin:9px 0}
 .transfer .letterText{overflow-wrap:anywhere;user-select:text}
 .transfer hr{margin-block:24px}
+.profileDirectory{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.profileDirectory input{flex:1;min-width:0}
+.profileDirectory button{flex:none}
+.profileProgress progress{width:100%;accent-color:var(--accent,#246053)}
+.profileProgress .row{justify-content:space-between;font-variant-numeric:tabular-nums}
 /* Сохраняем отступ ветки при замене названия полем ввода. */
 .folderRow .renameCat{flex:1;min-width:0;width:0;margin:0;padding:6px;border:1px solid #34796f;border-radius:6px;background:white;color:#193548}
 #pickBar{flex-shrink:0;gap:4px}

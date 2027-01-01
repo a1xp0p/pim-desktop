@@ -51,7 +51,9 @@ function panelLayout(workspace,left,toggle,data=false){
   }
   // Четыре команды контактов должны помещаться без переноса.
   const minLeft=talk?322:188;
-  const l=size.closed||talk&&width<800&&!compact?0:clamp(size.left??width*(data?.20:.18),minLeft,available-(compact?0:284));
+  // Доска объединяет колонки без изменения настроек списка.
+  const board=workspace.id==='tasksView'&&!document.getElementById('kanban').hidden;
+  const l=board||size.closed||talk&&width<800&&!compact?0:clamp(size.left??width*(data?.20:.18),minLeft,available-(compact?0:284));
   const r=compact?0:clamp(size.right??width*(data?.34:.30),284,available-l);
   left.hidden=bars[0].hidden=!l;
   toggle.setAttribute('aria-expanded',String(!!l));

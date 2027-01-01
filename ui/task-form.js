@@ -84,32 +84,41 @@ function newFields(name){
 async function createTask(fields){
  if(fields.sendToServer)sharedTasks.begin(fields);
  const saved=await invoke('write_task',{id:null,revision:0,fields});
+ // Создание с доски не сбрасывает отборы и незаконченный ввод в списке.
+ tasks.push(saved);selected=saved;
+ if(kanban){
+  list();status((saved.deal?'Создана сделка № ':'Создана задача № ')+saved.number);
+  return
+ }
  $('sharedFilter').value='';
  if($('requesterFilter').value!==saved.requester)$('requesterFilter').value='';
  if($('assigneeFilter').value!==saved.assignee)$('assigneeFilter').value='';
  if(!inside(saved.cat,$('categoryFilter').value))$('categoryFilter').value='';
- tasks.push(saved);selected=saved;
  if(view==='trash')view=null;
  if(view)view.add(saved.state);
  localFilter='';$('titleInput').value='';
  list();$('items').querySelector('.selected')?.scrollIntoView({block:'nearest'});
  status('Создана задача № '+saved.number)
 }
-async function newTaskWindow(){
- if(!ready||!await flush())return;
- const dialog=$('newTask'),draft=newFields($('titleInput').value.trim());
+// Одна проверка полей и одна запись для окна списка и панели канбана.
+function taskDraft(dialog,draft,close,created){
  dialog.innerHTML='<h2>Новая задача</h2><div class="draftFields"></div><p class="late"></p><div class="row"><button class="primary">Создать</button><button data-cancel>Отмена</button></div>';
  taskForm(dialog.querySelector('.draftFields'),draft,(k,v)=>draft[k]=v);
- dialog.onclose=()=>dialog.replaceChildren();
- dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
- dialog.querySelector('.primary').onclick=async()=>{
+ dialog.querySelector('[data-cancel]').onclick=close;
+ dialog.querySelector(':scope > .row .primary').onclick=async()=>{
   if(!draft.name.trim())return dialog.querySelector('.late').textContent='Введите название задачи';
   const dateField=dialog.querySelector('[data-key=due]');
   if(!dateField.validity.valid)return dialog.querySelector('.late').textContent='Проверьте срок';
   dialog.inert=true;
-  try{await createTask(draft);dialog.close()}catch(err){dialog.querySelector('.late').textContent=String(err)}
+  try{await createTask(draft);created()}catch(err){dialog.querySelector('.late').textContent=String(err)}
   finally{dialog.inert=false}
  };
+}
+async function newTaskWindow(){
+ if(!ready||!await flush())return;
+ const dialog=$('newTask'),close=()=>dialog.close();
+ taskDraft(dialog,newFields($('titleInput').value.trim()),close,close);
+ dialog.onclose=()=>dialog.replaceChildren();
  // Размер задаётся самому окну, независимо от высоты открытой вкладки.
  const key=testingMode?'pim.testTaskSize':'pim.taskSize';
  try{

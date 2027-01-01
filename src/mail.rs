@@ -328,49 +328,220 @@ impl Batch<'_> {
         Ok(())
     }
 }
-// EXAMINE и PEEK оставляют флаги сервера без изменений. UID действителен только внутри UIDVALIDITY.
-fn imap_in(a: &Account, pw: &str, wire: impl Read + Write, b: &mut Batch) -> Result<()> {
+// LIST возвращает имена в модифицированном UTF-7. Для EXAMINE сохраняем
+// исходную строку, чтобы даже нестандартное имя можно было открыть без потерь.
+fn folder_title(raw: &str) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+    let mut rest = raw;
+    let mut title = String::new();
+    while let Some((head, tail)) = rest.split_once('&') {
+        let Some((encoded, next)) = tail.split_once('-') else {
+            break;
+        };
+        title.push_str(head);
+        if encoded.is_empty() {
+            title.push('&');
+        } else {
+            let Ok(bytes) = STANDARD_NO_PAD.decode(encoded.replace(',', "/")) else {
+                return raw.into();
+            };
+            let mut chunks = bytes.chunks_exact(2);
+            let units: Vec<_> = chunks
+                .by_ref()
+                .map(|p| u16::from_be_bytes([p[0], p[1]]))
+                .collect();
+            let Ok(decoded) = String::from_utf16(&units) else {
+                return raw.into();
+            };
+            if !chunks.remainder().is_empty() {
+                return raw.into();
+            }
+            title.push_str(&decoded);
+        }
+        rest = next;
+    }
+    title.push_str(rest);
+    title
+}
+
+fn imap_login<T: Read + Write>(a: &Account, pw: &str, wire: T) -> Result<imap::Session<T>> {
     let mut client = imap::Client::new(wire);
     client.read_greeting().map_err(|_| "Нет приветствия IMAP")?;
-    let mut s = client
+    client
         .login(&a.login, pw)
-        .map_err(|_| "IMAP не принял логин или пароль приложения")?;
-    let inbox = s.examine("INBOX").map_err(|_| "Не открыта папка INBOX")?;
+        .map_err(|_| "IMAP не принял логин или пароль приложения".into())
+}
+
+// Контейнеры без писем остаются видны в пути дочерних папок.
+fn list_folders(a: &Account, pw: &str, wire: impl Read + Write) -> Result<Vec<Value>> {
+    let mut s = imap_login(a, pw, wire)?;
+    let names = s
+        .list(Some(""), Some("*"))
+        .map_err(|_| "Не удалось получить список папок IMAP")?;
+    let mut result = vec![json!({"raw":"INBOX","name":"Входящие","depth":0})];
+    for entry in names.iter() {
+        let raw = entry.name();
+        if raw.eq_ignore_ascii_case("INBOX")
+            || raw.is_empty()
+            || raw.chars().any(char::is_control)
+            || entry
+                .attributes()
+                .contains(&imap::types::NameAttribute::NoSelect)
+        {
+            continue;
+        }
+        let path: Vec<_> = raw
+            .split(entry.delimiter().filter(|d| !d.is_empty()).unwrap_or("\0"))
+            .map(folder_title)
+            .collect();
+        result.push(json!({"raw":raw,"name":path.join(" / "),"depth":path.len()-1}));
+    }
+    let _ = s.logout();
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn imap_folders(account: Account) -> Result<Vec<Value>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if account.protocol != "IMAP" {
+            return Err("Для выбора папок нужен IMAP".into());
+        }
+        list_folders(&account, &account.secret()?, connect(&account)?)
+    })
+    .await
+    .map_err(|_| "Ошибка чтения папок")?
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct ImapPage {
+    raw: String,
+    before: Option<u32>,
+    validity: Option<u32>,
+    hashes: std::collections::HashSet<String>,
+}
+
+// EXAMINE и PEEK оставляют флаги сервера без изменений. Ключ INBOX совместим
+// с прежними профилями. В остальных папках UID может совпадать даже при одном UIDVALIDITY.
+fn imap_in(
+    a: &Account,
+    pw: &str,
+    wire: impl Read + Write,
+    b: &mut Batch,
+    mut page: ImapPage,
+) -> Result<Value> {
+    let raw = if page.raw.is_empty() {
+        "INBOX"
+    } else {
+        &page.raw
+    };
+    let mut s = imap_login(a, pw, wire)?;
+    let mailbox = s
+        .examine(raw)
+        .map_err(|_| "Не открыта папка IMAP. Обновите список папок")?;
+    let validity = mailbox.uid_validity.unwrap_or_default();
+    if page.validity.is_some_and(|v| v != validity) {
+        return Err("Папка изменилась. Запустите загрузку истории повторно".into());
+    }
+    let prefix = if raw == "INBOX" {
+        format!("imap:{validity}:")
+    } else {
+        format!("folder:{raw}:{validity}:")
+    };
+    let search = match page.before {
+        Some(n) if n > 1 => format!("UID 1:{}", n - 1),
+        Some(_) => return Err("Неверная граница загрузки".into()),
+        None => "ALL".into(),
+    };
     let mut ids: Vec<_> = s
-        .uid_search("ALL")
+        .uid_search(search)
         .map_err(|_| "Ошибка поиска IMAP")?
         .into_iter()
+        .filter(|id| !b.known.contains(&format!("{prefix}{id}")))
         .collect();
     ids.sort_unstable();
-    for id in ids.into_iter().rev() {
-        if b.full() {
-            break;
-        }
-        let key = format!("imap:{}:{id}", inbox.uid_validity.unwrap_or_default());
-        if b.known.contains(&key) {
-            continue;
-        }
-        let info = s
-            .uid_fetch(id.to_string(), "RFC822.SIZE")
-            .map_err(|_| "Ошибка размера IMAP")?;
-        if info
+    let mut links = vec![];
+    let mut before = None;
+    // Размеры и тела запрашиваем группами. Сервер вправе вернуть строки
+    // в любом порядке, поэтому связываем ответы по UID, а не по позиции.
+    let mut group = vec![];
+    if !ids.is_empty() {
+        let set = ids
             .iter()
-            .next()
-            .and_then(|f| f.size)
-            .is_none_or(|n| n as usize > LIMIT)
-        {
-            b.skipped += 1;
-            continue;
+            .rev()
+            .take(30)
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let sizes = s
+            .uid_fetch(set, "RFC822.SIZE")
+            .map_err(|_| "Ошибка размера IMAP")?;
+        let mut planned = b.size;
+        for _ in 0..30 {
+            let Some(&id) = ids.last() else { break };
+            if planned >= LIMIT {
+                break;
+            }
+            let size = sizes
+                .iter()
+                .find(|f| f.uid == Some(id))
+                .and_then(|f| f.size)
+                .map(|n| n as usize);
+            if let Some(size) = size.filter(|&n| n <= LIMIT) {
+                if !group.is_empty() && planned + size > LIMIT {
+                    break;
+                }
+                planned += size;
+                group.push(id);
+            } else {
+                b.skipped += 1;
+            }
+            before = ids.pop();
         }
+    }
+    if !group.is_empty() {
+        let set = group
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
         let row = s
-            .uid_fetch(id.to_string(), "BODY.PEEK[]")
+            .uid_fetch(set, "(FLAGS BODY.PEEK[])")
             .map_err(|_| "Ошибка чтения IMAP")?;
-        if let Some(raw) = row.iter().next().and_then(|f| f.body()) {
-            b.add(key, raw)?
+        for id in group {
+            let key = format!("{prefix}{id}");
+            let Some((f, bytes)) = row
+                .iter()
+                .find(|f| f.uid == Some(id))
+                .and_then(|f| Some((f, f.body()?)))
+            else {
+                b.skipped += 1;
+                continue;
+            };
+            // Одинаковое письмо под разными ярлыками хранится с одним комплектом вложений.
+            use base64::Engine;
+            let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(bytes));
+            b.size += bytes.len();
+            if !page.hashes.insert(hash.clone()) {
+                links.push(json!({"remote":key,"hash":hash}));
+                continue;
+            }
+            let mut m = match parse(b.dir, key, bytes) {
+                Ok(m) => m,
+                Err(e) if e == "Не удалось разобрать письмо" => {
+                    page.hashes.remove(&hash);
+                    b.skipped += 1;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            m["hash"] = json!(hash);
+            m["read"] = json!(f.flags().contains(&imap::types::Flag::Seen));
+            b.messages.push(m);
         }
     }
     let _ = s.logout();
-    Ok(())
+    Ok(json!({"links":links,"before":before,"remaining":ids.len(),"validity":validity}))
 }
 // POP3 завершает многострочный ответ отдельной точкой. Удвоенная точка принадлежит письму.
 fn lines(reader: &mut impl BufRead, limit: usize) -> Result<Vec<u8>> {
@@ -449,6 +620,7 @@ pub async fn receive_mail(
     app: tauri::AppHandle,
     account: Account,
     known: Vec<String>,
+    page: Option<ImapPage>,
 ) -> Result<Value> {
     let dir = using(app.state(), |p| Ok(p.path.clone()))?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -461,12 +633,13 @@ pub async fn receive_mail(
             size: 0,
             skipped: 0,
         };
-        if account.protocol == "IMAP" {
-            imap_in(&account, &pw, wire, &mut b)?
+        let progress = if account.protocol == "IMAP" {
+            imap_in(&account, &pw, wire, &mut b, page.unwrap_or_default())?
         } else {
-            pop_in(&account, &pw, wire, &mut b)?
-        }
-        Ok(json!({"messages":b.messages,"skipped":b.skipped}))
+            pop_in(&account, &pw, wire, &mut b)?;
+            Value::Null
+        };
+        Ok(json!({"progress":progress,"messages":b.messages,"skipped":b.skipped}))
     })
     .await
     .map_err(|_| "Ошибка приёма")?
@@ -646,6 +819,71 @@ mod tests {
         assert!(lines(&mut &b"test"[..], 2).is_err());
     }
     #[test]
+    fn imap_folder_names_and_containers() {
+        let mut s = Server::new(
+            "* OK Ready\r\na1 OK Welcome\r\n* LIST (\\Noselect) \"/\" \"Group\"\r\n* LIST () \"/\" \"Group/&BB8EQAQ4BDIENQRC- &- Co\"\r\na2 OK Done\r\n* BYE End\r\na3 OK Done\r\n",
+        );
+        let rows = list_folders(&account(), "sample", &mut s).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1]["name"], "Group / Привет & Co");
+        assert_eq!(rows[1]["depth"], 1);
+        assert_eq!(rows[1]["raw"], "Group/&BB8EQAQ4BDIENQRC- &- Co");
+    }
+    #[test]
+    fn imap_history_preserves_labels_and_cursor() {
+        let raw = "Subject: Test\r\n\r\nsample";
+        let reply = format!(
+            "* OK Ready\r\na1 OK Welcome\r\n* 2 EXISTS\r\n* OK [UIDVALIDITY 42] UIDs\r\na2 OK Done\r\n* SEARCH 1 2\r\na3 OK Done\r\n* 2 FETCH (UID 2 RFC822.SIZE {})\r\na4 OK Done\r\n* 2 FETCH (UID 2 FLAGS (\\Seen) BODY[] {{{}}}\r\n{})\r\na5 OK Done\r\n* BYE End\r\na6 OK Done\r\n",
+            raw.len(),
+            raw.len(),
+            raw
+        );
+        let mut b = batch();
+        b.size = LIMIT - 1;
+        let mut s = Server::new(&reply);
+        let mut page = ImapPage {
+            raw: "Group/Test".into(),
+            ..Default::default()
+        };
+        let result = imap_in(&account(), "sample", &mut s, &mut b, page).unwrap();
+        assert_eq!(result["remaining"], 1);
+        assert_eq!(result["before"], 2);
+        assert_eq!(b.messages[0]["read"], true);
+        assert_eq!(b.messages[0]["remote"], "folder:Group/Test:42:2");
+        page = ImapPage {
+            raw: "Other".into(),
+            before: Some(3),
+            validity: Some(42),
+            ..Default::default()
+        };
+        page.hashes
+            .insert(b.messages[0]["hash"].as_str().unwrap().into());
+        let mut s = Server::new(&reply);
+        b.size = LIMIT - 1;
+        let result = imap_in(&account(), "sample", &mut s, &mut b, page).unwrap();
+        assert_eq!(result["links"][0]["remote"], "folder:Other:42:2");
+        assert_eq!(b.messages.len(), 1);
+        assert!(s.requests().contains("UID SEARCH UID 1:2"));
+    }
+    // Первый UID слишком большой, оставшиеся сервер возвращает в обратном порядке.
+    #[test]
+    fn imap_group_matches_uids_after_skip() {
+        let raw = "Subject: Test\r\n\r\nsample";
+        let reply = format!(
+            "* OK Ready\r\na1 OK Welcome\r\n* 3 EXISTS\r\n* OK [UIDVALIDITY 13] UIDs\r\na2 OK Done\r\n* SEARCH 1 2 3\r\na3 OK Done\r\n* 1 FETCH (UID 1 RFC822.SIZE {0})\r\n* 2 FETCH (UID 2 RFC822.SIZE {0})\r\n* 3 FETCH (UID 3 RFC822.SIZE 30000000)\r\na4 OK Done\r\n* 1 FETCH (UID 1 BODY[] {{{0}}}\r\n{raw})\r\n* 2 FETCH (UID 2 BODY[] {{{0}}}\r\n{raw})\r\na5 OK Done\r\n* BYE End\r\na6 OK Done\r\n",
+            raw.len()
+        );
+        let mut b = batch();
+        let mut s = Server::new(&reply);
+        let result = imap_in(&account(), "sample", &mut s, &mut b, ImapPage::default()).unwrap();
+        assert_eq!(b.skipped, 1);
+        assert_eq!(b.messages.len(), 1);
+        assert_eq!(b.messages[0]["remote"], "imap:13:2");
+        assert_eq!(result["links"][0]["remote"], "imap:13:1");
+        assert_eq!(result["remaining"], 0);
+        assert!(s.requests().contains("UID FETCH 2,1 (FLAGS BODY.PEEK[])"));
+    }
+    #[test]
     fn imap_reads_without_changing_flags() {
         let raw = "Subject: Test\r\n\r\nsample";
         let reply = format!(
@@ -656,7 +894,7 @@ mod tests {
         );
         let mut s = Server::new(&reply);
         let mut b = batch();
-        imap_in(&account(), "sample", &mut s, &mut b).unwrap();
+        imap_in(&account(), "sample", &mut s, &mut b, ImapPage::default()).unwrap();
         assert_eq!(b.messages[0]["remote"], "imap:42:2");
         assert!(s.requests().contains("BODY.PEEK[]") && !s.requests().contains("FETCH 1 "));
     }

@@ -61,6 +61,13 @@ function row(t){
  return `<tr tabindex="0" draggable="${!t.trash}" data-task="${t.id}" class="${selected===t?'selected':''}">${html}</tr>`;
 }
 function list(keep=false){
+ // Фильтры скрытой таблицы не должны менять выбор на доске.
+ if(kanban){
+  if(selected?.trash)selected=null;
+  kanban.draw();
+  if(!keep)card();
+  return
+ }
  $('activeTasks').setAttribute('aria-pressed',String(view instanceof Set&&view.size===5&&[0,1,2,3,4].every(n=>view.has(n))&&!$('categoryFilter').value));
  desk.taskTree();
  const q=localFilter.trim().toLowerCase();
@@ -167,10 +174,12 @@ function history(t){
  t.history.slice().reverse().map(e=>`<div class="event">${stamp(e.at)}　${e.trash?'В корзине':states[e.state]}</div>`).join('');
 }
 function card(){
+ // Фоновое обновление задач не должно уничтожить незаписанный черновик.
+ if(kanban?.draft)return;
  const t=selected,box=$('detail');
  box.scrollTop=0;
- if(!t){box.innerHTML='<div class="cap">Карточка задачи</div><p class="sub">Выберите задачу в списке для редактирования.</p>';return}
- box.innerHTML=`<div class="row"><div class="cap">Задача № ${t.number}</div>
+ if(!t){box.innerHTML='<div class="cap">Карточка задачи</div><p class="sub">Выберите карточку для редактирования.</p>';return}
+ box.innerHTML=`<div class="row"><div class="cap">${t.deal?'Сделка':'Задача'} № ${t.number}</div>
  ${t.trash?'':'<button class="fav" data-action="star" title="Избранное">'+(t.star?'★ В избранном':'☆ В избранное')+'</button>'}</div>`+
  (t.trash?`<h2>${esc(t.name)}</h2><p>${states[t.state]}</p><button class="primary" data-action="trash">Восстановить</button>`:
  `<div class="editTask"></div><div class="row taskActions"><button class="primary" data-action="close">${t.state<5?'Завершить':'Вернуть в работу'}</button><button data-action="trash">В корзину</button></div>
@@ -270,6 +279,7 @@ $('add').onclick=newTaskWindow;
 async function filter(next){
  if(!await flush())return;
  // null означает все статусы, пустое множество — ни одного.
+ if(next==='trash'&&kanban&&!kanban.close())return;
  if(next==='trash')view=view==='trash'?null:'trash';
  else{
   const chosen=view==='trash'?new Set():view||new Set(states.keys());
@@ -376,7 +386,8 @@ document.addEventListener('keydown',e=>{
  if(!e.ctrlKey||$('categories').open)return;
  if(['KeyN','KeyF','KeyS'].includes(e.code)){
   e.preventDefault();
-  if(e.code==='KeyS')flush();
+  if(e.code==='KeyN'&&kanban)kanban.add();
+  else if(e.code==='KeyS')flush();
   else $(e.code==='KeyN'?'titleInput':'query').focus();
  }
 });
@@ -411,7 +422,7 @@ async function start(){
   status(profile.recovered.length?'Восстановлено из копий: '+profile.recovered.join(', '):'Локальный профиль · '+tasks.length+' задач');
   if(!profile.self_test){desk.autoConnect();updates.check(true);desk.transport.start()}
   if(profile.self_test){
-   try {await smoke();await notes.test();await lookup.test();await agenda.test();await assistant.test();await desk.test();await work.test();await services.test();await records.test();await dataAI.test();if(profile.test_port)await testInternal(profile.test_port,profile.test_phase);await invoke('finish_test',{message:'OK'})}
+   try {if(profile.test_port&&profile.test_phase?.startsWith('inventory:')){await testInventory(profile);await invoke('finish_test',{message:'OK'});return}await smoke();await notes.test();await lookup.test();await agenda.test();await assistant.test();await desk.test();await work.test();await services.test();await records.test();await dataAI.test();if(profile.test_port)await testInternal(profile.test_port,profile.test_phase);await invoke('finish_test',{message:'OK'})}
    catch(e){await invoke('finish_test',{message:String(e)+' '+(e.stack||'')})}
    return;
   }
@@ -444,7 +455,17 @@ async function smoke(){
  }
  $('titleInput').value='Tauri <test>';
 
- await $('quick').onsubmit(event($('quick')));
+ // На повторном запуске создаём ту же тестовую карточку через панель доски.
+ if(tasks.length){
+  await openKanban();await kanban.add();
+  const field=$('detail').querySelector('[data-key=name]');
+  field.value=$('titleInput').value;field.dispatchEvent(new Event('input',{bubbles:true}));
+  await $('detail').querySelector(':scope > .row .primary').onclick();
+  check(!kanban.draft&&$('kanban').querySelector('[aria-pressed=true]')?.dataset.id===selected.id,'kanban create');
+  kanban.close();
+  check($('titleInput').value==='Tauri <test>','kanban preserves quick input');
+  $('titleInput').value=''
+ }else await $('quick').onsubmit(event($('quick')));
  check(selected?.assignee===people[0].id&&$('items').innerText.includes('<test>'),'create');
  const id=selected.id;
  check(selected.due===date(5)&&compare({...selected,priority:2},selected)<0,'default deadline and priority');

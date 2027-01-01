@@ -174,6 +174,12 @@ async function testBitrixBoard(check,id){
  await lanes.ondrop({target:lanes.querySelector('[data-index="2"]'),preventDefault(){}});
  const saved=(await invoke('load')).tasks.find(t=>t.id===id);
  check(saved.deal&&saved.crmStage==='Переговоры'&&saved.state===0,'kanban move');
- lanes.querySelector('[data-id="'+id+'"]').click();
- check(!$('kanban').open&&selected.id===id,'open kanban card')
+ await lanes.onclick({target:lanes.querySelector('[data-id="'+id+'"]')});
+ check(!$('kanban').hidden&&$('left').hidden&&$('taskList').hidden&&selected.id===id&&
+  $('detail').querySelector('[data-key=crmStage]').value==='Переговоры','open kanban card');
+ await kanban.add();
+ check(!$('newTask').open&&$('detail').querySelector('.draftFields'),'inline draft');
+ $('detail').querySelector('[data-cancel]').click();
+ await $('kanban').querySelector('[data-list]').onclick();
+ check($('kanban').hidden&&!$('taskList').hidden&&selected.id===id,'return to list')
 }
