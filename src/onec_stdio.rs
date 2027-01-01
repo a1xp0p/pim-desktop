@@ -56,19 +56,19 @@ impl Client {
         #[cfg(test)]
         let path = PathBuf::from("dist")
             .join(env!("CARGO_PKG_VERSION"))
-            .join("mcp-1c-rust.exe")
+            .join("pim-1c-mcp.exe")
             .canonicalize()
             .map_err(io)?;
         #[cfg(not(test))]
         let path = std::env::current_exe()
             .map_err(io)?
-            .with_file_name("mcp-1c-rust.exe");
+            .with_file_name("pim-1c-mcp.exe");
         let bytes =
-            std::fs::read(&path).map_err(|_| "Установите mcp-1c-rust.exe 2.9.0 рядом с pim.exe")?;
+            std::fs::read(&path).map_err(|_| "Установите pim-1c-mcp.exe 2.9.2 рядом с pim.exe")?;
         if files::checksum(Sha256::new().chain_update(bytes))
-            != "580cd01ce955e8868f6407ccde18f950900dc7927a7fa990a86b7c6089a3370d"
+            != "8e6c68cbcaec65d65b64286de33f45dcdaac63e6d18e716516c90342877cfa5d"
         {
-            return Err("Для PIM нужен официальный mcp-1c-rust.exe 2.9.0 из комплекта".into());
+            return Err("Для PIM нужен официальный pim-1c-mcp.exe 2.9.2 из комплекта".into());
         }
         let mut cmd = Command::new(path);
         #[cfg(windows)]
@@ -240,7 +240,7 @@ impl Client {
     }
 }
 #[test]
-#[ignore = "Требуется официальный mcp-1c-rust.exe в dist текущей версии"]
+#[ignore = "Требуется официальный pim-1c-mcp.exe в dist текущей версии"]
 fn real_stdio() {
     tauri::async_runtime::block_on(async {
         let client = Client::start(&Plan::reference()).await.unwrap();

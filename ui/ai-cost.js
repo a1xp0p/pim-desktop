@@ -65,7 +65,7 @@ function aiScore(text,expected){
 async function aiCompare(model,popup,ask=request=>invoke('ai_ask',{request})){
  const cases=await invoke('ai_cases');
  const form=popup('Сравнение режимов ИИ',`
- <p>${esc(model?.name||'Сначала выберите модель')} · вымышленные материалы и справка MCP 2.9.0 при включённом доступе к 1С. Обычный режим и выбранная оптимизация получают одинаковый вопрос и данные.</p>
+ <p>${esc(model?.name||'Сначала выберите модель')} · вымышленные материалы и справка MCP 2.9.2 при включённом доступе к 1С. Обычный режим и выбранная оптимизация получают одинаковый вопрос и данные.</p>
  <label>Оптимизация<select name="mode"><option value="balanced">Сбалансированная</option><option value="eco">Экономная</option><option value="deep">Глубокая</option></select></label>
  ${cases.map((c,i)=>`<label class="aiCheck"><input type="checkbox" name="control" ${c.reference&&!mcpSelection()?'disabled':''} value="${i}" ${i===0?'checked':''}>${esc(c.title)}</label><details><summary>Задание и эталон</summary><p>${esc(c.question)}</p><pre>${esc(JSON.stringify(c.expected))}</pre></details>`).join('')}
  <p class="late">Два независимых вопроса на задание. API может взимать плату за каждый шаг. Бюджет профиля применяется отдельно к каждому вопросу.</p>

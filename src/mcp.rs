@@ -15,7 +15,7 @@ pub fn is_mutation(name: &str) -> bool {
     matches!(name, "create_record" | "update_record" | "delete_record")
 }
 
-// Порядок полей совпадает с форматом снимка редактора 2.9.0. Отчёты в режиме списка он исключает.
+// Порядок полей совпадает с форматом снимка редактора 2.9.2. Отчёты в режиме списка он исключает.
 #[derive(Deserialize, Serialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Row {
@@ -70,7 +70,7 @@ impl Plan {
             return Ok(plan);
         }
         let rows: Vec<Row> = serde_json::from_value(cfg["bases"].clone())
-            .map_err(|_| "Пересохраните подключения в mcp-1c-rust 2.9.0")?;
+            .map_err(|_| "Пересохраните подключения в pim-1c-mcp 2.9.2")?;
         let selected = match mode {
             "single" => rows
                 .get(
@@ -115,7 +115,7 @@ impl Plan {
                 files::checksum(Sha256::new().chain_update(&bytes))
             ));
             if fs::read(&file).ok().as_deref() != Some(&bytes) {
-                return Err("Снимок списка баз отсутствует или изменён. Сохраните настройки в mcp-1c-rust заново".into());
+                return Err("Снимок списка баз отсутствует или изменён. Сохраните настройки в pim-1c-mcp заново".into());
             }
             plan.pair("--bases", &file.to_string_lossy())?;
             plan.label = selected
@@ -178,8 +178,22 @@ impl Plan {
         }
         let dir =
             PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Нет каталога LocalAppData")?)
-                .join("mcp-1c-rust");
-        let bytes=fs::read(dir.join("editor.json")).map_err(|_|"Откройте «Настройки 1С» в меню Пуск или mcp-1c-rust.exe -gui и сохраните настройки")?;
+                .join("pim-1c-mcp");
+        // Как и редактор, используем прежний профиль вместе со снимками баз.
+        let old = dir.with_file_name("mcp-1c-rust");
+        let dir = if !dir
+            .join("editor.json")
+            .try_exists()
+            .map_err(|_| "Нет доступа к профилю")?
+            && old.join("editor.json").is_file()
+        {
+            old
+        } else {
+            dir
+        };
+        let bytes = fs::read(dir.join("editor.json")).map_err(
+            |_| "Откройте «Настройки 1С» в меню Пуск или pim-1c-mcp.exe -gui и сохраните настройки",
+        )?;
         let cfg =
             serde_json::from_slice(&bytes).map_err(|_| "Не удалось прочитать настройки MCP")?;
         let id = Uuid::from_bytes(Sha256::digest(&bytes)[..16].try_into().unwrap());
@@ -339,7 +353,7 @@ fn editor_selection_is_explicit() {
 // Снимок сформирован в порядке полей внешнего редактора. Проверяем, что процесс
 // видит обе базы, а подмена списка после сохранения блокирует повторный запуск.
 #[test]
-#[ignore = "Требуется официальный MCP 2.9.0 из dist текущей версии"]
+#[ignore = "Требуется официальный MCP 2.9.2 из dist текущей версии"]
 fn editor_multi_stdio() {
     let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let mut list = Vec::new();

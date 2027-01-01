@@ -21,7 +21,7 @@
 
 ## Воспроизведение
 
-Для автономного прогона положите официальный mcp-1c-rust.exe 2.8.1 в target/release и выполните из корня проекта:
+Для автономного прогона положите официальный pim-1c-mcp.exe 2.9.2 в dist/2.0.8 и выполните из корня проекта:
 
 ```powershell
 cargo test --release ai::cases::tests -- --include-ignored --nocapture --test-threads=1
