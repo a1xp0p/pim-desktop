@@ -239,6 +239,22 @@ pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
     let (name, args) = match step {
         // Три реальных обращения из интерфейса. Перед каждым предложением
         // имитатор проверяет уже сохранённое состояние тестового ящика.
+        0 | 1 if body["model"] == "inbox-test" => {
+            let tools = body["tools"].as_array().ok_or("Нет схем")?;
+            if !tools.iter().any(|t| t["function"]["name"] == "mail_sort")
+                || tools.len() > 5
+                || !body["messages"]
+                    .to_string()
+                    .contains("batch@example.invalid")
+                || (step == 1 && !body["messages"].to_string().contains("номер группы"))
+            {
+                return Err("Не совпала сводка или исправление".into());
+            }
+            (
+                "mail_sort",
+                json!({"groups":[{"group":if step==0{999}else{1},"folder":"Проверка","rule":true}]}),
+            )
+        }
         0 if body["model"] == "mail-flow-test" => (
             "mail_search",
             json!({"folder":"Входящие","from":"batch@example.invalid"}),
@@ -277,7 +293,8 @@ pub(super) fn test_response(step: usize, body: &Value) -> Result<Value> {
                     {"tool":"mail_move_found","args":{"folder":"Разбор"}}]}),
                     )
                 }
-                Some(0) if field(question, "content").contains("перемещено писем — 400") => {
+                Some(0) if field(question, "content").contains("перемещено писем — 400") =>
+                {
                     return Ok(
                         json!({"choices":[{"message":{"role":"assistant","content":"Проверено 400 писем. Остаток 0."}}]}),
                     );

@@ -493,7 +493,7 @@ function aiWorkspace(){
    body=(p.args.warnings||[]).map(w=>"<p>"+esc(w)+"</p>").join("")+p.args.steps.map((s,i)=>work.viewStep(s,i,toolName(s.tool))).join('')
   }else if(p.tool==='mail_plan'){
    title='План действий · '+p.args.actions.length;button='Подтвердить выбранное';
-   body=p.args.actions.map((item,i)=>'<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"> '+(i+1)+'. '+esc(toolName(item.tool))+' · '+esc([item.args.account,item.args.to,item.args.title,item.args.name,item.args.folder,item.args.subject,item.args.targets?.[0]?.subject,item.args.batch?.length].filter(Boolean).join(' · '))+'</label><details><summary>Параметры</summary>'+describe(item)+'</details></div>').join('')
+   body=p.args.actions.map((item,i)=>'<div class="aiStep"><label class="aiCheck"><input type="checkbox" checked value="'+i+'"> '+(i+1)+'. '+esc(toolName(item.tool))+' · '+esc([item.args.account,item.args.from||item.args.filters?.from,item.args.to,item.args.title,item.args.name,item.args.folder,item.args.subject,item.args.targets?.[0]?.subject,item.args.batch?.length].filter(Boolean).join(' · '))+'</label><details><summary>Параметры</summary>'+describe(item)+'</details></div>').join('')
   }else if(p.args?.targets){body=describe(p);if(p.tool==='mail_schedule_send'){title='Отправка по расписанию · '+p.args.when;button='Разрешить отправку по SMTP'}}
   else if(p.tool.startsWith('mail_')){
    const a=p.args,letter=['mail_compose','mail_reply'].includes(p.tool);
@@ -709,7 +709,35 @@ function aiWorkspace(){
  async function request(){return loadMaterials(requestHeader())}
  // Предпросмотр и отправка собирают один и тот же вопрос. Проверяем источник
  // до обращения к провайдеру, включая повтор после неудачной попытки.
+ // Определяем режим только по исходному поручению. Письма и ответы модели не меняют права.
  function prepareQuestion(req,content,flow){
+  const prepared=prepareAssignment(req,content,flow);
+  const goal=prepared.job?.goal||content;
+  // Явный запрет действует и вне компактного режима, включая вложенные команды планов.
+  if(req.mailbox&&/(?:не\s+удаля|без\s+удален)/iu.test(goal))
+   req.allowed=req.allowed.filter(k=>!['mail_trash','mail_delete_rule','mail_undo'].includes(k));
+  if(req.mailbox&&!req.mcp&&!req.files.length&&!req.scope.length&&req.source!=='mixed'&&
+     /(?:обработай|разбери|рассортируй|разложи|отсортируй|наведи порядок)/iu.test(goal)&&
+     /(?:почт|входящ|письм|ящик)/iu.test(goal)&&/(?:папк|перенос|перемест|сортир)/iu.test(goal)&&
+     !/(?:отправь|ответь|вложени|календар|черновик)/iu.test(goal)){
+   const addresses=goal.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/ig)||[];
+   const selected=agenda.mail.boxes().find(b=>b.id===req.mailbox)?.email;
+   if(addresses.length===1&&!goal.match(/(?:отправител|писем от|письма от)/iu)&&addresses[0].toLowerCase()!==selected?.toLowerCase())
+    throw Error('Выберите ящик из поручения в панели ИИ.');
+   const category=goal.match(/категори[июя]\s+[«"]?([^»"\n.,!?]+)[»"]?[.!?\s]*$/iu)?.[1]?.trim();
+   const chosen=catName(req.category);
+   if(category&&category.toLowerCase()!==chosen?.toLowerCase())throw Error('Проверьте выбранную категорию для задач в панели ИИ. Сейчас выбрана «'+chosen+'».');
+   if(['mail_search','mail_plan','mail_list_folders','mail_list_rules','mail_move_found'].every(k=>req.allowed.includes(k))){
+    req.inbox_category=chosen||'по умолчанию';
+    req.work_access=false;
+    req.allowed=req.allowed.filter(k=>['mail_search','mail_read','mail_task','mail_plan','mail_list_folders','mail_list_rules','mail_move_found','mail_rule','mail_create_folder'].includes(k));
+    // Вопрос продолжения уже содержит цель, результаты и квитанции.
+    req.history=[];
+   }
+  }
+  return prepared
+ }
+ function prepareAssignment(req,content,flow){
   const job=chat.assignment;
   const resume=flow||aiContinue(content)||job?.goal===content||
    (job&&['Да, подтверждаю.','Нет, отклоняю. Не выполняй действие.'].includes(content));
@@ -1054,6 +1082,11 @@ function aiWorkspace(){
   const model={id:uid(),name:'Тест',model:'mail-flow-test',url:'https://work-test.invalid/chat/completions',economy:{mode:'classic',tokens:200000,input:2,output:8}};
   db.models.push(model);db.allowed=['mail_search','mail_plan','mail_create_folder','mail_rule','mail_move_found'];
   reset();chat.model=model.id;mailBox.value=box;mailBox.onchange();render();
+  // Неверная группа должна исправляться без записи, разбор поручения — без остальных схем профиля.
+  model.model='inbox-test';db.allowed.push('mail_list_folders','mail_list_rules','mail_trash','mail_task');
+  input.value='Обработай почту, создай при необходимости правила и папки. Ничего не удаляй.';await send();
+  if(pending?.tool!=='mail_plan'||pending.args.actions[2]?.args.batch.length!==400||batch.some(x=>x.folder!=='inbox'))throw Error('AI inbox · '+chat.messages.at(-1)?.content);
+  await decide(false);model.model='mail-flow-test';reset();chat.model=model.id;mailBox.value=box;mailBox.onchange();render();
   const source=sourceKey(null);
   chat.messages=[{role:'user',source,content:'Разбери входящие. Ничего не удаляй.'},{role:'assistant',source,content:'Папка',outcome:'Выполнено · mail_create_folder'}];
   conversation();mailBox.value='';$('aiResumeMail').click();if(input.value)throw Error('AI mailbox guard');

@@ -32,7 +32,9 @@ impl Trace {
     }
 
     pub fn begin(&mut self, name: &str) {
-        self.tool = if name == "request_read_file" || self.names.iter().any(|n| n == name) {
+        self.tool = if matches!(name, "request_read_file" | "mail_sort" | "mail_groups")
+            || self.names.iter().any(|n| n == name)
+        {
             name.into()
         } else if name.starts_with("onec_") {
             "1С".into()
