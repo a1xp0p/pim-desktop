@@ -16,8 +16,18 @@ fn available(req: &Ask) -> Vec<Value> {
     );
     list
 }
+// Спецрежим разбора входящих имеет собственный минимальный набор команд.
+pub(super) fn paged(req: &Ask) -> bool {
+    !req.route.is_empty()
+        || req.inbox_category.is_none()
+            && (req.work_access || req.mailbox.is_some() && req.allowed.len() > 8)
+}
 pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {
     let list = available(req);
+    // Для небольшого обычного диалога лишний запрос выбора схем не нужен.
+    if req.route.is_empty() && list.len() <= 8 {
+        return list;
+    }
     let mut out = vec![];
     for name in focus.iter().chain(&req.route) {
         if out.len() >= 8 {
@@ -29,8 +39,37 @@ pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {
             out.push(t.clone())
         }
     }
+    if req.route.is_empty() {
+        for n in [
+            "mail_search",
+            "mail_read",
+            "mail_plan",
+            "task_search",
+            "calendar_search",
+            "data_search",
+            "pim_plan",
+            "task_create",
+        ] {
+            if out.len() >= 8 {
+                break;
+            }
+            if let Some(t) = list.iter().find(|t| t["name"] == n)
+                && !out.contains(t)
+            {
+                out.push(t.clone())
+            }
+        }
+        for t in &list {
+            if out.len() >= 8 {
+                break;
+            }
+            if !out.contains(t) {
+                out.push(t.clone())
+            }
+        }
+    }
     if list.len() > out.len() {
-        out.push(json!({"name":"pim_select","description":"Подключить команды на следующий шаг. names — до 8 имён или query — часть имени/описания (task_, calendar_, mail_, data_, note_, file_, service_, record_, planner_, meeting_, link_, report_, import_, export_, quality_, knowledge_, control_, reminder_, category_, tag_, journal_).","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":{"type":"integer"}},"additionalProperties":false}}));
+        out.push(json!({"name":"pim_select","description":"Подключить команды на следующий шаг. names — до 8 имён или query — часть имени/описания (task_, deal_, calendar_, mail_, contact_, message_, settings_, library_, data_, note_, file_, service_, record_, planner_, meeting_, link_, report_, import_, export_, quality_, knowledge_, control_, reminder_, category_, tag_, journal_).","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":{"type":"integer"}},"additionalProperties":false}}));
     }
     out
 }
@@ -53,6 +92,7 @@ pub(super) fn select(req: &Ask, args: &Value, focus: &mut Vec<String>) -> Value 
                 .filter(|t| {
                     field(t, "name").contains(&q)
                         || field(t, "description").to_lowercase().contains(&q)
+                        || field(t, "section").to_lowercase().contains(&q)
                 })
                 .map(|t| field(t, "name").to_owned())
                 .skip(offset)
@@ -65,7 +105,7 @@ pub(super) fn select(req: &Ask, args: &Value, focus: &mut Vec<String>) -> Value 
     let next = (names.len() > 24).then_some(offset.saturating_add(24));
     names.truncate(24);
     *focus = names.iter().take(8).cloned().collect();
-    json!({"available":names,"connected":focus,"next":next})
+    json!({"connected":focus,"more":names.iter().skip(8).collect::<Vec<_>>(),"next":next})
 }
 
 // Не отрезаем JSON посередине и не теряем смещение следующей страницы.

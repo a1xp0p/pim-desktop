@@ -718,6 +718,8 @@ function desktopWorkspace(){
   roster();if(focused&&$('talkText')){$('talkText').focus();$('talkText').setSelectionRange(start,end)}
  }
  return {
+  // Записываем снимок до изменения действующих настроек, чтобы ошибка не оставила частично применённую правку.
+  async saveOptions(next){await agendaSave('preferences',{...prefs,...next});Object.assign(prefs,next)},
   async finishDraft(){if(delay){clearTimeout(delay);delay=null;await agenda.save('talk',talk)}},
   // В ключе доступа нет пароля. Смена сервера или пользователя исключает старую историю.
   messageSource(){

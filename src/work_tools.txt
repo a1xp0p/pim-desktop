@@ -156,7 +156,7 @@
 Встречи и протоколы|meeting_prepare_invitation|w|id text|Локальный черновик приглашения участникам с email.
 Встречи и протоколы|meeting_prepare_summary|w|id text|Черновик итогов встречи участникам с email.
 Встречи и протоколы|meeting_schedule_followup|w|id day time title? duration?|Связанная следующая встреча без отправки.
-Составные операции|pim_plan|w|actions|До 40 действий {tool,args,ref?,depends?} по порядку. Только разрешённые изменения задач, календаря, заметок, почты без отправки и вложенных планов. ref — уникальное имя результата, depends — массив имён предыдущих шагов. В id, target, parent можно указать $имя ранее созданной записи.
+Составные операции|pim_plan|w|actions|До 40 действий {tool,args,ref?,depends?} по порядку. Только разрешённые изменения профиля, переписки и почты без отправки и вложенных планов. ref — уникальное имя результата, depends — массив имён предыдущих шагов. В id, target, parent можно указать $имя ранее созданной записи.
 Составные операции|pim_link|w|id target|Связать две записи.
 Составные операции|pim_note|w|title text|Создать заметку.
 Данные · Поиск и навигация|data_search|r|query? kind? cat? offset?|Поиск по названию и тексту. kind note, file, service или record.
@@ -389,3 +389,35 @@
 Организация работы|message_event|w|id title day time? duration? text?|Создать локальное событие из сообщения без приглашений. day в формате ГГГГ-ММ-ДД.
 Организация работы|message_plan|w|actions|Предложить до 40 изменений переписки одним планом. actions — массив {tool,args}, только разрешённые записи message_ без вложенных планов.
 Организация работы|message_link_task|w|id taskId|Привязать сообщение к существующей задаче по UUID в «Обсуждении». Требует доступа к задачам и task_read.
+Адресная книга|contact_search|r|query? cat? channel? offset?|Контакты по имени, адресу, полям, каналу или категории. Кратко, по 10.
+Адресная книга|contact_details|r|id|Контакт по UUID с описанием и активными полями без служебных привязок.
+Адресная книга|contact_find_duplicates|r|offset?|Группы совпадающих адресов или телефонов, без объединения.
+Адресная книга|contact_find_incomplete|r|channel? offset?|Контакты без адресов или указанного канала.
+Адресная книга|contact_statistics|r||Количество контактов по категориям и каналам.
+Адресная книга|contact_create|w|name cat? email? phone? description?|Добавить контакт. Категория по имени или UUID.
+Адресная книга|contact_update|w|id name? cat? description?|Изменить имя, категорию или описание контакта без смены адресов.
+Адресная книга|contact_add_address|w|id channel address|Добавить адрес канала email или phone с сохранением прежних.
+Адресная книга|contact_move_many|w|ids cat|Перенести контакты в категорию.
+Сделки и канбан|deal_search|r|query? stage? state? cat? assignee? since? until? offset?|Локальные сделки по этапу, ответственному и сроку, в том числе из Битрикс24.
+Сделки и канбан|deal_pipeline|r|offset? cat? assignee? since? until?|Воронка по этапам с количеством активных и просроченных сделок.
+Сделки и канбан|deal_create|w|name stage description? cat? assignee? due?|Создать локальную сделку на этапе канбана.
+Сделки и канбан|deal_set_stage|w|id stage|Изменить этап локальной сделки без изменения статуса и отправки в Битрикс24.
+Сделки и канбан|deal_move_many|w|ids stage|Перенести локальные сделки на этап.
+Рабочие списки|task_inbox|r|cat? offset?|Неразобранные задачи.
+Рабочие списки|task_favorites|r|offset?|Избранные задачи.
+Рабочие списки|task_active_timers|r|offset?|Запущенные таймеры и затраты времени.
+Рабочие списки|task_shared_status|r|offset?|Общие задачи, конфликты и этапы согласования без служебных ключей.
+Рабочие списки|task_board|r|cat? assignee? offset?|Сводка канбана по статусам, приоритету и срокам.
+Рабочие списки|task_shift_many|w|ids days workdays?|Сдвинуть сроки задач на число дней, можно только рабочих.
+Разбор календаря|calendar_find_duplicates|r|since until offset?|Группы событий с совпадающими названием, днём и временем.
+Разбор календаря|calendar_agenda|r|since until offset?|Единая лента встреч и сроков открытых задач по дням.
+Разбор календаря|calendar_without_alarm|r|since until offset?|События без напоминаний.
+Данные · Обзор|library_search|r|query? kind? cat? offset?|Поиск по заголовкам данных по типу note/file/record/service, категории и тексту заголовка.
+Данные · Обзор|library_inventory|r|cat? offset?|Число заметок, файлов, записей и сервисов в категориях.
+Данные · Обзор|library_unlinked|r|kind? cat? offset?|Данные без явных связей.
+Данные · Обзор|library_duplicate_titles|r|kind? cat? offset?|Одноимённые объекты одного типа.
+Параметры профиля|settings_view|r||Часы отображения календаря, интервал проверки почты и строки списка без учётных данных.
+Параметры профиля|settings_calendar|w|first last|Часы отображения дня календаря от 0 до 24.
+Параметры профиля|settings_mail|w|period? lines?|Интервал получения почты 0–1440 минут (0 отключает), строки списка 2 или 3.
+Параметры профиля|settings_planning|r||Рабочий график, обед, выходные даты, резерв и ограничения планирования.
+Параметры профиля|settings_set_planning|w|values|Изменить часть графика. values: start/end/lunch/resume ЧЧ:ММ, week массив 0–6 (Вс–Сб), off/on массивы дат, reserve %, minimum/prep/buffer минуты, limit встреч, morning флаг.

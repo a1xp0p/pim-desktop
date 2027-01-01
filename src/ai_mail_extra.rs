@@ -321,6 +321,11 @@ pub(super) fn tools() -> Vec<Value> {
             "id offset?",
         ),
         read(
+            "mail_top_senders",
+            "Частые отправители входящих писем за период UTC по числу писем, с непрочитанными, по 10.",
+            "since? until? offset?",
+        ),
+        read(
             "mail_get_statistics",
             "Статистика по папкам, отправителям и месяцам за период since–until включительно (ГГГГ-ММ-ДД UTC).",
             "since? until?",
@@ -396,6 +401,21 @@ pub(super) fn analyze(
     let data=match tool{
  "mail_list_accounts"=>json!([{"email":acc["email"]}]),
  "mail_list_folders"=>json!(folders.iter().map(|(name,id)|{let items=ms.iter().filter(|m|m["folder"]==*id);json!({"name":name,"total":items.clone().count(),"unread":items.filter(|m|m["read"]!=true).count()})}).collect::<Vec<_>>()),
+ // Передаём счётчики вместо содержимого почты. При равных частотах сохраняем порядок адресов.
+ "mail_top_senders"=>{
+ let range=period(a)?;
+ let mut senders=BTreeMap::new();
+ for m in ms.iter().filter(|m|m["folder"]=="inbox"&&matches(m,a,range)){
+ let entry=senders.entry(field(m,"from").trim().to_lowercase()).or_insert((0usize,0usize));
+ entry.0+=1;
+ entry.1+=usize::from(m["read"]!=true);
+ }
+ let mut rows:Vec<_>=senders.into_iter().collect();
+ rows.sort_by_key(|(_, (total,_))|std::cmp::Reverse(*total));
+ let pos=a["offset"].as_u64().unwrap_or_default() as usize;
+ let next=pos.saturating_add(10);
+ json!({"total":rows.len(),"next":(next<rows.len()).then_some(next),"items":rows.iter().skip(pos).take(10).map(|(from,(total,unread))|json!({"from":from,"total":total,"unread":unread})).collect::<Vec<_>>()})
+ }
  "mail_get_statistics"=>{
  let range=period(a)?;
  let mut counts=BTreeMap::new();

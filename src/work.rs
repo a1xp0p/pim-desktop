@@ -27,9 +27,9 @@ fn property(name: &str) -> Value {
             json!({"type":"integer","description":"0 новая, 1 неразобрано, 2 в работе, 3 поручено, 4 на контроле, 5 завершено, 6 отменено"})
         }
         "priority" => json!({"type":"integer","description":"0 низкий, 1 обычный, 2 высокий"}),
-        "position" | "page" | "member" | "days" | "minutes" | "offset" | "duration"
-        | "progress" | "estimate" | "remaining" | "minimum" | "interval" | "index" | "alarm"
-        | "weeks" => {
+        "first" | "last" | "lines" | "period" | "position" | "page" | "member" | "days"
+        | "minutes" | "offset" | "duration" | "progress" | "estimate" | "remaining" | "minimum"
+        | "interval" | "index" | "alarm" | "weeks" => {
             json!({"type":"integer"})
         }
         "day" | "due" | "since" | "until" | "source" | "start" => {
@@ -62,45 +62,7 @@ pub(super) fn permitted(req: &Ask, name: &str) -> bool {
         && req.allowed.iter().any(|k| k == name)
         && (name != "message_link_task"
             || req.work_access && req.allowed.iter().any(|k| k == "task_read"))
-}
-fn enabled(req: &Ask) -> Vec<&'static Value> {
-    catalog()
-        .iter()
-        .filter(|t| permitted(req, field(t, "name")))
-        .collect()
-}
-// Передаём только часть каталога. Список имён оставляет доступ к остальным разрешённым схемам.
-pub(super) fn page(req: &Ask, focus: &[String]) -> Vec<Value> {
-    let mut list = enabled(req);
-    let mut out = vec![];
-    if list.len() > 18 {
-        let names = list.iter().map(|t| field(t, "name")).collect::<Vec<_>>();
-        out.push(json!({"name":"pim_select","description":"Выбери до 16 имён для получения схем на следующем шаге. Доступны только перечисленные команды.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string","enum":names},"maxItems":16}},"required":["names"],"additionalProperties":false}}));
-        list.sort_by_key(|t| {
-            if focus.iter().any(|k| t["name"] == *k) {
-                0
-            } else if matches!(
-                field(t, "name"),
-                "task_search"
-                    | "task_read"
-                    | "task_create"
-                    | "calendar_search"
-                    | "calendar_create"
-                    | "data_search"
-                    | "record_get_schema"
-                    | "planner_plan_day"
-                    | "pim_plan"
-                    | "task_list_assignees"
-                    | "task_list_categories"
-            ) {
-                1
-            } else {
-                2
-            }
-        });
-    }
-    out.extend(list.into_iter().take(18).cloned());
-    out
+        && !(req.background && (name.starts_with("contact_") || name.starts_with("settings_")))
 }
 pub(super) fn validate(req: &Ask, name: &str, a: &Value) -> Result<bool> {
     let t = spec(name)

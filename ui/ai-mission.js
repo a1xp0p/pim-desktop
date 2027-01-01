@@ -20,9 +20,17 @@ function aiRoute(req,goal){
    if(has(re))first.push(...name.split(' ').map(k=>'message_'+k));
   add('Переписка',[...first,'message_plan','message_context','message_read','message_thread','message_list_threads','message_statistics','message_unanswered'].join(' '))
  }
- if(req.mailbox&&has(/почт|ящик|пис[ье]м|входящ/iu))add('Почта','mail_search mail_read mail_task mail_plan mail_move_found');
- if(profile&&has(/задач|поручен|просроч|обещан|исполнител|дедлайн|дела\b/iu)){
-  const priority=[];
+ // Подбираем схемы по цели локально. При совпадении нескольких разделов сохраняем чередование.
+ const pick=rules=>rules.filter(([re])=>has(re)).map(([,tool])=>tool+' ').join('');
+ if(profile&&has(/контакт|адресн.{0,3} книг|телефонн.{0,3} книг/iu))
+  add('Контакты',pick([[/дубл|совпад/iu,'contact_find_duplicates'],[/без |неполн/iu,'contact_find_incomplete'],[/добав|созда/iu,'contact_create contact_add_address'],[/перенес|категор/iu,'contact_move_many']])+'contact_search contact_details contact_update contact_statistics');
+ if(profile&&has(/сделк|воронк|битрикс|bitrix|crm/iu))
+  add('Сделки',pick([[/воронк|сводк|сколько/iu,'deal_pipeline'],[/созда|добав/iu,'deal_create'],[/перенес|смен|измени/iu,'deal_move_many']])+'deal_search deal_set_stage deal_pipeline task_read');
+ if(profile&&has(/настрой|рабоч.{0,3} график|график работ|обед|рабочи[ех] (?:часы|дни)|интервал.*почт/iu))
+  add('Настройки','settings_view settings_planning settings_set_planning settings_calendar settings_mail');
+ if(req.mailbox&&has(/почт|ящик|пис[ье]м|входящ/iu))add('Почта',pick([[/отправител|чаще/iu,'mail_top_senders'],[/дубл/iu,'mail_find_duplicates'],[/без ответа/iu,'mail_find_unanswered'],[/вложен/iu,'mail_search_attachments'],[/правил/iu,'mail_list_rules mail_rule'],[/папк/iu,'mail_list_folders mail_create_folder']])+'mail_search mail_read mail_task mail_plan mail_move_found');
+ if(profile&&has(/задач|поручен|просроч|обещан|исполнител|дедлайн|канбан|таймер|неразобран|избранн|дела\b/iu)){
+  const priority=pick([[/канбан|сводк/iu,'task_board'],[/неразобран/iu,'task_inbox'],[/избранн/iu,'task_favorites'],[/таймер/iu,'task_active_timers'],[/общие|совместн/iu,'task_shared_status'],[/сдвин|перенес/iu,'task_shift_many']]).trim().split(' ').filter(Boolean);
   if(has(/дубл|повтор/iu))priority.push('task_find_duplicates');
   if(has(/просроч|опозд/iu))priority.push('task_find_overdue');
   if(has(/завис|засто|актуальн/iu))priority.push('task_find_stalled');
@@ -30,9 +38,9 @@ function aiRoute(req,goal){
   add('Задачи',[...priority,'task_search','task_read','task_update_many','task_create','task_list_categories'].join(' '),'task_statistics')
  }
  if(profile&&has(/календар|событ|недел|расписан|встреч|планир|свободн|напомин/iu))
-  add('Календарь',(has(/недел/iu)?'planner_plan_week ':'')+'calendar_search calendar_find_free_slots calendar_create','calendar_statistics');
- if(profile&&has(/данны|файл|запис|замет|документ|сервис|таблиц|знани|справочник/iu))
-  add('Данные',(has(/замет/iu)?'note_create ':'')+'data_search file_read record_get_schema note_read','data_get_statistics');
+  add('Календарь',pick([[/дубл/iu,'calendar_find_duplicates'],[/повестк|расписан|срок/iu,'calendar_agenda'],[/без напомин/iu,'calendar_without_alarm'],[/конфликт/iu,'calendar_check_conflicts']])+(has(/недел/iu)?'planner_plan_week ':'')+'calendar_search calendar_find_free_slots calendar_create','calendar_statistics');
+ if(profile&&has(/данны|файл|запис|замет|документ|сервис|таблиц|знани|справочник|библиотек|отч[её]т|тег|метк|инвентар|категори[ийю]|связ[ьи]/iu))
+  add('Данные',pick([[/дубл|одноим/iu,'library_duplicate_titles data_find_duplicates'],[/без связ/iu,'library_unlinked'],[/инвентар|обзор/iu,'library_inventory'],[/отч[её]т/iu,'report_list report_run'],[/сервис/iu,'service_search service_get_risks'],[/категор/iu,'category_list'],[/запис/iu,'record_search'],[/файл/iu,'file_search'],[/тег|метк/iu,'tag_list'],[/библиотек/iu,'library_search']])+(has(/замет/iu)?'note_create ':'')+'data_search file_read record_get_schema note_read','data_get_statistics');
  if(!sections.length&&profile)add('Рабочий профиль','task_search calendar_search data_search task_read task_create');
  if(!sections.length&&req.mailbox)add('Почта','mail_search mail_read mail_task mail_plan');
  if(req.scope.length)add('Подборка','read search');

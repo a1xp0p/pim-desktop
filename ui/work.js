@@ -12,7 +12,7 @@ const work=(()=>{
  const task=(id,trash=false)=>tasks.find(t=>t.id===id&&(trash||!t.trash))||fail('Задача недоступна · '+id);
  const page=(rows,a,n=50)=>{const i=Math.max(0,a.offset||0);return {total:rows.length,items:rows.slice(i,i+n),next:rows.length>i+n?i+n:null}};
  const summary=t=>({id:t.id,number:t.number,name:t.name,due:t.due,state:t.state,status:sharedTasks.phaseName(t),priority:t.priority,assignee:personName(t.assignee),requester:personName(t.requester),cat:catName(t.cat),star:t.star,modified:t.modified,revision:t.revision});
- const full=t=>({...summary(t),description:t.description,result:t.result,wait:t.wait,created:t.created,closed:t.closed,attachments:t.attachments,work:t.work,participants:t.notify?.map(personName)});
+ const full=t=>({...summary(t),deal:t.deal||undefined,stage:t.crmStage||undefined,description:t.description,result:t.result,wait:t.wait,created:t.created,closed:t.closed,attachments:t.attachments,work:t.work,participants:t.notify?.map(personName)});
  const links=id=>{const ids=objects.related(id);return objects.catalog().filter(x=>ids.has(x.id))};
  const count=(arr,key)=>{const out=Object.create(null);for(const r of arr){const k=key(r);out[k]=(out[k]||0)+1}return out};
  function filterTasks(a){
@@ -46,7 +46,109 @@ const work=(()=>{
   const match={task_search:()=>true,task_find_overdue:late,task_find_stalled:t=>t.state<5&&now()-t.modified>=(a.days??14)*86400,task_find_without_deadline:t=>t.state<5&&!t.due,task_find_without_result:t=>t.state===5&&!t.result.trim()}[n];
   check(match,'Команда не найдена');return page(rows.filter(match).map(summary),a)
  }
+ // Сводки формируются на устройстве. Строки списков не содержат тел писем, файлов или служебных адресов.
+ const shortTask=t=>({id:t.id,name:t.name.slice(0,120),state:t.state,due:t.due||undefined});
+ function grouped(rows,key){
+  const groups=new Map();
+  for(const x of rows){const k=key(x);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(x)}
+  return [...groups]
+ }
+ function duplicates(rows,key,a){
+  // Даже большая группа одинаковых заголовков не должна раздувать одну страницу.
+  return page(grouped(rows,key).filter(([,v])=>v.length>1).flatMap(([,v])=>v.map(x=>({...x,group:v[0].id}))),a,10)
+ }
+ function boardRead(n,a){
+  let rows=filterTasks(a);
+  if(n.startsWith('deal_'))rows=rows.filter(t=>t.deal&&(!a.stage||clean(t.crmStage)===clean(a.stage)));
+  if(n==='deal_pipeline'||n==='task_board'){
+   const groups=grouped(rows,t=>n==='task_board'?t.state:t.crmStage||'Без этапа');
+   return page(groups.map(([stage,list])=>({stage,total:list.length,open:list.filter(t=>t.state<5).length,urgent:list.filter(t=>t.priority===2&&t.state<5).length,overdue:list.filter(t=>t.state<5&&t.due&&t.due<date()).length})),a,20)
+  }
+  return page(rows.filter(t=>n==='task_inbox'?t.state===1:n==='task_favorites'?t.star:n==='task_active_timers'?t.work?.timer:n==='task_shared_status'?t.shared:true)
+   .map(t=>({...shortTask(t),...(n==='deal_search'?{stage:t.crmStage,owner:personName(t.assignee)}:n==='task_active_timers'?{minutes:spent(t)}:n==='task_shared_status'?{phase:sharedTasks.phaseName(t),conflict:!!t.shared.conflict}:{})})),a,10)
+ }
+ // Исключаем серверные идентификаторы и архивные поля. Старые адреса остаются доступны через routes.
+ const channelsOf=p=>[...new Set(['email','phone',...desk.prefs.channels.map(c=>c.id)])].filter(k=>addressesOf(p,k).length);
+ const contactRow=p=>({id:p.id,name:p.name,cat:catName(p.cat),channels:channelsOf(p)});
+ const personById=id=>people.find(p=>p.id===id)||fail('Контакт не найден');
+ const normalized=(ch,v)=>ch==='phone'?v.replace(/\D/g,''):String(v).trim().toLowerCase();
+ function contactRead(n,a){
+  if(n==='contact_details'){
+   const p=personById(a.id);
+   return {...contactRow(p),description:p.description,fields:p.fields.filter(f=>!f.archived).map(f=>[f.label,f.value]),addresses:Object.fromEntries(channelsOf(p).map(k=>[k,addressesOf(p,k)]))}
+  }
+  const cat=a.cat&&resolve(cats,a.cat).id,rows=people.slice(1).filter(p=>!cat||p.cat===cat);
+  if(n==='contact_statistics')return {total:rows.length,channels:count(rows.flatMap(channelsOf),k=>k),categories:count(rows,p=>catName(p.cat))};
+  if(n==='contact_find_duplicates'){
+   const pairs=rows.flatMap(p=>channelsOf(p).flatMap(ch=>[...new Set(addressesOf(p,ch).map(v=>normalized(ch,v)))].filter(Boolean).map(key=>({id:p.id,name:p.name,ch,key}))));
+   return duplicates(pairs,x=>x.ch+':'+x.key,a)
+  }
+  return page(rows.filter(p=>{
+   const channels=channelsOf(p),has=a.channel?channels.includes(a.channel):channels.length>0;
+   if(n==='contact_find_incomplete')return !has;
+   return (!a.channel||has)&&(!a.query||clean([p.name,p.description,...p.fields.filter(f=>!f.archived).map(f=>f.value),...channels.flatMap(k=>addressesOf(p,k))].join(' ')).includes(clean(a.query)))
+  }).map(contactRow),a,10)
+ }
+ function contactChange(n,a){
+  const old=n==='contact_create'?null:personById(a.id);
+  check(old!==people[0],'Собственную карточку измените вручную');
+  const name=(a.name??old?.name??'').trim();
+  check(name&&name.length<=80&&!people.some(p=>p!==old&&clean(p.name)===clean(name)),'Проверьте имя и дубли контактов');
+  const fields=copy(old?.fields||[]),routes={...old?.routes};
+  function add(ch,value){
+   const v=value.trim();
+   check(ch==='email'?/^[^\s@]+@[^\s@]+$/.test(v):ch==='phone'&&/^\+?[\d ()-]+$/.test(v)&&normalized(ch,v).length>=5,'Проверьте адрес и канал email или phone');
+   check(!people.some(p=>addressesOf(p,ch,true).some(x=>normalized(ch,x)===normalized(ch,v))),'Адрес уже есть в книге');
+   fields.push({id:uid(),channel:ch,label:ch==='phone'?'Телефон':'E-Mail',kind:ch==='phone'?'tel':'email',value:v,archived:false});routes[ch]||=v
+  }
+  if(a.email)add('email',a.email);
+  if(a.phone)add('phone',a.phone);
+  if(n==='contact_add_address')add(a.channel,a.address);
+  check(n!=='contact_update'||a.name||a.cat||a.description!=null,'Укажите изменения');
+  return {id:old?.id||null,remove:false,name,fields,routes,description:a.description??old?.description??'',cat:a.cat?resolve(cats,a.cat).id:old?.cat||cats[0].id}
+ }
+ // Только перечисленные параметры. Нельзя передать модели объект preferences с подключениями.
+ function preferences(n){
+  const {first,last,period,lines}=desk.prefs;
+  if(!n.endsWith('planning'))return {first,last,period,lines};
+  const p=config();
+  return Object.fromEntries('start end lunch resume week off on reserve prep buffer minimum limit morning'.split(' ').map(k=>[k,p[k]]))
+ }
+ function settingsChange(n,a){
+  const old=preferences(n),values=a.values??a;
+  check(Object.keys(values).length&&Object.keys(values).every(k=>Object.hasOwn(old,k)),'Проверьте список настроек');
+  const x={...old,...values},int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+  if(n==='settings_set_planning'){
+   check([x.start,x.end,x.lunch,x.resume].every(t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t))&&x.start<=x.lunch&&x.lunch<=x.resume&&x.resume<=x.end&&x.start<x.end,'Проверьте время работы и обеда');
+   check(Array.isArray(x.week)&&x.week.length&&x.week.every(i=>int(i,0,6))&&[x.on,x.off].every(v=>Array.isArray(v)&&v.every(d=>typeof d==='string'&&validDay(d)))&&!x.on.some(d=>x.off.includes(d)),'Проверьте рабочие дни');
+   check(typeof x.morning==='boolean'&&int(x.reserve,0,100)&&int(x.minimum,1,1440)&&[x.buffer,x.limit,x.prep].every(v=>int(v,0,1440)),'Проверьте ограничения');
+   return {planning:{...desk.prefs.planning,...values}}
+  }
+  check(int(x.first,0,23)&&int(x.last,x.first+1,24)&&int(x.period,0,1440)&&[2,3].includes(x.lines),'Проверьте часы, интервал и строки');
+  return values
+ }
+ function profileStep(tool,a){
+  const contact=tool.startsWith('contact_'),old=contact?a.id?personById(a.id):null:preferences(tool);
+  if(contact)contactChange(tool,a);else settingsChange(tool,a);
+  return {tool,a,profile:true,fixed:true,snapshot:stampOf(old),label:contact?old?.name||a.name:'Настройки · '+JSON.stringify(old)}
+ }
+ async function applyProfile(s){
+  const {tool:n,a,snapshot}=s;
+  if(n.startsWith('contact_')){
+   check(snapshot===stampOf(a.id?personById(a.id):null),'Контакт изменился');
+   const args=contactChange(n,a);
+   people=await invoke('person',args);redrawFilters();
+   return people.find(p=>p.name===args.name)
+  }
+  check(snapshot===stampOf(preferences(n)),'Настройки изменились');
+  const next=settingsChange(n,a);
+  await desk.saveOptions(next);
+  if(n==='settings_mail')agenda.mail.schedule()
+ }
  async function read(n,a,ctx){
+  if(n.startsWith('contact_'))return contactRead(n,a);
+  if(n.startsWith('settings_'))return preferences(n);
+  if(n.startsWith('deal_')||['task_inbox','task_board','task_favorites','task_active_timers','task_shared_status'].includes(n))return boardRead(n,a);
   if(n.startsWith('message_')){
    check(aiMessageRows&&$('aiMessages').checked&&aiMessageSession===desk.messageSource(),'Доступ к переписке изменился');
    return aiReadMessages(aiMessageRows,a,n)
@@ -61,7 +163,7 @@ const work=(()=>{
   return readTasks(n,a)
  }
  const workFields=['name','description','due','priority','state','cat','assignee','requester','result','wait','star','notify','methods'];
- const fieldNames={name:'Название',title:'Заголовок',description:'Описание',due:'Срок',priority:'Приоритет',state:'Статус',cat:'Категория',assignee:'Исполнитель',requester:'Постановщик',result:'Результат',wait:'Ожидание',star:'Избранное',text:'Текст',day:'Дата',time:'Начало',duration:'Минут',source:'Повтор',minutes:'Минут',estimate:'План, мин',progress:'Готовность, %',remaining:'Осталось, мин',minimum:'Минимум, мин',parent:'Родитель',target:'Связь',start:'Начало',until:'До',location:'Место',url:'Ссылка',alarm:'Напомнить за, мин',repeat:'Повтор',zone:'Часовой пояс',participants:'Участники',share:'Передать через сервер',split:'Делить на части',days:'Дней',items:'Пункты',index:'Номер',done:'Готово',comment:'Комментарий',reason:'Причина',notify:'Оповещения'};
+ const fieldNames={stage:'Этап',channel:'Канал',address:'Адрес',phone:'Телефон',first:'Начало дня',last:'Конец дня',period:'Интервал почты, мин',lines:'Строк',values:'Параметры',name:'Название',title:'Заголовок',description:'Описание',due:'Срок',priority:'Приоритет',state:'Статус',cat:'Категория',assignee:'Исполнитель',requester:'Постановщик',result:'Результат',wait:'Ожидание',star:'Избранное',text:'Текст',day:'Дата',time:'Начало',duration:'Минут',source:'Повтор',minutes:'Минут',estimate:'План, мин',progress:'Готовность, %',remaining:'Осталось, мин',minimum:'Минимум, мин',parent:'Родитель',target:'Связь',start:'Начало',until:'До',location:'Место',url:'Ссылка',alarm:'Напомнить за, мин',repeat:'Повтор',zone:'Часовой пояс',participants:'Участники',share:'Передать через сервер',split:'Делить на части',days:'Дней',items:'Пункты',index:'Номер',done:'Готово',comment:'Комментарий',reason:'Причина',notify:'Оповещения'};
  const undo=[],readable=v=>typeof v==='object'?JSON.stringify(v):String(v??'');
  function patch(a){
   const out={};
@@ -138,6 +240,11 @@ const work=(()=>{
   let t=a.id?task(a.id,n==='task_restore'):null;
   if(n==='control_prepare_reminder')return agenda.mail.workDraft(a.box,a.to,'Напоминание · '+t.name,a.text);
   let x=t?copy(t):{...newFields(''),cat:category};
+  if(n.startsWith('deal_')){
+   check(!t||t.deal&&!t.shared,'Сделка недоступна');
+   Object.assign(x,patch(a),{deal:true,crmStage:a.stage.trim()});
+   return write(t,x,n)
+  }
   if(n.startsWith('task_link_')||n==='task_unlink'){
    check(objects.catalog().some(o=>o.id===a.target)&&a.target!==t.id,'Объект недоступен');
    await objects.change(t.id,a.target,n==='task_unlink');return
@@ -228,7 +335,7 @@ const work=(()=>{
     // Контрольная точка после проверки версий и правок, до первой записи шага.
     if(s.message)aiCheckMessage(s);
     const finish=await begin?.(s.tool,a);
-    const saved=s.message?await applyMessageStep(s):s.data?await dataAI.apply(s,versions):s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(!s.data&&saved?.revision)versions.set(saved.id,saved.revision);
+    const saved=s.profile?await applyProfile(s):s.message?await applyMessageStep(s):s.data?await dataAI.apply(s,versions):s.mail?await agenda.mail.approvedMail({tool:s.tool,args:a,category:s.category},false):s.link?await objects.change(a.id,a.target,false):s.note?await saveNote(s):s.draft?await agenda.mail.workDraft(a.box,a.to,a.title,a.text):s.event?await applyEvent(s,versions):await applyTask(s);if(!s.data&&saved?.revision)versions.set(saved.id,saved.revision);
     await finish?.(s.tool+' · выполнено · '+(saved?.id||saved?.item?.id||a.id||''));
     if(s.ref)outputs.set(s.ref,saved?.id||saved?.item?.id);
     if(s.origin&&saved?.id)await objects.change(s.origin,saved.id,false);
@@ -465,6 +572,12 @@ const work=(()=>{
   if(n==='calendar_search'&&(a.trash||!a.since&&!a.until))return page(cal().raw().filter(e=>!!e.cancelled===!!a.trash&&match(e)).map(eventSummary),a);
   const dates=bounds(n,a);
   let rows=dates.flatMap(d=>cal().expand(d)).filter(match);
+  if(n==='calendar_find_duplicates')return duplicates(rows.map(eventSummary),x=>JSON.stringify([clean(x.title),x.day,x.time]),a);
+  if(n==='calendar_without_alarm')return page(rows.filter(e=>!(e.alarm>=0)&&!e.alerts?.length).map(eventSummary),a,10);
+  if(n==='calendar_agenda'){
+   const due=live().filter(t=>t.state<5&&dates.includes(t.due)).map(t=>({kind:'task',day:t.due,...shortTask(t)}));
+   return page([...due,...rows.map(e=>({kind:'event',id:e.id,title:e.title,day:e.day,time:e.time}))].sort((a,b)=>(a.day+(a.time||'')).localeCompare(b.day+(b.time||''))),a,10)
+  }
   if(n==='calendar_statistics')return {count:rows.length,minutes:rows.reduce((s,e)=>s+Number(e.duration||0),0),byDay:count(rows,e=>e.day),byCategory:count(rows,e=>catName(e.cat))};
   if(n==='calendar_get_missed')rows=rows.filter(e=>{const ms=new Date(e.day+'T'+(e.time||'00:00')).getTime();return e.alarm>=0&&ms<Date.now()&&ms>e.seen});
   if(n==='calendar_get_reminders'||n==='reminder_list')rows=rows.filter(e=>e.alarm>=0);
@@ -539,6 +652,17 @@ const work=(()=>{
   for(const e of after)versions.set(e.id,stampOf(e));return after.at(-1)
  }
  function stepsFor(n,a,ctx){
+  if(n==='contact_move_many')return [...new Set(a.ids)].map(id=>profileStep(n,{id,cat:a.cat}));
+  if(/^(settings|contact)_/.test(n))return [profileStep(n,a)];
+  if(n==='task_shift_many')return [...new Set(a.ids)].map(id=>taskStep('task_shift_deadline',{id,days:a.days,workdays:!!a.workdays},ctx));
+  if(n.startsWith('deal_')){
+   check(a.stage.trim()&&a.stage.length<=120,'Проверьте этап');
+   if(n==='deal_create')return [taskStep(n,a,ctx)];
+   return [...new Set(a.ids||[a.id])].map(id=>{
+    const t=task(id);check(t.deal&&!t.shared,'Выберите локальную сделку');
+    return {...taskStep(n,{id,stage:a.stage},ctx),label:t.name+' · '+(t.crmStage||'Без этапа')}
+   })
+  }
   if(n.startsWith('message_')){
    const steps=aiMessageSteps(n,a,ctx);
    if(n==='message_link_task'){
@@ -746,6 +870,26 @@ const work=(()=>{
  async function test(){
   const t=live().find(x=>!x.shared&&x.description==='Проверка'),ctx={category:cats[0].id,scope:[]};
   check(t,'Нет тестовой задачи');
+  // Проверяем тот же план и выборочное подтверждение, что в пользовательском диалоге.
+  const key=uid(),name='Карточка '+key,email=key+'@example.invalid';
+  const actions=[{tool:'contact_create',args:{name,email}},{tool:'deal_create',args:{name,stage:'Проверка',due:date()}},{tool:'settings_calendar',args:{first:3,last:14}}];
+  const batch=await prepare('pim_plan',{actions},ctx),before=preferences('settings_view');
+  check(!people.some(p=>p.name===name)&&!tasks.some(x=>x.name===name),'Запись без подтверждения');
+  const log=await execute(batch.steps,new Set([0,1]),false,[]);
+  const id=contactRead('contact_search',{query:email}).items[0]?.id,deal=boardRead('deal_search',{query:key}).items[0];
+  check(id&&deal?.stage==='Проверка'&&stampOf(before)===stampOf(preferences('settings_view')),log);
+  const stale=profileStep('contact_update',{id,name:name+'!'});
+  const changes=[...stepsFor('contact_add_address',{id,channel:'phone',address:'+7'+Date.now()},ctx),...stepsFor('deal_move_many',{ids:[deal.id],stage:'Переговоры'},ctx)];
+  const result=await execute(changes,new Set(),true,[]);
+  check(personById(id).routes.email===email&&personById(id).routes.phone&&task(deal.id).crmStage==='Переговоры',result);
+  check((await execute([stale],new Set(),true,[])).includes('Контакт изменился'),'Устаревший контакт');
+  check(!('signature' in before)&&dataAI.read('library_inventory',{}).items.length<=15,'Границы данных');
+  let denied=false;
+  try{profileStep('settings_set_planning',{values:{channels:[]}})}catch{denied=true}
+  check(denied,'Лишние параметры графика');
+  await applyProfile(profileStep('settings_calendar',{first:3,last:14}));
+  check(desk.prefs.first===3,'Сохранение часов');
+  await applyProfile(profileStep('settings_calendar',{first:before.first,last:before.last}));
   const root=document.createElement('div');panel(root,t);check(root.querySelector('[data-do=sub]'),'Вкладка плана');
   settings(root,async()=>{});check(root.querySelectorAll('[name=week]').length===7,'График');
   const saved=cal().raw(),day=weekStart(date(14)),old=desk.prefs.planning;
@@ -753,6 +897,7 @@ const work=(()=>{
    desk.prefs.planning=undefined;
    const s=eventStep('calendar_create_series',{title:'Серия',day,repeat:'week',time:'10:00'},ctx);
    const [e]=eventChange(s,null);cal().replaceEvents([e]);
+   check((await read('calendar_agenda',{since:day,until:day},ctx)).items.some(x=>x.id===e.id),'Лента событий');
    const source=shift(day,7);
    const one=eventStep('calendar_update_occurrence',{id:e.id,source,time:'11:00'},ctx);
    cal().replaceEvents(eventChange(one,e));

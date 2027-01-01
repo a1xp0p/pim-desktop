@@ -2,7 +2,7 @@
 // Каталог использует штатные хранилища PIM. В библиотеке лежат только дополнительные
 // сведения. Подготовка шага не меняет профиль, запись выполняется после решения в чате.
 const dataAI=(()=>{
- const owns=n=>/^(data|note|file|service|record|category|tag|link|import|export|report|knowledge|quality|journal)_/.test(n);
+ const owns=n=>/^(data|library|note|file|service|record|category|tag|link|import|export|report|knowledge|quality|journal)_/.test(n);
  const uid=()=>crypto.randomUUID(),now=()=>Math.floor(Date.now()/1000),clone=structuredClone;
  const check=(v,m='Проверьте параметры')=>{if(!v)throw Error(m);return v};
  const norm=x=>String(x??'').trim().toLowerCase().replaceAll('ё','е'),json=JSON.stringify;
@@ -10,7 +10,7 @@ const dataAI=(()=>{
  const kind=x=>x.custom?'record':x.service?'service':x.file?'file':'note';
  const all=()=>notes.entries(),find=id=>check(all().find(x=>x.id===id),'Нет объекта '+id);
  const cat=id=>check(cats.find(c=>c.id===id)||cats.find(c=>norm(c.name)===norm(id)),'Не найдена категория').id;
- const page=(rows,a)=>{const i=Math.max(0,a.offset||0);return {total:rows.length,items:rows.slice(i,i+40),next:rows.length>i+40?i+40:null}};
+ const page=(rows,a,size=40)=>{const i=Math.max(0,a.offset||0);return {total:rows.length,items:rows.slice(i,i+size),next:rows.length>i+size?i+size:null}};
  const group=(rows,f)=>{const out=Object.create(null);for(const r of rows)(out[f(r)]??=[]).push(r);return out};
  const counts=(rows,f)=>Object.fromEntries(Object.entries(group(rows,f)).map(([k,v])=>[k,v.length]));
  const title=x=>({id:x.id,title:x.title,kind:kind(x),cat:x.cat,modified:x.modified,tags:db.tags[x.id]||[]});
@@ -34,6 +34,23 @@ const dataAI=(()=>{
    (!a.since||dayOf(x.modified)>=a.since)&&(!a.until||dayOf(x.modified)<=a.until)&&(!a.tags||a.tags.every(t=>db.tags[x.id]?.includes(t)))&&Object.entries(a.filter||{}).every(([f,v])=>{const o=safe(x);return json(o.values?.[f]??o[f])===json(v)}))
  }
  const handlers={},writers={},expanders={};
+ // Обзор не включает содержимое карточек, пути к файлам и учётные записи сервисов.
+ register(handlers,'library_search library_inventory library_unlinked library_duplicate_titles',(a,ctx,n)=>{
+  const category=a.cat&&cat(a.cat);
+  const rows=all().filter(x=>!x.trash&&(!category||x.cat===category)&&(!a.kind||kind(x)===a.kind))
+   .map(x=>({id:x.id,title:x.title||x.filename||'',kind:kind(x),cat:catName(x.cat)}))
+   .filter(x=>!a.query||norm(x.title).includes(norm(a.query)));
+  if(n==='library_inventory')return page(Object.entries(group(rows,x=>x.cat)).map(([cat,v])=>({cat,types:counts(v,x=>x.kind)})),a,15);
+  if(n==='library_duplicate_titles'){
+   const same=Object.values(group(rows,x=>x.kind+':'+norm(x.title))).filter(v=>v.length>1);
+   return page(same.flatMap(v=>v.map(x=>({...x,group:v[0].id}))),a,10)
+  }
+  if(n==='library_unlinked'){
+   const linked=new Set(objects.edges().filter(e=>!e.removed).flatMap(e=>[e.a,e.b]));
+   return page(rows.filter(x=>!linked.has(x.id)),a,10)
+  }
+  return page(rows,a,10)
+ });
  function read(n,a,ctx){
   if(handlers[n])return handlers[n](a,ctx,n);
   const rows=select(a);

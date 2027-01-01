@@ -50,7 +50,7 @@ function mailJobs({state,save,readyToRun,modelOptions,runJob}){
  function mount(root){
   host=root;const db=state();
   host.innerHTML=`<h2>Задания ИИ</h2><p>Запуск передаёт результаты разрешённых команд выбранных разделов поставщику модели и может расходовать платные токены. Доступ к 1С и отправка отключены. Изменения ждут решения в диалогах ИИ.</p>
-   <small>${esc(db.allowed.filter(n=>dataAI.owns(n)||/^(mail|task|calendar|planner|meeting|reminder|control|pim)_/.test(n)&&n!=='mail_schedule_send').join(', ')||'Разрешите почтовые команды в Инструментах ИИ')}</small>
+   <small>${esc(db.allowed.filter(n=>dataAI.owns(n)||/^(mail|task|deal|calendar|planner|meeting|reminder|control|pim)_/.test(n)&&n!=='mail_schedule_send').join(', ')||'Разрешите почтовые команды в Инструментах ИИ')}</small>
    <div id="jobRows"></div>
    <form id="jobEdit"><h3>Новое задание</h3>
    <label>Название<input name="title" required maxlength="100"></label>

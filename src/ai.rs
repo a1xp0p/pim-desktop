@@ -835,7 +835,7 @@ fn request_body(req: &Ask, responses: bool, inputs: &[Value], onec: &[Value]) ->
     }
     let tools: Vec<_> = catalog()
         .into_iter()
-        .filter(|_| req.route.is_empty())
+        .filter(|_| !mission::paged(req))
         .filter(|s| req.allowed.iter().any(|k| s["name"] == *k))
         .filter(|s| relevant(req, field(s, "name")))
         .filter(|s| {
@@ -1359,10 +1359,8 @@ async fn ask(
             }
         }
         let mut tools = page.clone();
-        if guided {
+        if mission::paged(&req) {
             tools.extend(mission::page(&req, &work_focus))
-        } else {
-            tools.extend(work::page(&req, &work_focus))
         }
         if !local_files.is_empty() {
             tools.push(local_schema())
@@ -1714,19 +1712,8 @@ async fn ask(
                 Action::Data(v)
             } else if name == "request_read_file" && !local_files.is_empty() {
                 Action::Data(read_local(&local_files, &args))
-            } else if guided && name == "pim_select" {
+            } else if mission::paged(&req) && name == "pim_select" {
                 Action::Data(mission::select(&req, &args, &mut work_focus))
-            } else if name == "pim_select" && req.work_access {
-                work_focus = args["names"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .filter(|s| req.allowed.iter().any(|k| k == s) && work::spec(s).is_some())
-                    .take(16)
-                    .map(str::to_owned)
-                    .collect();
-                Action::Data(json!({"available":work_focus}))
             } else if work::spec(name).is_some() {
                 work::call(progress.ok_or("Нет интерфейса")?, session, &req, name, args)
                     .await
@@ -2150,11 +2137,25 @@ mod tests {
             .iter()
             .map(|t| field(t, "name").to_owned())
             .collect();
-        assert!(work::page(&req, &[]).is_empty());
+        assert!(mission::page(&req, &[]).is_empty());
         req.work_access = true;
-        let p = work::page(&req, &["meeting_create_tasks".into()]);
-        assert_eq!(p.len(), 19);
-        assert_eq!(p[1]["name"], "meeting_create_tasks");
+        let p = mission::page(&req, &["meeting_create_tasks".into()]);
+        assert_eq!(p.len(), 9);
+        assert_eq!(p[0]["name"], "meeting_create_tasks");
+        assert!(!json!(p).to_string().contains("settings_set_planning"));
+        let mut focus = vec![];
+        mission::select(&req, &json!({"query":"settings_"}), &mut focus);
+        assert!(focus.contains(&"settings_set_planning".into()));
+        assert_eq!(
+            work::validate(&req, "settings_calendar", &json!({"first":8,"last":18})),
+            Ok(false)
+        );
+        req.background = true;
+        assert!(
+            !work::permitted(&req, "settings_calendar")
+                && !work::permitted(&req, "contact_details")
+        );
+        req.background = false;
         let a = json!({"name":"Шаг"});
         assert_eq!(work::validate(&req, "task_create", &a), Ok(false));
         assert!(work::validate(&req, "task_create", &json!({"name":"Шаг","id":"extra"})).is_err());

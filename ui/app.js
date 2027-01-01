@@ -437,7 +437,10 @@ async function smoke(){
   check(fromMission.length&&fromMission.every(t=>!t.trash&&t.state===0&&cats.some(c=>c.id===t.cat)),'mission task restart');
   const fromMessages=tasks.filter(t=>t.name==='Задача по сообщению');
   check(fromMessages.length&&fromMessages.every(t=>!t.trash&&t.description.includes('Тест входящего')&&t.description.includes('Источник ·')),'message task restart');
-  check(tasks.filter(t=>!fromMessages.includes(t)&&!fromMission.includes(t)&&!fromMail.includes(t)&&!t.bitrixId).every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
+  // Проверяем сохранённый этап сделки и адреса контакта из одного подтверждённого плана.
+  const deals=tasks.filter(t=>t.name.startsWith('Карточка ')&&t.deal&&!t.bitrixId);
+  check(deals.length&&deals.every(t=>!t.trash&&t.crmStage==='Переговоры'&&people.some(p=>p.name===t.name&&p.routes.phone&&p.routes.email===t.name.slice(9)+'@example.invalid')),'deal and contact restart');
+  check(tasks.filter(t=>!deals.includes(t)&&!fromMessages.includes(t)&&!fromMission.includes(t)&&!fromMail.includes(t)&&!t.bitrixId).every(t=>t.shared?t.state===5&&t.shared.phase==='accepted'&&t.shared.history.length>=5:t.state===2&&!t.trash&&t.star&&t.description==='Проверка'),'restart');
  }
  $('titleInput').value='Tauri <test>';
 

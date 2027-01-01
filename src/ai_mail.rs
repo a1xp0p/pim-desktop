@@ -135,6 +135,7 @@ pub(super) fn run(
             | "mail_list_folders"
             | "mail_read_many"
             | "mail_get_thread"
+            | "mail_top_senders"
             | "mail_get_statistics"
             | "mail_find_unanswered"
             | "mail_find_duplicates"
@@ -558,6 +559,12 @@ mod tests {
         };
         assert_eq!(rows(&all, "items").len(), 1);
         assert!(!all.to_string().contains("hidden"));
+        let Action::Data(top) = call("mail_top_senders", json!({})).unwrap() else {
+            panic!()
+        };
+        assert_eq!(top["items"][0]["total"], 1);
+        assert_eq!(top["items"][0]["unread"], 1);
+        assert!(!top.to_string().contains("План"));
         for denied in ["secret", "deleted"] {
             assert!(call("mail_read", json!({"id":denied})).is_err())
         }
